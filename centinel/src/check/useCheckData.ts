@@ -26,7 +26,7 @@ const REVIEW_POLL_MS = 3000;
 const BROWSER_POLL_MS = 2000;
 
 /** Polls the saved records behind one check until both parts reach a final state. */
-export function useCheckData(check: CheckRecord | undefined, savedBrowserSession?: AutoTestSession): CheckData | null {
+export function useCheckData(check: CheckRecord | undefined, savedBrowserSession?: AutoTestSession, readOnly = false): CheckData | null {
   const [review, setReview] = useState<StaticSession | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [trace, setTrace] = useState<ReviewHarnessTrace | null>(null);
@@ -134,11 +134,14 @@ export function useCheckData(check: CheckRecord | undefined, savedBrowserSession
   // Record the outcome once so the sidebar can show it without loading every check.
   const reviewReady = !reviewId || review?.id === reviewId;
   const browserReady = !autoTestId || autoTest?.id === autoTestId;
+  const fallbackCheckId = !readOnly && check?.mode === 'both' && ['running', 'done'].includes(check.phase)
+    && browserReady && browserStartupFailed(autoTest) ? check.id : undefined;
   useEffect(() => {
-    if (!check || !result || !['running', 'done'].includes(check.phase) || !reviewReady || !browserReady) return;
-    const fallback = check.mode === 'both' && autoTest?.id === autoTestId && browserStartupFailed(autoTest)
-      ? { mode: 'code' as const, requestedMode: 'both' as const } : null;
-    if (fallback) updateCheck(check.id, fallback);
+    if (fallbackCheckId) updateCheck(fallbackCheckId, { mode: 'code', requestedMode: 'both' });
+  }, [fallbackCheckId]);
+
+  useEffect(() => {
+    if (readOnly || !check || !result || !['running', 'done'].includes(check.phase) || !reviewReady || !browserReady) return;
     if (!result.finished || !isTerminal(result.codeState) || !isTerminal(result.browserState)) return;
     if (reviewId && review && !['queued', 'prepared', 'running'].includes(review.status) && findingsLoadedFor.current === null) return;
     const summary = { ...checkProblemSummary(result), coverageIncomplete: hasCoverageGaps(result) };
@@ -150,7 +153,7 @@ export function useCheckData(check: CheckRecord | undefined, savedBrowserSession
       return;
     }
     updateCheck(check.id, { phase: 'done', ...summary, finishedAt: new Date().toISOString() });
-  }, [check, result, reviewReady, browserReady, reviewId, review, autoTest, autoTestId]);
+  }, [readOnly, check, result, reviewReady, browserReady, reviewId, review, autoTest, autoTestId]);
 
   if (!check || !result) return null;
   const evidenceLoaded = reviewReady && browserReady && (!reviewId || !review

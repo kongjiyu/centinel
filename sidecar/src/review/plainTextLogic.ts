@@ -1,13 +1,30 @@
-/**
- * Plain-text review units use original whole-line ranges so provider citations
- * remain tied to the immutable frozen source. Most units stay at or below
- * 24,000 characters. A single long line remains indivisible: it is retained as
- * one explicit unit and the downstream 64,000-character context gate decides
- * whether it can be sent.
- */
+/** Plain-text review units retain original lines and exact offsets in frozen text. */
 import { detectArtifactType, type Artifact } from '../artifacts.js';
 
 export const PLAIN_TEXT_LOGIC_SEGMENT_CHARACTERS = 24_000;
+export const REVIEW_SOURCE_BATCH_CHARACTERS = 64_000;
+export const hasOversizedReviewLine = (source: string) => source.split('\n').some(line => line.length > REVIEW_SOURCE_BATCH_CHARACTERS);
+
+export type AssessmentSourceLineWindow = {
+  startOffset: number;
+  endOffsetExclusive: number;
+  originalLineLength: number;
+  offsetUnit: 'utf16_code_units';
+  partialLine: true;
+};
+
+export function splitReviewLine(line: string): AssessmentSourceLineWindow[] {
+  const windows: AssessmentSourceLineWindow[] = [];
+  for (let startOffset = 0; startOffset < line.length;) {
+    let endOffsetExclusive = Math.min(line.length, startOffset + PLAIN_TEXT_LOGIC_SEGMENT_CHARACTERS);
+    const previousUnit = line.charCodeAt(endOffsetExclusive - 1);
+    const nextUnit = line.charCodeAt(endOffsetExclusive);
+    if (previousUnit >= 0xd800 && previousUnit <= 0xdbff && nextUnit >= 0xdc00 && nextUnit <= 0xdfff) endOffsetExclusive--;
+    windows.push({ startOffset, endOffsetExclusive, originalLineLength: line.length, offsetUnit: 'utf16_code_units', partialLine: true });
+    startOffset = endOffsetExclusive;
+  }
+  return windows;
+}
 
 /** Unknown repository text retains source intent without changing document kinds. */
 export function hasPlainTextSourceIntent(artifact: Artifact): boolean {
@@ -20,6 +37,7 @@ export function hasPlainTextSourceIntent(artifact: Artifact): boolean {
 export type PlainTextLogicSourceRange = {
   lineStart: number;
   lineEnd: number;
+  lineWindow?: AssessmentSourceLineWindow;
 };
 
 export type PlainTextLogicSegment = {
@@ -32,7 +50,7 @@ export function isReadablePlainText(source: string): boolean {
   return !/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/u.test(source);
 }
 
-/** Split textual source into adjacent, whole-line ranges without dropping data. */
+/** Split textual source into adjacent ranges without dropping data. */
 export function segmentPlainTextLogic(source: string): PlainTextLogicSegment[] {
   if (!source.length) return [];
 
@@ -53,15 +71,14 @@ export function segmentPlainTextLogic(source: string): PlainTextLogicSegment[] {
 
   for (let index = 0; index < lines.length; index++) {
     const lineLength = lines[index]!.length;
-    // Whole-line citations are required. Keep a long line isolated so the
-    // request planner can apply its larger hard context limit without slicing
-    // evidence away from its original line number.
     if (lineLength > PLAIN_TEXT_LOGIC_SEGMENT_CHARACTERS) {
       flush(index);
-      segments.push({
-        sourceRange: { lineStart: index + 1, lineEnd: index + 1 },
-        characterCount: lineLength,
-      });
+      if (lineLength > REVIEW_SOURCE_BATCH_CHARACTERS) {
+        for (const lineWindow of splitReviewLine(lines[index]!)) segments.push({
+          sourceRange: { lineStart: index + 1, lineEnd: index + 1, lineWindow },
+          characterCount: lineWindow.endOffsetExclusive - lineWindow.startOffset,
+        });
+      } else segments.push({ sourceRange: { lineStart: index + 1, lineEnd: index + 1 }, characterCount: lineLength });
       start = index + 1;
       continue;
     }

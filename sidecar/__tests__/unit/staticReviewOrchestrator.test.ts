@@ -160,13 +160,14 @@ describe('Provider capacity lifecycle', () => {
       detail: expect.stringContaining('1 operation or text units were omitted'),
     }));
   });
-  it('rejects oversized executable source packets before paid indexing', async () => {
+  it('rejects oversized unreadable markup before paid indexing', async () => {
     const repository = new InMemoryStaticReviewRepository();
     const index = vi.fn();
     const analyze = vi.fn();
+    const css = { ...artifact, fileName: 'styles.css', filePath: 'src/styles.css' };
     const orchestrator = createStaticReviewOrchestrator({ ...baseDependencies(repository), index,
-      modelProvider: { analyze }, readArtifactContent: async () => `export function operation() { return '${'x'.repeat(65000)}'; }` });
-    const started = await orchestrator.start({ projectId: 'project-1', reviewType: 'code_review', artifacts: [artifact], idempotencyKey: 'context-preflight' });
+      modelProvider: { analyze }, readArtifactContent: async () => `\u0000${'x'.repeat(65000)}` });
+    const started = await orchestrator.start({ projectId: 'project-1', reviewType: 'code_review', artifacts: [css], idempotencyKey: 'context-preflight' });
     expect((await started.completion).status).toBe('blocked');
     expect(index).not.toHaveBeenCalled();
     expect(analyze).not.toHaveBeenCalled();

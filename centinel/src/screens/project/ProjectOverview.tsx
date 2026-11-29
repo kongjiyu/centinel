@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowUpRight, Check, ChevronRight, Code, Info, MessageCircle, MonitorCheck, Minus, OctagonAlert, RotateCcw, Sparkles, TriangleAlert, X } from 'lucide-react';
+import { Check, ChevronRight, Code, Info, MessageCircle, MonitorCheck, Minus, OctagonAlert, RotateCcw, Sparkles, TriangleAlert, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { Icon, type IconShape } from '../../components/Icon';
 import { IssueSourceContext, REVIEW_ISSUE_CATEGORIES, reviewIssueCategory, shortReviewIssueTitle, type ReviewIssueCategory } from '../../components/ReviewIssues';
 import type { CheckProblem, StuckTest } from '../../check/result';
+import type { CheckMode } from '../../check/types';
+import type { CheckData } from '../../check/useCheckData';
 import type { LatestResult } from '../../check/latestResult';
 import type { ProblemAttachment } from '../../check/conversation';
 import { PdfVisualCoverage } from '../../components/PdfVisualCoverage';
@@ -66,11 +68,12 @@ export function problemAttachment(problem: CheckProblem, latest: Pick<LatestResu
   return reference ? { label: problem.title, reference } : null;
 }
 
-export function ProjectOverviewMain({ projectId, latest, trace, onReplay, onAsk, evidenceAssessment }: {
-  projectId: string; latest: LatestResult; trace: ReviewHarnessTrace | null; onReplay?(problem: CheckProblem): void;
+export function ProjectOverviewMain({ projectId, latest, trace, onReplay, onAsk, evidenceAssessment, summaryMode }: {
+  projectId: string; latest: Pick<LatestResult, 'result' | 'review' | 'findings' | 'autoTest'>; trace: ReviewHarnessTrace | null; onReplay?(problem: CheckProblem): void;
   /** Attaches the problem to the conversation box (the check page's "Ask about this problem", 25 Nov 2026). */
   onAsk?(attachment: ProblemAttachment): void;
   evidenceAssessment?: EvidenceSufficiencyAssessment | null;
+  summaryMode?: CheckMode;
 }) {
   const { result, findings, autoTest } = latest;
   const ask = onAsk ? (problem: CheckProblem) => { const attachment = problemAttachment(problem, latest); return attachment ? () => onAsk(attachment) : undefined; } : () => undefined;
@@ -82,7 +85,9 @@ export function ProjectOverviewMain({ projectId, latest, trace, onReplay, onAsk,
   }, [trace, findings]);
   if (!result) return null;
 
-  const code = result.foundInCode.map(problem => ({ problem, finding: problem.findingId ? byId.get(problem.findingId) : undefined }));
+  const codeProblems = summaryMode === 'browser' ? [] : result.foundInCode;
+  const browserProblems = summaryMode === 'code' ? [] : result.proven;
+  const code = codeProblems.map(problem => ({ problem, finding: problem.findingId ? byId.get(problem.findingId) : undefined }));
   const groups = REVIEW_ISSUE_CATEGORIES.map(category => ({
     category,
     items: code.filter(item => (item.finding ? reviewIssueCategory(item.finding) : 'Behavior') === category),
@@ -92,23 +97,28 @@ export function ProjectOverviewMain({ projectId, latest, trace, onReplay, onAsk,
 
   return <>
     {/* Risk counts lead the expanded panel (user decision, 17 Nov 2026), in place of the earlier verdict, numbers and coverage card. */}
-    <div className="pc-latest-numbers pc-ov-risks" aria-label="Problems by risk">
+    {!summaryMode && <div className="pc-latest-numbers pc-ov-risks" aria-label="Problems by risk">
       {RISK_ORDER.map(level => (
-        <div key={level}><small className={`pc-risk-${level}`}>{level[0].toUpperCase() + level.slice(1)}</small><b>{[...result.proven, ...result.foundInCode].filter(problem => problem.risk === level).length}</b></div>
+        <div key={level}><small className={`pc-risk-${level}`}>{level[0].toUpperCase() + level.slice(1)}</small><b>{[...browserProblems, ...codeProblems].filter(problem => problem.risk === level).length}</b></div>
       ))}
-    </div>
-    {result.proven.length > 0 && (
-      <IssueGroup title="Proven in the browser" count={result.proven.length}>
-        {result.proven.map(problem => <BrowserIssue key={problem.key} problem={problem} onReplay={onReplay} onAsk={ask(problem)} projectId={projectId} />)}
+    </div>}
+    {browserProblems.length > 0 && (
+      <IssueGroup title="Proven in the browser" count={browserProblems.length}>
+        {browserProblems.map(problem => summaryMode
+          ? <IssueSummary key={problem.key} problem={problem} mark={<BrowserMark />} />
+          : <BrowserIssue key={problem.key} problem={problem} onReplay={onReplay} onAsk={ask(problem)} projectId={projectId} />)}
       </IssueGroup>
     )}
-    {result.codeGaps.length > 0 && <div className="pc-ov-gaps"><GapNotes items={result.codeGaps} /></div>}
+    {summaryMode !== 'browser' && result.codeGaps.length > 0 && <div className="pc-ov-gaps"><GapNotes items={result.codeGaps} /></div>}
     {groups.map(group => (
       <IssueGroup key={group.category} title={`${group.category} issues`} count={group.items.length}>
-        {group.items.map(({ problem, finding }) => <CodeIssue key={problem.key} problem={problem} finding={finding} behavior={finding ? behaviorOf(finding) : null} projectId={projectId} category={group.category} onAsk={ask(problem)} />)}
+        {group.items.map(({ problem, finding }) => summaryMode
+          ? <IssueSummary key={problem.key} problem={{ ...problem, title: shortReviewIssueTitle(problem.title) }} mark={<RiskMark risk={problem.risk} />} />
+          : <CodeIssue key={problem.key} problem={problem} finding={finding} behavior={finding ? behaviorOf(finding) : null} projectId={projectId} category={group.category} onAsk={ask(problem)} />)}
       </IssueGroup>
     ))}
 
+    {!summaryMode && <>
     {(result.stuckTests.length > 0 || result.browserGaps.length > 0) && (
       // Notes such as what exploration covered are not stuck tests: without one, the group is only notes (25 Nov 2026).
       <IssueGroup title={result.stuckTests.length ? (result.stuckTests.every(item => item.unclear) ? 'Browser tests with an unclear result' : 'Browser tests that could not finish') : 'Browser test notes'} count={result.stuckTests.length || null}>
@@ -143,7 +153,36 @@ export function ProjectOverviewMain({ projectId, latest, trace, onReplay, onAsk,
       </details>
     )}
     <PdfVisualCoverage assessment={evidenceAssessment} />
+    </>}
   </>;
+}
+
+function BrowserMark() {
+  return <span className="pc-ov-mark is-browser"><Icon icon={MonitorCheck} />Browser</span>;
+}
+
+function RiskMark({ risk }: { risk: CheckProblem['risk'] }) {
+  return risk ? <span className={`pc-ov-risk pc-risk-${risk}`}>{risk[0].toUpperCase() + risk.slice(1)}</span> : null;
+}
+
+function IssueSummary({ problem, mark }: { problem: CheckProblem; mark: ReactNode }) {
+  const look = problemLook(problem);
+  return <div className="pc-ov-issue pc-ov-issue-summary">
+    <Icon icon={look.icon} shape={look.shape} className={look.className} />
+    <span className="pc-ov-title" title={problem.title}>{problem.title}</span>
+    {mark}
+  </div>;
+}
+
+export function CheckIssuePreview({ projectId, mode, data }: {
+  projectId: string; mode: CheckMode; data: CheckData;
+}) {
+  const { result } = data;
+  return <div className="pc-check-issue-preview">
+    <ProjectOverviewMain projectId={projectId} latest={data} trace={null} summaryMode={mode} />
+    {mode !== 'browser' && result.foundInCode.length === 0 && <p className="pc-label">{result.codeState === 'done' ? 'No Code problems recorded.' : 'Code results are incomplete.'}</p>}
+    {mode !== 'code' && result.proven.length === 0 && <p className="pc-label">{result.browserState === 'done' ? 'No Browser problems recorded.' : 'Browser results are incomplete.'}</p>}
+  </div>;
 }
 
 function StuckIssue({ item, projectId }: { item: StuckTest; projectId: string }) {
@@ -168,23 +207,20 @@ function IssueGroup({ title, count, children }: { title: string; count: number |
 }
 
 /** One problem: a title row that opens to its detail. Source is read only when opened. */
-function IssueRow({ problem, mark, children, initiallyOpen = false, onOpenOriginal, originalLabel }: {
-  problem: CheckProblem; mark: ReactNode; children: (open: boolean) => ReactNode; initiallyOpen?: boolean;
-  onOpenOriginal?(): void; originalLabel?: string;
+function IssueRow({ problem, mark, children }: {
+  problem: CheckProblem; mark: ReactNode; children: (open: boolean) => ReactNode;
 }) {
-  const [open, setOpen] = useState(initiallyOpen);
+  const [open, setOpen] = useState(false);
   const look = problemLook(problem);
   return (
-    <details className={`pc-ov-issue${onOpenOriginal ? ' has-open-original' : ''}`} aria-label={problem.title}
-      open={initiallyOpen} onToggle={event => setOpen(event.currentTarget.open)}>
+    <details className="pc-ov-issue" aria-label={problem.title}
+      onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>
         <Icon icon={ChevronRight} className="pc-ov-chevron" />
         <Icon icon={look.icon} shape={look.shape} className={look.className} />
         <span className="pc-ov-title" title={problem.title}>{problem.title}</span>
         {mark}
       </summary>
-      {onOpenOriginal && <button type="button" className="ck-button is-small pc-ov-open-original" aria-label={originalLabel ?? 'Open original problem'}
-        title={originalLabel ?? 'Open original problem'} onClick={onOpenOriginal}><Icon icon={ArrowUpRight} /></button>}
       <div className="pc-ov-detail">{children(open)}</div>
     </details>
   );
@@ -194,17 +230,16 @@ function AskButton({ onAsk }: { onAsk?(): void }) {
   return onAsk ? <button type="button" className="ck-button is-small" onClick={onAsk}><Icon icon={MessageCircle} />Ask about this problem</button> : null;
 }
 
-function BrowserIssue({ problem, onReplay, onAsk, projectId, initiallyOpen = false, savedStatus, currentStatus, showBrowserMark = true,
-  onOpenOriginal, originalLabel, savedEvidence, limitations = [] }: {
-  problem: CheckProblem; onReplay?(problem: CheckProblem): void; onAsk?(): void; projectId: string; initiallyOpen?: boolean; savedStatus?: string; currentStatus?: string;
-  showBrowserMark?: boolean; onOpenOriginal?(): void; originalLabel?: string; savedEvidence?: SavedConversationProblem; limitations?: string[];
+function BrowserIssue({ problem, onReplay, onAsk, projectId, savedStatus, currentStatus, showBrowserMark = true,
+  savedEvidence, limitations = [] }: {
+  problem: CheckProblem; onReplay?(problem: CheckProblem): void; onAsk?(): void; projectId: string; savedStatus?: string; currentStatus?: string;
+  showBrowserMark?: boolean; savedEvidence?: SavedConversationProblem; limitations?: string[];
 }) {
   const coverageNote = savedEvidence?.browserCoverage === 'stopped' ? 'The Browser Check stopped before it finished. Remaining behavior is unchecked.'
     : savedEvidence?.browserCoverage === 'partial' ? 'Some Browser behavior remains unchecked.' : undefined;
   const evidenceLimitations = [...new Set([coverageNote, ...limitations].filter((value): value is string => !!value))];
   return (
-    <IssueRow problem={problem} initiallyOpen={initiallyOpen} onOpenOriginal={onOpenOriginal} originalLabel={originalLabel}
-      mark={showBrowserMark ? <span className="pc-ov-mark is-browser"><Icon icon={MonitorCheck} />Browser</span> : null}>
+    <IssueRow problem={problem} mark={showBrowserMark ? <BrowserMark /> : null}>
       {open => <>
         {(problem.location || savedStatus || currentStatus) && <p className="pc-ov-meta">{problem.location && <span>{problem.location}</span>}
           {savedStatus && <span>Saved result: {statusLabel(savedStatus)}</span>}
@@ -241,17 +276,15 @@ function BrowserIssue({ problem, onReplay, onAsk, projectId, initiallyOpen = fal
 }
 
 function CodeIssue({ problem, finding, behavior, projectId, category, onAsk, sourceReferences, sourceReviewId, originalStatus,
-  currentStatus, currentStatusUnavailable, evidenceUnavailable, initiallyOpen = false, onOpenOriginal, originalLabel, limitations = [] }: {
+  currentStatus, currentStatusUnavailable, evidenceUnavailable, limitations = [] }: {
     problem: CheckProblem; finding?: Finding; behavior: string | null; projectId: string; category: ReviewIssueCategory; onAsk?(): void;
     sourceReferences?: FindingSourceReference[]; sourceReviewId?: string; originalStatus?: string; currentStatus?: string;
-    currentStatusUnavailable?: boolean; evidenceUnavailable?: boolean; initiallyOpen?: boolean;
-  onOpenOriginal?(): void; originalLabel?: string; limitations?: string[];
+    currentStatusUnavailable?: boolean; evidenceUnavailable?: boolean; limitations?: string[];
   }) {
   const risk = problem.risk;
   return (
     <IssueRow problem={{ ...problem, title: finding ? shortReviewIssueTitle(finding.title) : problem.title }}
-      initiallyOpen={initiallyOpen} onOpenOriginal={onOpenOriginal} originalLabel={originalLabel}
-      mark={risk ? <span className={`pc-ov-risk pc-risk-${risk}`}>{risk[0].toUpperCase() + risk.slice(1)}</span> : null}>
+      mark={<RiskMark risk={risk} />}>
       {open => {
         const files = new Map<string, FindingSourceReference[]>();
         const references = finding ? findingSourceReferences(finding) : sourceReferences ?? [];
@@ -293,8 +326,8 @@ function statusLabel(value: string) {
 }
 
 /** Saved Problem card for conversation: reuses the same original issue row and frozen-source renderer as the project result. */
-export function SavedProjectProblem({ problem, projectId, initiallyOpen = true, onOpenOriginal, limitations = [] }: {
-  problem: SavedConversationProblem; projectId: string; initiallyOpen?: boolean; onOpenOriginal?(): void; limitations?: string[];
+export function SavedProjectProblem({ problem, projectId, limitations = [] }: {
+  problem: SavedConversationProblem; projectId: string; limitations?: string[];
 }) {
   const risk = problem.risk ?? deriveRiskLevelWithFallback(problem.severity, problem.priority);
   const browserProof = problem.kind === 'browser' && (problem.browserProof ?? (problem.browserCoverage === undefined && problem.originalStatus === 'failed'));
@@ -308,16 +341,15 @@ export function SavedProjectProblem({ problem, projectId, initiallyOpen = true, 
     aiExplanation: problem.aiExplanation,
     findingId: problem.findingId, testId: problem.testId, runId: problem.runId,
   };
-  if (problem.kind === 'browser') return <BrowserIssue problem={checkProblem} projectId={projectId} initiallyOpen={initiallyOpen} savedStatus={problem.originalStatus}
+  if (problem.kind === 'browser') return <BrowserIssue problem={checkProblem} projectId={projectId} savedStatus={problem.originalStatus}
     currentStatus={problem.currentStatus ?? (problem.currentStatusUnavailable ? 'Unavailable' : undefined)} showBrowserMark={browserProof}
-    onOpenOriginal={onOpenOriginal} originalLabel="Open original problem" savedEvidence={problem} limitations={limitations} />;
+    savedEvidence={problem} limitations={limitations} />;
   const category = reviewIssueCategory({ title: problem.title, category: problem.category ?? '',
     location: { domain: problem.domain ?? null }, evidenceGap: undefined, requirementId: undefined });
   return <CodeIssue problem={checkProblem} finding={undefined} behavior={null} projectId={projectId} category={category}
     sourceReferences={problem.sourceReferences} sourceReviewId={problem.reviewId} originalStatus={problem.originalStatus}
     currentStatus={problem.currentStatus} currentStatusUnavailable={problem.currentStatusUnavailable}
-    evidenceUnavailable={problem.evidenceUnavailable} initiallyOpen={initiallyOpen} onOpenOriginal={onOpenOriginal}
-    originalLabel="Open original problem" limitations={limitations} />;
+    evidenceUnavailable={problem.evidenceUnavailable} limitations={limitations} />;
 }
 
 /**

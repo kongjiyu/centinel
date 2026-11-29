@@ -6,15 +6,14 @@ import { ConversationEvidence } from './ConversationEvidence';
 
 afterEach(() => vi.restoreAllMocks());
 
-it('renders one expanded saved Check card with separate code and Browser evidence', async () => {
+it('expands and collapses a saved Check with separate Code and Browser evidence', async () => {
   const longPath = `src/features/catalogue/${'nested/'.repeat(12)}controller.ts`;
-  const onOpenProblem = vi.fn();
-  render(<ConversationEvidence projectId="project" onOpenProblem={onOpenProblem} explanation={{ sections: [{
+  render(<ConversationEvidence projectId="project" explanation={{ sections: [{
     evidenceId: 'check:sample', presentation: 'check', title: 'Catalogue Check',
     check: {
-      mode: 'both', objectiveUnavailable: true,
+      mode: 'both', objective: 'Exercise the catalogue',
       code: {
-        status: 'completed', problemCount: 1, moreProblems: 0, sourceCount: 2, scopeMode: 'full',
+        status: 'completed', problemCount: 1, moreProblems: 0, sourceCount: 2, scopeMode: 'full', sourceScope: ['src/orders/handler.ts'],
         problems: [{ kind: 'code', title: 'Ownership guard is missing', category: 'security', risk: 'high',
           reviewId: 'review', originalStatus: 'new', currentStatus: 'Resolved', description: 'Another account can read this order.',
           recommendation: 'Check order ownership before returning the record.', evidenceUnavailable: true }],
@@ -22,7 +21,7 @@ it('renders one expanded saved Check card with separate code and Browser evidenc
         requirements: [{ id: 'REQ-1', title: 'Orders are private to their owner', state: 'incomplete' }],
       },
       browser: {
-        status: 'completed', testCount: 2, testCountPartial: false, provenProblemCount: 1,
+        status: 'completed', testCount: 2, testCountPartial: false, provenProblemCount: 1, sourceScope: ['public/catalogue.js'],
         failedAssertionCount: 2, assertionCountPartial: false, passedTestCount: 1, testsWithoutVerdict: 0,
         tests: [{ id: 'cart', name: 'Cart total', state: 'failed', checks: [
           { check: 'Total matches selected items', expected: '$18.00', observed: '$0.00', verdict: 'failed' },
@@ -32,15 +31,19 @@ it('renders one expanded saved Check card with separate code and Browser evidenc
   }] }} />);
 
   const card = screen.getByRole('region', { name: 'Check Catalogue Check' });
-  expect(within(card).getByRole('heading', { name: 'Catalogue Check' })).toBeInTheDocument();
+  expect(within(card).getByText('Saved Check')).toBeInTheDocument();
+  const toggle = within(card).getByRole('button', { name: /Catalogue Check/ });
   expect(within(card).getByText('Code and browser')).toBeInTheDocument();
-  expect(within(card).queryByRole('button', { name: 'Show Detail' })).not.toBeInTheDocument();
-  expect(within(card).getByRole('button', { name: 'Open original Check' })).toBeInTheDocument();
-  await userEvent.click(within(card).getByRole('button', { name: 'Open original Check' }));
-  expect(onOpenProblem).toHaveBeenCalledWith('check:sample');
+  expect(within(card).queryByRole('region', { name: 'Found in code' })).not.toBeInTheDocument();
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(within(card).getByText('Requirements not met')).toBeVisible();
+  expect(within(card).queryByRole('button', { name: 'Open original Check' })).not.toBeInTheDocument();
+  await userEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
   expect(within(card).getByRole('region', { name: 'Found in code' })).toBeInTheDocument();
   expect(within(card).getByRole('region', { name: 'Proven in the browser' })).toBeInTheDocument();
-  expect(within(card).queryByRole('row', { name: /Objective/ })).not.toBeInTheDocument();
+  expect(within(card).queryByText('Exercise the catalogue')).not.toBeInTheDocument();
+  expect(within(card).queryByText(/Requested scope mode|Saved manifest paths|Browser source paths/)).not.toBeInTheDocument();
   await userEvent.click(within(card).getByText('Ownership guard is missing'));
   expect(within(card).getByText('Issue overview.')).toBeInTheDocument();
   expect(within(card).getByText('What to do.')).toBeInTheDocument();
@@ -53,6 +56,10 @@ it('renders one expanded saved Check card with separate code and Browser evidenc
   expect(within(card).getByRole('table', { name: 'Saved Browser measurements' })).toHaveTextContent('Failed Browser assertions');
   expect(within(card).getByRole('table', { name: 'Saved Browser test evidence' })).toHaveTextContent('$18.00');
   expect(within(card).getByRole('table', { name: 'Saved Browser test evidence' })).toHaveTextContent('$0.00');
+  await userEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(within(card).queryByRole('region', { name: 'Found in code' })).not.toBeInTheDocument();
+  expect(within(card).getByText('Requirements not met')).toBeVisible();
 });
 
 it('reuses the original standalone Problem renderer for a historical code occurrence', async () => {
@@ -72,19 +79,24 @@ it('reuses the original standalone Problem renderer for a historical code occurr
 
   const problem = screen.getByRole('group', { name: 'Old source problem' });
   expect(problem.closest('.pc-evidence-section')).toBeNull();
-  expect(within(problem).getByRole('button', { name: 'Open original problem' })).toBeInTheDocument();
-  expect(within(problem).getByText('Highlighted: where the problem is')).toBeInTheDocument();
+  expect(within(problem).queryByRole('button', { name: 'Open original problem' })).not.toBeInTheDocument();
+  expect(api.getReviewArtifactContent).not.toHaveBeenCalled();
+  const toggle = within(problem).getByText('Old source problem');
+  await userEvent.click(toggle);
+  expect(await within(problem).findByText('Highlighted: where the problem is')).toBeVisible();
   expect(within(problem).getByText('Issue overview.')).toBeInTheDocument();
   expect(within(problem).getByText('What to do.')).toBeInTheDocument();
   expect(within(problem).getByText('Saved status: Open')).toBeInTheDocument();
   expect(within(problem).getByText('Current status: Resolved')).toBeInTheDocument();
   expect(await within(problem).findByRole('region', { name: 'Saved source from src/orders/handler.ts' })).toHaveTextContent('const owner = order.ownerId;');
+  await userEvent.click(toggle);
+  expect(problem).not.toHaveAttribute('open');
+  expect(within(problem).getByText('Issue overview.')).not.toBeVisible();
 });
 
 it('keeps a stopped Browser problem explanation as a possible cause without a Browser proof mark', async () => {
   vi.spyOn(api, 'dynamicRunSteps').mockResolvedValue({ runId: 'run', state: 'blocked', verdict: 'not_tested', reason: 'The run stopped.', truncated: false, steps: [] } as never);
-  const onOpenProblem = vi.fn();
-  render(<ConversationEvidence projectId="project" onOpenProblem={onOpenProblem} explanation={{ sections: [{
+  render(<ConversationEvidence projectId="project" explanation={{ sections: [{
     evidenceId: 'browser:auto:test', originalBrowserRunId: 'run', presentation: 'problem', title: 'Save order',
     problem: { kind: 'browser', title: 'Save order', originalStatus: 'failed', browserProof: false, browserCoverage: 'stopped',
       browserEvidenceAttempt: 'earlier', aiExplanationFromEarlier: true,
@@ -94,10 +106,15 @@ it('keeps a stopped Browser problem explanation as a possible cause without a Br
 
   const problem = screen.getByRole('group', { name: 'Save order' });
   expect(problem.closest('.pc-evidence-section')).toBeNull();
-  expect(within(problem).getByText('Possible cause from an earlier attempt (AI explanation).')).toBeInTheDocument();
+  expect(api.dynamicRunSteps).not.toHaveBeenCalled();
+  const toggle = within(problem).getByText('Save order');
+  await userEvent.click(toggle);
+  expect(await within(problem).findByText('Possible cause from an earlier attempt (AI explanation).')).toBeVisible();
   expect(within(problem).getByText('The Browser Check stopped before it finished. Remaining behavior is unchecked.')).toBeInTheDocument();
   expect(within(problem).queryByText('Browser', { selector: '.pc-ov-mark' })).not.toBeInTheDocument();
   expect(within(problem).queryByRole('button', { name: /Show snapshot/ })).not.toBeInTheDocument();
-  await userEvent.click(within(problem).getByRole('button', { name: 'Open original problem' }));
-  expect(onOpenProblem).toHaveBeenCalledWith('browser:auto:test', 'run');
+  expect(within(problem).queryByRole('button', { name: 'Open original problem' })).not.toBeInTheDocument();
+  await userEvent.click(toggle);
+  expect(problem).not.toHaveAttribute('open');
+  expect(within(problem).getByText('The page stayed on the form.')).not.toBeVisible();
 });

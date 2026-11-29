@@ -136,19 +136,57 @@ describe('bounded Review assessment batches', () => {
     expect(validateCandidateSupportResponse({ candidates: [supportRow] }, [candidate], firstBatch.sources).complete).toBe(false);
     expect(validateCandidateSupportResponse({ candidates: [supportRow] }, [candidate], markerBatch.sources).complete).toBe(true);
   });
-  it('retains the explicit 256 batch ceiling and keeps executable long lines fail-closed', () => {
+  it('retains the explicit 256 batch ceiling and rejects unreadable long lines', () => {
     const input = item('src/cap.ts', 'x');
     const features = Array.from({ length: (MAX_ASSESSMENT_BATCHES - 1) * REVIEW_FEATURE_BATCH_SIZE }, (_, index) => mappedFeature(`cap-${index}`, input, 1));
     expect(planAssessmentBatches(mapFor(features), [input])).toHaveLength(MAX_ASSESSMENT_BATCHES);
     expect(() => planAssessmentBatches(mapFor([...features, ...features.slice(0, REVIEW_FEATURE_BATCH_SIZE)]), [input]))
       .toThrow(expect.objectContaining({ code: 'context_limit' }));
 
-    const executable = item('src/oversized.ts', 'x'.repeat(REVIEW_SOURCE_BATCH_CHARACTERS + 1));
-    expect(() => planAssessmentBatches(deriveReviewAnalysisMap([executable]), [executable]))
-      .toThrow(expect.objectContaining({ code: 'context_limit' }));
     const binaryMarkup = item('dist/opaque.css', `\u0000${'x'.repeat(REVIEW_SOURCE_BATCH_CHARACTERS)}`);
     expect(() => planAssessmentBatches(deriveReviewAnalysisMap([binaryMarkup]), [binaryMarkup]))
       .toThrow(expect.objectContaining({ code: 'context_limit' }));
+  });
+  it('keeps complete oversized TypeScript and SQL lines in bounded traceable batches', () => {
+    const text = `${'a'.repeat(23_999)}😀${'b'.repeat(REVIEW_SOURCE_BATCH_CHARACTERS)}`;
+    const inputs = [item('src/bundle.ts', `export const value = "${text}";`), item('seed.sql', `INSERT INTO items VALUES ('${text}');`, 'other')];
+    const map = deriveReviewAnalysisMap(inputs);
+    const batches = planAssessmentBatches(map, inputs);
+    expect(assessedArtifactIds({ ...map, status: 'assessed' })).toEqual([]);
+    expect(new Set(map.features.map(feature => feature.id)).size).toBe(map.features.length);
+    expect(batches.every(batch => batch.sources.reduce((sum, source) => sum + source.content.length, 0) <= REVIEW_SOURCE_BATCH_CHARACTERS)).toBe(true);
+    for (const input of inputs) {
+      const chunks = batches.flatMap(batch => batch.sources).filter(source => source.artifact.id === input.artifact.id);
+      let end = 0;
+      for (const chunk of chunks) {
+        const window = chunk.lineWindow!;
+        expect(window.startOffset).toBe(end);
+        expect(isSurrogateBoundary(input.content, window.endOffsetExclusive)).toBe(true);
+        expect(chunk.content).toBe(input.content.slice(end, window.endOffsetExclusive));
+        end = window.endOffsetExclusive;
+      }
+      expect(end).toBe(input.content.length);
+    }
+  });
+  it('runs an oversized source through the Review harness with indexing and offset-labelled requests', async () => {
+    const input = item('seed.sql', `INSERT INTO items VALUES ('${'x'.repeat(70_000)}');`, 'other');
+    const repository = new InMemoryStaticReviewRepository();
+    const index = vi.fn().mockResolvedValue(undefined);
+    const context = vi.fn().mockResolvedValue(null);
+    const requests: StaticModelRequest[] = [];
+    const runner = createStaticReviewOrchestrator({ repository, readArtifactContent: async () => input.content,
+      index, context, deterministic: async () => [], modelProvider: { analyze: async request => {
+        requests.push(request);
+        return { result: response(request), settings: { provider: 'custom', apiFormat: 'openai-compatible', model: 'offline' } };
+      } } });
+    const run = await runner.start({ projectId: 'p', reviewType: 'code_review', artifacts: [input.artifact] });
+    expect(await run.completion).toMatchObject({ status: 'pending_approval', modelStatus: 'succeeded' });
+    expect(index).toHaveBeenCalledOnce();
+    expect(context).toHaveBeenCalledOnce();
+    for (const offset of [0, 24_000, 48_000]) {
+      expect(requests.some(request => request.prompt.includes(`UTF-16 code-unit offsets [${offset},`))).toBe(true);
+    }
+    expect(repository.audits.find(event => event.event === 'review_assessment_validated')?.detail?.assessedArtifactIds).toEqual([]);
   });
   it('retains a source-validated plain-text logic finding without absence proof', async () => {
     const input = item('divide.py', 'def divide(value):\n    return 10 / value\n');

@@ -263,7 +263,7 @@ export function ConversationTurn({ request, onQuote, replySourceExcerpt, onOpenP
   return <div className="pc-turn pc-conversation-request" data-conversation-key={anchorKey}>
     {message}
     {typeof executionCard === 'function' ? executionCard(progress) : <>{progress()}{executionCard}</>}
-    {explanation?.sections.length ? <ConversationEvidence explanation={explanation} projectId={request.projectId} onOpenProblem={onOpenProblem} /> : null}
+    {explanation?.sections.length ? <ConversationEvidence explanation={explanation} projectId={request.projectId} references={request.input.references} onOpenProblem={onOpenProblem} /> : null}
     {request.reviewContinuation && <>
       <p className="pc-label">Question</p>
       <div className="pc-markdown"><ReactMarkdown skipHtml disallowedElements={['img']} components={{ a: ({ children }) => <span>{children}</span> }}>{request.reviewContinuation.question}</ReactMarkdown></div>

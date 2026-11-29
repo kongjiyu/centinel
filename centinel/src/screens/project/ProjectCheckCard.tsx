@@ -11,12 +11,13 @@ import { animateCheckTransition, rememberCheckTransition } from '../../check/che
 import { rememberProjectPosition } from '../../check/projectNavigation';
 import { exportCheckSummary } from '../../check/exportCheckSummary';
 import { CheckActionLabel } from '../check/CheckProjectWorkspace';
-import { LiveView, formatDuration, InlineText } from '../check/CheckScreen';
+import { LiveView, formatDuration } from '../check/CheckScreen';
 import { CHECK_MODES, type CheckRecord } from '../../check/types';
 import type { Screen } from '../../types';
 import { copyConversationText, MessageTime } from './ConversationMessage';
 import { BrowserWorkSection, CodeWorkSection, type CheckWorkBranches } from './CheckWorkActivity';
 import { stageHeadline } from '../../autotest/presentation';
+import { CheckIssuePreview } from './ProjectOverview';
 
 const checkTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -26,6 +27,7 @@ export function ProjectCheckCard({ check, onNavigate, onOpen, showOutcome, saved
   const card = useRef<HTMLElement>(null);
   const gapsId = useId();
   const [gapsOpen, setGapsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState('');
   const [copyStatus, setCopyStatus] = useState('');
@@ -38,7 +40,6 @@ export function ProjectCheckCard({ check, onNavigate, onOpen, showOutcome, saved
   const result = data?.result;
   const ready = !!data && data.evidenceLoaded === true;
   const running = check.phase !== 'failed' && check.phase !== 'done' && !result?.finished;
-  const combined = (check.requestedMode ?? check.mode) === 'both';
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (externalProgress || renderProgress || !running) return;
@@ -71,7 +72,6 @@ export function ProjectCheckCard({ check, onNavigate, onOpen, showOutcome, saved
   };
   const count = data?.findings.length ?? 0;
   const savedReview = data?.review;
-  const selectedFiles = savedReview?.scope?.artifactIds ?? check.sourceArtifactIds;
   const codeHasGaps = result?.codeGaps.length || (savedReview && reviewCoverageGaps(savedReview));
   const codeOutcome = result?.codeState === 'done'
       ? `I finished the Code Review and saved ${count === 1 ? 'one finding' : `${count} findings`}.${codeHasGaps ? ' Some scope remains unverified.' : ''}`
@@ -130,8 +130,10 @@ export function ProjectCheckCard({ check, onNavigate, onOpen, showOutcome, saved
       {gaps.map((gap, index) => <li key={index}>{gap}</li>)}
     </ul>}
     {data?.loadError && <p className="pc-sub" role="status">{data.loadError}</p>}
+    {running && check.mode === 'code' && check.requestedMode === 'both' && result?.browserGaps[0]
+      && <p className="pc-sub" role="status">{result.browserGaps[0]}</p>}
     {/* A running check plays here in the conversation: stages, files, problems so far and the browsers (25 Nov 2026). */}
-    {running && data ? <LiveView check={combined ? { ...check, mode: 'both' } : check} data={data} onNavigate={onNavigate} embedded stopInComposer={Boolean(renderProgress)} />
+    {running && data ? <LiveView check={check} data={data} onNavigate={onNavigate} embedded stopInComposer={Boolean(renderProgress)} />
     : !ready ? !data?.loadError && <LoadingSkeleton className="ck-metrics-skeleton" variant="cards" rows={check.mode === 'both' ? 3 : 2} label="Loading saved check" /> : <>
       {!result?.finished && <p role="status">{check.phase === 'failed' ? 'The check could not start.' : 'Check in progress'}</p>}
       <dl className="pc-check-card-counts">
@@ -143,24 +145,9 @@ export function ProjectCheckCard({ check, onNavigate, onOpen, showOutcome, saved
           : 'No requirements provided'}</dd></div>
       </dl>
     </>}
-    {ready && result && !running && <details className="pc-check-details">
+    {ready && result && !running && <details className="pc-check-details" onToggle={event => setDetailsOpen(event.currentTarget.open)}>
       <summary>Show Detail</summary>
-      {check.focus && <p><strong>Goal</strong> <InlineText text={check.focus} /></p>}
-      {check.mode !== 'browser' && <section aria-label="Code details"><h3>Code details</h3>
-        <p><strong>Scope</strong> {selectedFiles?.length
-          ? `${selectedFiles.length} files in the saved selection` : 'Open the full result for the saved file scope.'}</p>
-        {result.foundInCode.length ? <ul>{result.foundInCode.map(problem => <li key={problem.key}><details><summary>{problem.title}</summary>
-          {problem.location && <p><code>{problem.location}</code></p>}{problem.codeSummary && <p><InlineText text={problem.codeSummary} /></p>}
-          <button type="button" className="ck-link" onClick={() => open()}>View full result</button>
-        </details></li>)}</ul> : <p>{result.codeState === 'done' ? 'No Code problems recorded.' : 'Code results are incomplete.'}</p>}
-      </section>}
-      {check.mode !== 'code' && <section aria-label="Browser details"><h3>Browser details</h3>
-        <p><strong>Scope</strong> {result.browserTestCount} saved tests</p>
-        {result.proven.length ? <ul>{result.proven.map(problem => <li key={problem.key}><details><summary>{problem.title}</summary>
-          {problem.browserChecks?.map((item, index) => <p key={index}><strong>Expected</strong> {item.expected}<br /><strong>Observed</strong> {item.observed}</p>)}
-          <button type="button" className="ck-link" onClick={() => open()}>View full result</button>
-        </details></li>)}</ul> : <p>{result.browserState === 'done' ? 'No Browser problems recorded.' : 'Browser results are incomplete.'}</p>}
-      </section>}
+      {detailsOpen && <CheckIssuePreview projectId={check.projectId ?? ''} mode={check.mode} data={data} />}
     </details>}
     {exportStatus && <p className="pc-sub" role="status">{exportStatus}</p>}
   </section>

@@ -4,7 +4,7 @@ import type { ReviewAnalysisMap, ReviewAnalysisFeature } from './featurePathAnal
 import { ModelProviderError } from './retry.js';
 import type { StaticFindingInput, ReviewAuditEvent } from './types.js';
 import type { RetrievedContext } from './contextTypes.js';
-import { isReadablePlainText } from './plainTextLogic.js';
+import { isReadablePlainText, REVIEW_SOURCE_BATCH_CHARACTERS, splitReviewLine, type AssessmentSourceLineWindow } from './plainTextLogic.js';
 import { addCommonJsDependencyContext } from './commonJsContext.js';
 import {
   createEvidencePacketSelector,
@@ -16,20 +16,12 @@ import {
 
 export const REVIEW_FEATURE_BATCH_SIZE = 4;
 const REVIEW_FILE_BATCH_SIZE = 8;
-export const REVIEW_SOURCE_BATCH_CHARACTERS = 64_000;
+export { REVIEW_SOURCE_BATCH_CHARACTERS } from './plainTextLogic.js';
 const SOURCE_SEGMENT_CHARACTERS = 24_000;
 export const MAX_ASSESSMENT_BATCHES = 256;
 export const MAX_OPTIONAL_PACKET_CHARACTERS = 8_000;
 export const MAX_OPTIONAL_CALLER_UNITS = 8;
-export type AssessmentSourceLineWindow = {
-  /** Inclusive UTF-16 code-unit offset in the original frozen line. */
-  startOffset: number;
-  /** Exclusive UTF-16 code-unit offset in the original frozen line. */
-  endOffsetExclusive: number;
-  originalLineLength: number;
-  offsetUnit: 'utf16_code_units';
-  partialLine: true;
-};
+export type { AssessmentSourceLineWindow } from './plainTextLogic.js';
 export type AssessmentSourceSegment = EvidenceArtifact & {
   content: string;
   lineStart: number;
@@ -138,40 +130,11 @@ function configurationOrMarkup(item: EvidenceArtifact, parserExcludedConfigurati
   return isConfiguration && typeof item.content === 'string' && isReadablePlainText(item.content);
 }
 
-function isHighSurrogate(code: number): boolean { return code >= 0xd800 && code <= 0xdbff; }
-function isLowSurrogate(code: number): boolean { return code >= 0xdc00 && code <= 0xdfff; }
-
-/** Split a parser-excluded long line at exact UTF-16 boundaries without losing any source characters. */
-function oversizedConfigurationLine(item: EvidenceArtifact, line: string, lineNumber: number): AssessmentSourceSegment[] {
-  const result: AssessmentSourceSegment[] = [];
-  let startOffset = 0;
-  while (startOffset < line.length) {
-    let endOffsetExclusive = Math.min(startOffset + SOURCE_SEGMENT_CHARACTERS, line.length);
-    // String offsets and slices use UTF-16 code units. Keep a surrogate pair together at each boundary.
-    if (endOffsetExclusive < line.length && endOffsetExclusive > startOffset
-      && isHighSurrogate(line.charCodeAt(endOffsetExclusive - 1)) && isLowSurrogate(line.charCodeAt(endOffsetExclusive))) {
-      endOffsetExclusive--;
-    }
-    if (endOffsetExclusive <= startOffset) throw contextLimit();
-    const content = line.slice(startOffset, endOffsetExclusive);
-    const lineWindow: AssessmentSourceLineWindow = {
-      startOffset,
-      endOffsetExclusive,
-      originalLineLength: line.length,
-      offsetUnit: 'utf16_code_units',
-      partialLine: true,
-    };
-    // Recheck the declared offsets against the original frozen line before admitting the packet.
-    if (content !== line.slice(lineWindow.startOffset, lineWindow.endOffsetExclusive)
-      || content.length !== lineWindow.endOffsetExclusive - lineWindow.startOffset
-      || (lineWindow.endOffsetExclusive < line.length
-        && isHighSurrogate(line.charCodeAt(lineWindow.endOffsetExclusive - 1))
-        && isLowSurrogate(line.charCodeAt(lineWindow.endOffsetExclusive)))) throw contextLimit();
-    result.push({ ...item, content, lineStart: lineNumber, lineEnd: lineNumber, lineWindow });
-    startOffset = endOffsetExclusive;
-  }
-  if (result.map(segment => segment.content).join('') !== line) throw contextLimit();
-  return result;
+function oversizedLine(item: EvidenceArtifact, line: string, lineNumber: number): AssessmentSourceSegment[] {
+  return splitReviewLine(line).map(lineWindow => ({
+    ...item, content: line.slice(lineWindow.startOffset, lineWindow.endOffsetExclusive),
+    lineStart: lineNumber, lineEnd: lineNumber, lineWindow,
+  }));
 }
 
 /** Preserve the existing line-segment contract and every readable source line; never truncate. */
@@ -189,7 +152,7 @@ function segments(item: EvidenceArtifact, allowConfigurationWindows = false): As
     if (line.length > REVIEW_SOURCE_BATCH_CHARACTERS && !allowConfigurationWindows) throw contextLimit();
     if (allowConfigurationWindows && line.length > SOURCE_SEGMENT_CHARACTERS) {
       flush(index);
-      result.push(...oversizedConfigurationLine(item, line, index + 1));
+      result.push(...oversizedLine(item, line, index + 1));
       start = index + 1;
       size = 0;
       continue;
@@ -232,7 +195,7 @@ function packetSources(
         if (line.length > REVIEW_SOURCE_BATCH_CHARACTERS && !allowConfigurationWindows) throw contextLimit();
         if (!allowConfigurationWindows || line.length <= SOURCE_SEGMENT_CHARACTERS) continue;
         if (index > start) result.push({ ...item, content: lines.slice(start, index).join('\n'), lineStart: start + 1, lineEnd: index });
-        result.push(...oversizedConfigurationLine(item, line, index + 1));
+        result.push(...oversizedLine(item, line, index + 1));
         start = index + 1;
       }
       if (start < range.lineEnd) result.push({ ...item, content: lines.slice(start, range.lineEnd).join('\n'), lineStart: start + 1, lineEnd: range.lineEnd });
@@ -278,8 +241,8 @@ function packetDiagnostics(
 export function planAssessmentBatches(map: ReviewAnalysisMap, artifacts: EvidenceArtifact[], context?: RetrievedContext | null): AssessmentBatch[] {
   const parserExcludedConfigurationIds = new Set(map.coverage.unsupportedArtifacts
     .filter(item => item.parserExclusion === 'configuration').map(item => item.artifactId));
-  const all = artifacts.flatMap(item => segments(item, configurationOrMarkup(item, parserExcludedConfigurationIds)));
   const textLogicIds = new Set(map.features.filter(feature => feature.analysisKind === 'plain_text_logic').flatMap(feature => feature.entryPoints.map(ref => ref.artifactId)));
+  const all = artifacts.flatMap(item => segments(item, textLogicIds.has(item.artifact.id) || configurationOrMarkup(item, parserExcludedConfigurationIds)));
   const selectPackets = createEvidencePacketSelector(artifacts);
   const batches: AssessmentBatch[] = [];
   const covered = new Set<string>();
@@ -358,7 +321,15 @@ export function planAssessmentBatches(map: ReviewAnalysisMap, artifacts: Evidenc
       || range.lineStart < 1 || range.lineEnd < range.lineStart) throw contextLimit();
     const lines = source.content.split('\n');
     if (range.lineEnd > lines.length) throw contextLimit();
-    const segment: AssessmentSourceSegment = { ...source, content: lines.slice(range.lineStart - 1, range.lineEnd).join('\n'),
+    const window = range.lineWindow;
+    const line = lines[range.lineStart - 1]!;
+    if (window && (range.lineStart !== range.lineEnd || window.originalLineLength !== line.length
+      || !Number.isInteger(window.startOffset) || !Number.isInteger(window.endOffsetExclusive)
+      || window.startOffset < 0 || window.endOffsetExclusive > line.length
+      || window.endOffsetExclusive <= window.startOffset)) throw contextLimit();
+    const segment: AssessmentSourceSegment = { ...source,
+      content: window ? line.slice(window.startOffset, window.endOffsetExclusive) : lines.slice(range.lineStart - 1, range.lineEnd).join('\n'),
+      ...(window ? { lineWindow: window } : {}),
       lineStart: range.lineStart, lineEnd: range.lineEnd };
     if (segment.content.length > REVIEW_SOURCE_BATCH_CHARACTERS) throw contextLimit();
     if (textFeatures.length === REVIEW_FEATURE_BATCH_SIZE
@@ -375,6 +346,7 @@ export function planAssessmentBatches(map: ReviewAnalysisMap, artifacts: Evidenc
   // These empty-feature batches can produce findings but never domain coverage.
   let sweep: AssessmentSourceSegment[] = [];
   for (const source of all.filter(source => source.artifact.type === 'source_code' || textLogicIds.has(source.artifact.id))) {
+    if (source.lineWindow && textLogicIds.has(source.artifact.id) && covered.has(sourceKey(source))) continue;
     if (sweep.length && sourceSize([...sweep, source]) > REVIEW_SOURCE_BATCH_CHARACTERS) { add([], sweep); sweep = []; }
     sweep.push(source);
   }

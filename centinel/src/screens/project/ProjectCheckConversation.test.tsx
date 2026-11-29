@@ -86,7 +86,7 @@ it('moves Stop to the composer while ORIN works and keeps the draft through canc
   expect(draft).toHaveValue('Keep this draft');
 });
 
-it('opens an attached saved Check without a device-local Check index entry', async () => {
+it('expands an attached saved Check inline without a device-local Check index entry', async () => {
   const historicalReviewId = '44444444-4444-4444-8444-444444444444';
   const historical = { id: historicalReviewId, projectId: project.id, name: 'Earlier catalogue review', status: 'completed',
     progressJson: '{}', createdAt: '2026-11-17T01:00:00Z', updatedAt: '2026-11-17T01:10:00Z' } as StaticSession;
@@ -103,9 +103,11 @@ it('opens an attached saved Check without a device-local Check index entry', asy
   render(<Workspace />);
   await returnToConversation(user);
   const saved = await screen.findByRole('region', { name: `Check ${historical.name}` });
-  await user.click(within(saved).getByRole('button', { name: /open/i }));
+  const toggle = within(saved).getByRole('button', { name: /Earlier catalogue review/ });
+  await user.click(toggle);
   await waitFor(() => expect(api.getStaticSession).toHaveBeenCalledWith(project.id, historicalReviewId));
-  expect(screen.getByRole('button', { name: 'Back to the conversation' })).toBeInTheDocument();
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.queryByRole('button', { name: 'Back to the conversation' })).not.toBeInTheDocument();
 });
 
 it('opens a saved card, keeps the result while typing, attaches a problem and returns after acknowledged Send', async () => {
@@ -401,6 +403,21 @@ it('uses frozen requirements and displays unavailable evidence without a fabrica
   const card = within(screen.getByRole('region', { name: 'Check Order Access' }));
   expect(await card.findByText('Requirements unavailable')).toBeInTheDocument();
   expect(api.getReviewTraceability).toHaveBeenCalledWith(project.id, reviewId);
+});
+
+it('previews grouped Code problems with static rows in Show Detail', async () => {
+  const user = userEvent.setup();
+  render(<Workspace />);
+  await returnToConversation(user);
+  const card = within(screen.getByRole('region', { name: 'Check Order Access' }));
+  await user.click(await card.findByText('Show Detail', { selector: 'summary' }));
+  const problem = await card.findByText('Order ownership check is missing');
+  expect(problem).toBeVisible();
+  expect(card.queryByLabelText('Problems by risk')).not.toBeInTheDocument();
+  expect(card.queryByText(/^(Objective|Code scope|Browser scope)$/)).not.toBeInTheDocument();
+  expect(problem.closest('summary, button, a')).toBeNull();
+  expect(card.queryByRole('region', { name: 'Proven in the browser' })).not.toBeInTheDocument();
+  expect(card.getByRole('button', { name: 'View' })).toBeInTheDocument();
 });
 
 it('opens coverage gaps and exports the exact browser-only card as a saved Markdown report', async () => {

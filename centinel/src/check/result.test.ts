@@ -73,6 +73,27 @@ describe('check result', () => {
     expect(result.verdict).toBe('The check finished with gaps.');
   });
 
+  it('reports the Code blocker separately after an unsupported Browser startup', () => {
+    const result = buildCheckResult({
+      check: check({ mode: 'code', requestedMode: 'both' }),
+      review: review({ status: 'blocked', failureReason: 'Evidence sufficiency assessment blocked this Review.' }),
+      findings: [], requirements: [],
+      autoTest: session([], { stage: 'failed', error: { reason: 'unsupported', message: 'This app starts with Docker.' } }),
+      evidenceAssessment: {
+        id: 'assessment', reviewId: 'r1', projectId: 'p1', reviewType: 'code_review', readiness: 'blocked',
+        assessedAt: '', artifactCount: 134, availableArtifactCount: 134, staleArtifactCount: 0,
+        confirmedRequirementCount: 0, enabledStandardRuleCount: 0, contradictions: [],
+        gaps: [{ id: 'limit', code: 'source_analysis_context_limit', severity: 'blocking',
+          title: 'Assessment limit', detail: 'Scope exceeded the limit.', remediation: 'Reduce scope.', affectedStages: ['model_analysis'] }],
+      },
+    });
+    expect(result.browserState).toBe('paused');
+    expect(result.proven).toHaveLength(0);
+    expect(result.codeState).toBe('failed');
+    expect(result.codeGaps).toEqual(['The selected files exceed the Code Review assessment limit. Review a smaller folder or file and try again.']);
+    expect(result.browserGaps).toEqual(['Switched to Code because Browser could not start. This app starts with Docker.']);
+  });
+
   it('replaces the runner note with plain words and keeps real page text', () => {
     expect(browserProblem(test()).browserChecks).toEqual([{ expected: 'The generic message is shown.', observed: 'This was not shown on the page.' }]);
     const shown = browserProblem(test({ checkResults: [{ checkId: 'k1', criterionId: 'REQ-1', verdict: 'failed', observed: 'No account uses this email.', reason: '', evidenceIds: [] }] }));

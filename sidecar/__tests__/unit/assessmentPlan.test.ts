@@ -68,13 +68,16 @@ describe('complete assessment preplanning', () => {
     expect(assessed.status).toBe('assessed');
     expect(assessedArtifactIds(assessed)).toEqual([]);
   });
-  it('cannot bypass invalid parser input or an indivisible oversized executable line', () => {
+  it('plans oversized readable source while keeping invalid parser input unverified', () => {
     const invalid = [source('export function broken( {')];
     // A context failure elsewhere cannot convert this invalid source into accepted text assessment.
     const map = deriveReviewAnalysisMap(invalid);
     expect(map.coverage.unsupportedArtifacts[0]?.parserExclusion).toBeUndefined();
     const large = source(`export function huge() { return '${'x'.repeat(65000)}'; }`);
-    expect(() => prepareAssessmentPlan(deriveReviewAnalysisMap([large]), [large])).toThrow();
+    const plan = prepareAssessmentPlan(deriveReviewAnalysisMap([large]), [large]);
+    expect(plan.batches.flatMap(batch => batch.sources).map(source => source.content).join('')).toBe(large.content);
+    const invalidLong = source(`export function broken( { '${'x'.repeat(65000)}`);
+    expect(() => prepareAssessmentPlan(deriveReviewAnalysisMap([invalidLong]), [invalidLong])).toThrow();
     const many = source(Array.from({ length: 2048 }, (_, i) => `export function f${i}() { return ${i}; }`).join('\n'));
     expect(() => prepareAssessmentPlan(deriveReviewAnalysisMap([many, { ...invalid[0]!, artifact: { ...invalid[0]!.artifact, id: 'invalid', filePath: 'src/broken.ts' } }]),
       [many, { ...invalid[0]!, artifact: { ...invalid[0]!.artifact, id: 'invalid', filePath: 'src/broken.ts' } }])).toThrow();
@@ -83,6 +86,7 @@ describe('complete assessment preplanning', () => {
         id: `python-${i}`, fileName: `worker${i}.py`, filePath: `src/worker${i}.py` } }))];
     const mixedMap = deriveReviewAnalysisMap(mixed);
     expect(mixedMap.coverage.unsupportedExecutableArtifacts! - mixedMap.coverage.plainTextLogicArtifactCount!).toBe(1);
-    expect(() => prepareAssessmentPlan(mixedMap, mixed)).toThrow();
+    expect(prepareAssessmentPlan(mixedMap, mixed).map.coverage.unsupportedArtifacts)
+      .toContainEqual(expect.objectContaining({ artifactId: 'invalid', reason: expect.stringContaining('parser diagnostic') }));
   });
 });

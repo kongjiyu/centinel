@@ -21,7 +21,7 @@ The user explicitly requests that unsupported file types be converted to plain t
 
 ## Assessment representation
 
-For unsupported textual source-code languages, create explicit `plain_text_logic` assessment units for adjacent bounded source segments, carrying exact original line ranges. Target 24,000 characters per unit, preserving whole lines; an isolated longer line may occupy one unit within the existing 64,000-character request bound. A line beyond that bound fails context admission rather than being silently truncated. These are text review units, not inferred executable entry points. Each receives the existing four-domain response/evidence/causal-support validation. Keep an unresolved parser/runtime path and unsupported-parser inventory entry; exclude these artifacts from absence-based resolution. Packet construction must retain each whole segment, not only a first/last anchor. Existing independent source sweeps remain required. Missing/stale bodies or genuine supported-parser errors must not be relabeled as successful fallback conversion.
+Create explicit `plain_text_logic` assessment units for adjacent source segments in unsupported textual languages. Target 24,000 characters per unit and preserve original line ranges. An isolated line can occupy one unit up to the 64,000-character source budget. Split longer lines at exact UTF-16 offsets without dividing surrogate pairs. Successfully parsed JavaScript and TypeScript files with an oversized line use these text units for the entire file. Retain every selected chunk across batches and count a window already in a text assessment toward the source sweep. Apply existing four-domain, evidence and causal-support validation. Parser, dependency and runtime coverage remain unverified for these files, and text assessments cannot establish absence-based resolution. Missing or stale bodies and parser errors still require separate evidence handling.
 
 ## Implementation checkpoint — 30 October 2026
 
@@ -87,3 +87,7 @@ The early bounded-plan gate, packet-window validation and usage provenance passe
 | Embedding and caches | Exact identity, completed publication and real compatible reuse | Live verification pending | AI hold enabled; staging is not index completion |
 
 Final stable verification: **309/309 backend tests across 15 suites**, **83/83 frontend tests across three suites**, sidecar TypeScript and frontend production build passed. `git diff --check` passed with existing LF/CRLF advisories. The build retains its existing large-chunk advisory. The backend run covers planning, map/callbacks, orchestration, packet/citation validation, prompts, retry/pause, usage, batch-cache integration, grounding and harness. These are offline checks; no provider calls or live Review completion are claimed. The local hold remains `CENTINEL_AI_ASSESSMENT_PAUSED=1`.
+
+## Oversized source lines, 27 November 2026
+
+The offline Mystic Home Creation replay matched the saved SHA-256 for each selected file. The plan covered all 134 files and 18,730 original lines, including 235 exact partial-line windows. It produced 165 batches, with a maximum of 63,885 source characters in a batch. A controlled Review run verified that the orchestrator still calls indexing and retrieval and sends offset-labelled source windows. Live embedding and model completion for Mystic Home remain unverified.

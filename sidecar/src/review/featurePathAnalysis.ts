@@ -4,7 +4,7 @@ import ts from 'typescript';
 import type { Artifact } from '../artifacts.js';
 import type { EvidenceArtifact } from './evidenceSufficiency.js';
 import { DEFAULT_EXPORT_EXPRESSION, SelectedModuleResolver } from './selectedModuleResolver.js';
-import { hasPlainTextSourceIntent, isReadablePlainText, segmentPlainTextLogic, type PlainTextLogicSourceRange } from './plainTextLogic.js';
+import { hasOversizedReviewLine, hasPlainTextSourceIntent, isReadablePlainText, segmentPlainTextLogic, type PlainTextLogicSourceRange } from './plainTextLogic.js';
 
 export type ReviewDomain = 'security' | 'business' | 'technical' | 'personnel';
 export type AnalysisPathKind = 'normal' | 'alternate' | 'failure' | 'recovery' | 'unresolved';
@@ -2261,7 +2261,7 @@ export function deriveReviewAnalysisMap(
       unsupportedArtifacts.push({ artifactId: item.artifact.id, filePath: item.artifact.filePath, reason: `Source has ${syntaxErrors} parser diagnostic${syntaxErrors === 1 ? '' : 's'}; feature paths are unverified.` });
       continue;
     }
-    if (options.plainTextArtifactIds?.has(item.artifact.id)) {
+    if (options.plainTextArtifactIds?.has(item.artifact.id) || hasOversizedReviewLine(item.content)) {
       if (!isReadablePlainText(item.content)) {
         unsupportedArtifacts.push({ artifactId: item.artifact.id, filePath: item.artifact.filePath,
           reason: 'Parsed source contains unreadable control bytes and cannot enter bounded plain-text logic assessment.' });
@@ -2391,9 +2391,11 @@ export function deriveReviewAnalysisMap(
       const sourceVersion = item.artifact.contentHash || null;
       const refs: AnalysisEvidenceReference[] = [{ artifactId: item.artifact.id, filePath: item.artifact.filePath, lineNumber: lineStart, sourceVersion }];
       if (lineEnd !== lineStart) refs.push({ artifactId: item.artifact.id, filePath: item.artifact.filePath, lineNumber: lineEnd, sourceVersion });
-      const key = `${item.artifact.id}|plain-text-logic|${sourceVersion ?? ''}|${lineStart}-${lineEnd}`;
-      addDraft(`Plain-text logic review: ${item.artifact.filePath} lines ${lineStart}-${lineEnd}`, undefined, refs, key,
-        'No parser-backed entry point, branch, dependency, or runtime path is inferred for this unsupported language segment.', undefined,
+      const window = segment.sourceRange.lineWindow;
+      const key = `${item.artifact.id}|plain-text-logic|${sourceVersion ?? ''}|${lineStart}-${lineEnd}${window ? `:${window.startOffset}-${window.endOffsetExclusive}` : ''}`;
+      const location = window ? `line ${lineStart}, UTF-16 offsets [${window.startOffset}, ${window.endOffsetExclusive})` : `lines ${lineStart}-${lineEnd}`;
+      addDraft(`Plain-text logic review: ${item.artifact.filePath} ${location}`, undefined, refs, key,
+        'This text unit has no parser-backed entry point, branch, dependency, or runtime path.', undefined,
         { analysisKind: 'plain_text_logic', sourceRange: segment.sourceRange });
     }
   }
@@ -2455,7 +2457,7 @@ export function deriveReviewAnalysisMap(
   if (declarationClassifications.length) limitations.push(`${declarationClassifications.length} declaration-only artifact${declarationClassifications.length === 1 ? ' was' : 's were'} retained for full source sweeps; signatures do not create executable operations or absence-resolution proof.`);
   if (nonExecutableClassifications.length) limitations.push(`${nonExecutableClassifications.length} statically literal or inert artifact${nonExecutableClassifications.length === 1 ? ' was' : 's were'} retained for full source sweeps; these inputs do not create executable operations or absence-resolution proof.`);
   if (unsupportedArtifactCount > 0) limitations.push(`${unsupportedArtifactCount} source or configuration artifact${unsupportedArtifactCount === 1 ? ' was' : 's were'} outside the supported parser; parser-backed coverage remains unverified.`);
-  if (plainTextLogicArtifacts.length > 0) limitations.push(`${plainTextLogicArtifacts.length} unsupported source artifact${plainTextLogicArtifacts.length === 1 ? ' uses' : 's use'} plain-text-only handling across ${plainTextLogicUnitCount} bounded assessment unit${plainTextLogicUnitCount === 1 ? '' : 's'}; parser, executable-path and runtime coverage remain unverified.`);
+  if (plainTextLogicArtifacts.length > 0) limitations.push(`${plainTextLogicArtifacts.length} source artifact${plainTextLogicArtifacts.length === 1 ? ' uses' : 's use'} plain-text-only handling across ${plainTextLogicUnitCount} bounded assessment unit${plainTextLogicUnitCount === 1 ? '' : 's'}; parser, executable-path and runtime coverage remain unverified.`);
   if (externalCallbackBoundaryCount > 0) limitations.push(`${externalCallbackBoundaryCount} JSX callback binding${externalCallbackBoundaryCount === 1 ? ' is' : 's are'} supplied by an enclosing caller; local binding syntax may be assessed, but callback behavior remains outside the selected source scope and cannot support absence-based resolution.`);
   if (unsupportedArtifacts.length > 100) limitations.push(`${unsupportedArtifacts.length - 100} additional unsupported artifacts were omitted from the map listing; all remain unverified.`);
   if (resolvedModuleEdgeCount || unresolvedModuleEdgeCount) limitations.push(`Selected-source module resolution mapped ${resolvedModuleEdgeCount} named edge${resolvedModuleEdgeCount === 1 ? '' : 's'} and left ${unresolvedModuleEdgeCount} edge${unresolvedModuleEdgeCount === 1 ? '' : 's'} unresolved; only frozen selected sources were considered.`);

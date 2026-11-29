@@ -232,7 +232,14 @@ export function buildCheckResult(input: {
 
   const codeGaps: string[] = check.notes.filter(note => !/^Browser tests/i.test(note));
   const browserGaps: string[] = check.notes.filter(note => /^Browser tests/i.test(note));
-  if (review && codeState === 'failed') codeGaps.push(`The code review stopped before it finished${review.failureReason ? `: ${review.failureReason}` : '.'}`);
+  if (review && codeState === 'failed') {
+    const blockingGaps = input.evidenceAssessment?.gaps.filter(gap => gap.severity === 'blocking') ?? [];
+    if (blockingGaps.length) {
+      for (const gap of blockingGaps) codeGaps.push(gap.code === 'source_analysis_context_limit'
+        ? 'The selected files exceed the Code Review assessment limit. Review a smaller folder or file and try again.'
+        : gap.detail || gap.title);
+    } else codeGaps.push(`The code review stopped before it finished${review.failureReason ? `: ${review.failureReason}` : '.'}`);
+  }
   if (codeState === 'cancelled') codeGaps.push('The code review was stopped.');
   if (codeState === 'paused') codeGaps.push('The code review is paused because the AI provider reached a limit. Resume it from Details.');
   // Parts the review could not confirm ("Completed with gaps") are explained under How this was tested,
@@ -246,7 +253,12 @@ export function buildCheckResult(input: {
   for (const gap of input.evidenceAssessment?.gaps ?? []) {
     if (gap.code === 'pdf_visual_content_unverified') codeGaps.push(gap.detail);
   }
-  if (autoTest?.error && (browserState === 'failed' || browserState === 'paused')) browserGaps.push(`Browser tests ${browserState === 'paused' ? 'paused' : 'stopped'}: ${autoTest.error.message}`);
+  if (autoTest?.error && (browserState === 'failed' || browserState === 'paused')) {
+    const fallback = (check.requestedMode ?? check.mode) === 'both' && browserStartupFailed(autoTest);
+    browserGaps.push(fallback
+      ? `Switched to Code because Browser could not start. ${autoTest.error.message}`
+      : `Browser tests ${browserState === 'paused' ? 'paused' : 'stopped'}: ${autoTest.error.message}`);
+  }
   if (browserState === 'cancelled') browserGaps.push('The browser tests were stopped.');
   for (const test of autoTest?.dropped ?? []) browserGaps.push(`Proposed browser test “${test.name}”: ${test.reason}`);
   const unitGaps: string[] = [];
