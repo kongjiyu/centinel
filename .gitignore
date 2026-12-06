@@ -75,3 +75,16 @@ supabase/.branches/
 
 # Sample Shop copy prepared by "Try the Sample Shop" (runtime data)
 samples/
+
+# Local-only FYP thesis material and harness runs (6 Dec 2026, user decision: public repo)
+.harness/
+.hermes/
+docs/report/
+docs/chapter1/
+docs/chapter2/
+docs/chapter4/
+docs/chapter5/
+docs/chapter6/
+docs/briefings/
+docs/meeting-notes/
+*.bak.*
