@@ -55,7 +55,7 @@ export function ConversationQuestion({ request, question, options, deadlineAt, o
   };
 
   return <section className="pc-card pc-chat-card pc-question-panel" aria-labelledby={`${id}-heading`}>
-    <h2 id={`${id}-heading`} className="pc-card-title">ORIN has a question</h2>
+    <h2 id={`${id}-heading`} className="pc-card-title">Centinel has a question</h2>
     <p className="pc-question-context">For: {request.input.text}</p>
     <div className="pc-markdown pc-question-copy"><ReactMarkdown skipHtml disallowedElements={['img']} components={{ a: ({ children }) => <span>{children}</span> }}>{active.text}</ReactMarkdown></div>
     <fieldset className="pc-question-answer-list" disabled={saving}>

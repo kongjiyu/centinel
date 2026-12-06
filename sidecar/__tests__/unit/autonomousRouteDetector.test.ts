@@ -5,6 +5,22 @@ const has = (routes: ReturnType<typeof detectRoutes>, expected: Partial<ReturnTy
   expect(routes).toEqual(expect.arrayContaining([expect.objectContaining(expected)]));
 
 describe('autonomous route detector', () => {
+  it('finds a route table the app maps to pages itself, but not plain objects with a path (alpha, 6 Dec 2026)', () => {
+    const routes = detectRoutes([{ path: 'src/config/routes.tsx', text: [
+      'export const routes = [',
+      '  {path: "/records", component: RecordsIndex},',
+      '  {',
+      '    path: "/tournaments/:id/view",',
+      '    component: TournamentView,',
+      '  },',
+      '];',
+      "const api = { path: '/api/upload', method: 'POST' };",
+    ].join('\n') }]);
+    has(routes, { path: '/records', kind: 'page', line: 2 });
+    has(routes, { path: '/tournaments/:id/view', kind: 'page', line: 4 });
+    expect(routes.some(route => route.path === '/api/upload')).toBe(false);
+  });
+
   it('finds Express-style server routes but ignores client receivers', () => {
     const routes = detectRoutes([{ path: 'server/app.ts', text: [
       "import express from 'express';",

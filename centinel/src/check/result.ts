@@ -142,6 +142,10 @@ function describe(value: unknown): string {
 /** What a fixed full-check test saw, as Expected/Observed lines. Null for tests the AI wrote. */
 function fixedTestChecks(test: AutoTestEntry): Array<{ expected: string; observed: string }> | null {
   if (test.kind === 'smoke' && test.smoke) return test.smoke.pages.filter(page => !page.ok).map(page => ({ expected: `${page.path} opens without errors.`, observed: page.problem ?? 'The page showed an error.' }));
+  if (test.kind === 'access' && test.access) return test.access.pages.filter(page => !page.ok).map(page => ({
+    expected: `${page.path} sends a signed-out visitor to sign in, or says sign-in is needed (${page.basis}, so it looks like a page for signed-in users).`,
+    observed: `A signed-out visitor saw a form with ${page.fields} field${page.fields === 1 ? '' : 's'}${page.fieldNames.length ? ` (${page.fieldNames.join(', ')})` : ''} and no sign-in message.`,
+  }));
   if (test.kind === 'usability' && test.usability?.failures.length) return test.usability.failures.map(failure => ({ expected: failure.expected, observed: failure.observed }));
   return null;
 }
@@ -208,6 +212,16 @@ export function tallyRequirements(requirements: Requirement[], tests: AutoTestEn
   return { total: all.size, notMet: failedRefs.size, met: metNames.length, notChecked: 0, notMetNames, metNames };
 }
 
+/** Why a finished Auto test ran no browser test: the empty-page scan and the planner's own explanation. */
+export function noBrowserTestReason(autoTest: AutoTestSession | null): string {
+  const pages = autoTest?.exploration?.pages ?? [];
+  const empty = pages.length > 0 && pages.every(page => page.controls === 0);
+  const reply = autoTest?.reply?.trim();
+  const shown = pages.slice(0, 4).map(page => page.path).join(', ');
+  const scan = empty ? ` The app started, but Centinel found no links, buttons or fields on the pages it opened (${shown}${pages.length > 4 ? ', …' : ''}). The app may not have loaded, for example because settings it needs are missing.` : '';
+  return `Browser tests did not run: no test was written.${scan}${reply ? ` The AI said: “${reply.replace(/[“”]/g, '"')}”` : ''}`;
+}
+
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 export function buildCheckResult(input: {
@@ -238,7 +252,7 @@ export function buildCheckResult(input: {
       for (const gap of blockingGaps) codeGaps.push(gap.code === 'source_analysis_context_limit'
         ? 'The selected files exceed the Code Review assessment limit. Review a smaller folder or file and try again.'
         : gap.detail || gap.title);
-    } else codeGaps.push(`The code review stopped before it finished${review.failureReason ? `: ${review.failureReason}` : '.'}`);
+    } else { const reason = plainReason(review.failureReason); codeGaps.push(`The code review stopped before it finished${reason ? `: ${reason}` : '.'}`); }
   }
   if (codeState === 'cancelled') codeGaps.push('The code review was stopped.');
   if (codeState === 'paused') codeGaps.push('The code review is paused because the AI provider reached a limit. Resume it from Details.');
@@ -261,6 +275,9 @@ export function buildCheckResult(input: {
   }
   if (browserState === 'cancelled') browserGaps.push('The browser tests were stopped.');
   for (const test of autoTest?.dropped ?? []) browserGaps.push(`Proposed browser test “${test.name}”: ${test.reason}`);
+  // A finished browser part with no test is never a clean result (6 Dec 2026, alpha finding A-6).
+  const noBrowserTest = browserState === 'done' && !tests.length;
+  if (noBrowserTest) browserGaps.push(noBrowserTestReason(autoTest));
   const unitGaps: string[] = [];
   // A project without unit tests is not a gap; tests Centinel could not run are.
   if (unitEntry && ['blocked', 'not_tested'].includes(unitEntry.state) && unitEntry.unit?.present !== false) unitGaps.push(`Unit tests did not run: ${unitEntry.unit?.reason ?? unitEntry.reason ?? 'they could not start.'}`);
@@ -272,12 +289,12 @@ export function buildCheckResult(input: {
     const outOfScope = Math.max(0, ...explorations.map(item => item.outOfScope ?? 0));
     const who = explorations.length === 1 ? 'The exploratory test' : `${explorations.length} exploratory runs`;
     const reached = `${who} reached ${plural(sum('screens'), 'screen')} and pressed ${plural(sum('actions'), 'control')}${explorations.length > 1 ? ' in total' : ''}.`;
-    const skipped = outOfScope ? ` ${plural(outOfScope, 'control')} that need${outOfScope === 1 ? 's' : ''} typing or would order, pay, delete or send ${outOfScope === 1 ? 'is' : 'are'} never pressed by exploration.` : '';
+    const skipped = outOfScope ? ` ${plural(outOfScope, 'other control')} ${outOfScope === 1 ? 'was' : 'were'} not pressed: exploration never types, orders, pays, deletes or sends, and it skips controls it cannot tell apart from others with the same name.` : '';
     // Records saved before 19 Nov 2026 count a control once per screen, without separating controls exploration may not press.
     const legacy = explorations.some(item => item.seen === undefined);
     const untriedText = `${plural(sum('untried'), 'control')} it was allowed to press ${sum('untried') === 1 ? 'was' : 'were'} not tried.`;
     // An older record's count repeats controls on every screen, so it cannot show a real gap; it is a note only.
-    if (sum('untried') && legacy) explorationNotes.push(`${reached} This check was saved before ORIN counted each control once, so it cannot say whether any control was left unpressed.`);
+    if (sum('untried') && legacy) explorationNotes.push(`${reached} This check was saved before Centinel counted each control once, so it cannot say whether any control was left unpressed.`);
     else if (sum('untried')) browserGaps.push(`${reached} ${untriedText}${skipped}`);
     else explorationNotes.push(`${reached} It tried every control it was allowed to press.${skipped}`);
   }
@@ -309,10 +326,15 @@ export function buildCheckResult(input: {
   } else if ([codeState, browserState].every(state => ['failed', 'cancelled', 'not_requested', 'not_started', 'paused'].includes(state)) && !total) {
     verdict = codeState === 'paused' || browserState === 'paused' ? 'The check is paused.' : codeState === 'cancelled' || browserState === 'cancelled' ? 'The check was stopped.' : 'The check stopped before it finished.';
     verdictDetail = 'Nothing was found before it ended. See what was not checked below.';
+  } else if (!total && noBrowserTest && codeState !== 'done') {
+    verdict = 'Nothing was tested in the browser.';
+    verdictDetail = 'No browser test ran. The reason is shown below.';
   } else if (!total) {
-    verdict = notChecked.length ? 'The check finished with gaps.' : 'No problems found.';
+    // A browser test that could not finish or was unclear is a gap too (6 Dec 2026, alpha: one stuck test still read "No problems found").
+    const gaps = notChecked.length + stuckTests.length;
+    verdict = gaps ? 'The check finished with gaps.' : 'No problems found.';
     const parts = [codeState === 'done' ? 'the code' : null, browserState === 'done' ? plural(tests.length, 'browser test') : null].filter(Boolean);
-    verdictDetail = notChecked.length ? (shownGaps ? 'Some parts were not checked. They are listed below.' : LIMITS_ONLY) : parts.length ? `ORIN checked ${parts.join(' and ')}.` : null;
+    verdictDetail = gaps ? (shownGaps ? 'Some parts were not checked. They are listed below.' : LIMITS_ONLY) : parts.length ? `Centinel checked ${parts.join(' and ')}.` : null;
   } else if (proven.length) {
     verdict = `${plural(total, 'problem')} found. ${proven.length} proven in the browser.`;
   } else {
@@ -370,8 +392,8 @@ export function checkProblemSummary(result: CheckResult) {
   const problems = [...result.proven, ...result.foundInCode];
   const problemRisk = problems.reduce<RiskLevel | undefined>((highest, { risk }) =>
     risk && (!highest || riskLevelRank(risk) < riskLevelRank(highest)) ? risk : highest, undefined);
-  return { problemCount: problems.length, problemRisk, highProblemCount: problems.filter(problem => problem.risk === 'high').length };
+  return { problemCount: problems.length, problemRisk, highProblemCount: problems.filter(problem => problem.risk === 'high').length, coverageIncomplete: hasCoverageGaps(result) };
 }
 
-export const hasCoverageGaps = (result: CheckResult) => result.notChecked.length > 0 ||
+export const hasCoverageGaps = (result: CheckResult) => result.notChecked.length > 0 || result.stuckTests.length > 0 ||
   [result.codeState, result.browserState].some(state => state === 'cancelled' || state === 'failed' || state === 'paused');

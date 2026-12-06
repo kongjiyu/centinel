@@ -301,7 +301,7 @@ export function AppShell({ screen, onNavigate, projects, pendingConversationQues
                             <OverflowText text={project.name} />
                           </button>
                           {hasQuestion && <button type="button" className="sidebar-project-question"
-                            aria-label={`Open pending ORIN question for ${project.name}`} title="Open pending question"
+                            aria-label={`Open pending Centinel question for ${project.name}`} title="Open pending question"
                             onClick={() => onNavigate({ name: 'project', projectId: project.id, questionFocus: Date.now() })}>
                             {countdown && <svg className="sidebar-project-question-ring" viewBox="0 0 20 20" aria-hidden="true">
                               <circle cx="10" cy="10" r="8.5" strokeDasharray="53.4" strokeDashoffset={53.4 * (1 - countdown.progress)} />

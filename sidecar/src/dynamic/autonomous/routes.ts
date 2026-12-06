@@ -10,7 +10,7 @@ const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 
 /** Auto test sessions running in this sidecar process. */
 export class AutoTestRuntime {
-  private readonly active = new Map<string, { controller: AbortController; done: Promise<AutoTestSession>; projectId: string }>();
+  private readonly active = new Map<string, { controller: AbortController; done: Promise<AutoTestSession>; projectId: string; ownerId: string }>();
   private readonly installDecisions = new Map<string, { id: string; finish(approved: boolean): void }>();
   isActive(id: string) { return this.active.has(id); }
   activeFor(projectId: string) { return [...this.active.entries()].find(([, entry]) => entry.projectId === projectId)?.[0] ?? null; }
@@ -34,10 +34,23 @@ export class AutoTestRuntime {
       this.installDecisions.get(session.id)?.finish(false);
       this.active.delete(session.id);
     });
-    this.active.set(session.id, { controller, done, projectId: session.projectId });
+    this.active.set(session.id, { controller, done, projectId: session.projectId, ownerId: session.ownerId });
     return done;
   }
   cancel(id: string) { this.active.get(id)?.controller.abort(); return this.active.get(id)?.done; }
+  /**
+   * A newer check replaces an earlier one of the same project and person that is still only waiting for the install
+   * answer: nothing was installed or tested, and the question was shown where the new check could not see it
+   * (alpha A-5, 6 Dec 2026, user approved). A check that is testing, or another member's, still blocks.
+   */
+  async replaceWaiting(projectId: string, ownerId: string): Promise<boolean> {
+    const id = this.activeFor(projectId);
+    const entry = id ? this.active.get(id) : undefined;
+    if (!id || !entry || entry.ownerId !== ownerId || !this.installDecisions.has(id)) return false;
+    entry.controller.abort();
+    await Promise.race([entry.done.catch(() => undefined), new Promise(resolve => setTimeout(resolve, 10_000))]);
+    return !this.active.has(id);
+  }
   answerInstall(id: string, questionId: string, approved: boolean) {
     const question = this.installDecisions.get(id);
     if (question?.id !== questionId) return false;
@@ -107,7 +120,7 @@ export async function handleAutoTestRoute(request: { method: string; pathname: s
   /** A session left running by a sidecar that has since restarted cannot continue. */
   const reconcile = async (session: AutoTestSession) => {
     if (TERMINAL.has(session.stage) || runtime.isActive(session.id) || session.ownerId !== deps.ownerId) return session;
-    const stopped: AutoTestSession = { ...session, stage: 'failed', updatedAt: new Date().toISOString(), error: { reason: 'interrupted', message: 'ORIN restarted while this Auto test was running. Start it again.' },
+    const stopped: AutoTestSession = { ...session, stage: 'failed', updatedAt: new Date().toISOString(), error: { reason: 'interrupted', message: 'Centinel restarted while this Auto test was running. Start it again.' },
       tests: session.tests.map(test => test.state === 'queued' || test.state === 'running' ? { ...test, state: 'not_tested' as const } : test),
       lanes: session.lanes.map(lane => ({ ...lane, state: 'stopped' as const, currentTestId: null })) };
     delete stopped.startupQuestion;
@@ -126,7 +139,6 @@ export async function handleAutoTestRoute(request: { method: string; pathname: s
       const folder = validFolder(body.folder ?? await deps.defaultFolder(projectId));
       const lanes = body.lanes === undefined ? undefined : Number(body.lanes);
       if (lanes !== undefined && (!Number.isInteger(lanes) || lanes < 1 || lanes > MAX_LANES)) throw new DynamicContractError(400, `Run between 1 and ${MAX_LANES} tests at once.`);
-      if (runtime.activeFor(projectId)) throw new DynamicContractError(409, 'An Auto test is already running for this project. Wait for it or cancel it first.');
       // Project conversation (13 Nov 2026): a typed request, an existing test to change, or saved tests to run again.
       const text = body.request === undefined || body.request === null ? null : typeof body.request === 'string' ? body.request.trim() : '';
       if (text !== null && (!text || text.length > MAX_REQUEST_CHARS)) throw new DynamicContractError(400, `Write a request of up to ${MAX_REQUEST_CHARS} characters.`);
@@ -135,6 +147,10 @@ export async function handleAutoTestRoute(request: { method: string; pathname: s
       const pinned = testRefs(body.pinned, 'pinned');
       if (baseRef && text === null) throw new DynamicContractError(400, 'Say how the test should change.');
       if (rerun.length && text !== null) throw new DynamicContractError(400, 'Run saved tests or send a request, not both.');
+      // A full check's test focus (6 Dec 2026): guidance for planning that keeps the fixed tests, unlike a typed request.
+      const focus = body.focus === undefined || body.focus === null ? null : typeof body.focus === 'string' ? body.focus.trim() : '';
+      if (focus !== null && (!focus || focus.length > MAX_REQUEST_CHARS)) throw new DynamicContractError(400, `Write a test focus of up to ${MAX_REQUEST_CHARS} characters.`);
+      if (focus !== null && (text !== null || rerun.length || baseRef)) throw new DynamicContractError(400, 'A test focus is for a full check, not for a request or saved tests.');
       const loadPreset = async (ref: TestRef): Promise<AutoTestPreset> => {
         const source = await deps.store.get(projectId, ref.sessionId);
         const entry = source?.tests.find(test => test.id === ref.testId);
@@ -150,7 +166,10 @@ export async function handleAutoTestRoute(request: { method: string; pathname: s
       }
       const presets = await Promise.all([...rerun, ...pinned].map(loadPreset));
       const conversational = typed !== null || rerun.length > 0;
-      const session = newAutoTestSession({ id: crypto.randomUUID(), projectId, ownerId: deps.ownerId, folder, lanes: lanes ?? (conversational ? 1 : undefined), request: typed, presets, planning: rerun.length ? false : undefined, startupPermission: permission });
+      // Only after the request is valid, so a rejected request never replaces an earlier check.
+      if (runtime.activeFor(projectId)) await runtime.replaceWaiting(projectId, deps.ownerId);
+      if (runtime.activeFor(projectId)) throw new DynamicContractError(409, 'An Auto test is already running for this project. Wait for it or cancel it first.');
+      const session = newAutoTestSession({ id: crypto.randomUUID(), projectId, ownerId: deps.ownerId, folder, lanes: lanes ?? (conversational ? 1 : undefined), request: typed, ...(focus ? { focus } : {}), presets, planning: rerun.length ? false : undefined, startupPermission: permission });
       await deps.store.save(session);
       const sideEffects = await deps.createDeps(projectId, session);
       void runtime.start(session, sideEffects).catch(() => undefined);

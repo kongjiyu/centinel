@@ -7,7 +7,7 @@
     "withGlobalTauri": false
   },
   "package": {
-    "productName": "ORIN",
+    "productName": "Centinel",
     "version": "0.2.4"
   },
   "tauri": {
@@ -104,7 +104,7 @@
         "minWidth": 620,
         "resizable": true,
         "theme": "Light",
-        "title": "ORIN",
+        "title": "Centinel",
         "titleBarStyle": "Visible",
         "width": 1280
       }

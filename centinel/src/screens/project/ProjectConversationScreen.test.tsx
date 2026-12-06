@@ -78,7 +78,7 @@ describe('project conversation', () => {
     if (entry === 'toolbar') {
       await userEvent.click(screen.getByRole('button', { name: 'Run a full check' }));
     } else {
-      await userEvent.type(screen.getByRole('textbox', { name: 'Message to ORIN' }), 'Run both');
+      await userEvent.type(screen.getByRole('textbox', { name: 'Message to Centinel' }), 'Run both');
       await userEvent.click(screen.getByRole('button', { name: 'Send' }));
     }
     await waitFor(() => expect(window.localStorage.getItem('centinel:checks:local')).toContain('"mode":"both"'));
@@ -96,7 +96,7 @@ describe('project conversation', () => {
     saveCheck(latest);
     renderScreen();
     await returnToConversation(userEvent.setup());
-    await userEvent.type(screen.getByRole('textbox', { name: 'Message to ORIN' }), 'What did that check cover?');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message to Centinel' }), 'What did that check cover?');
     await userEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByRole('heading', { name: 'Which Check do you mean?' })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /Latest catalogue.*Recommended/ })).toBeInTheDocument();
@@ -137,7 +137,7 @@ describe('project conversation', () => {
       title: 'Latest catalogue', focus: 'Check catalogue', createdAt: '2026-11-25T10:30:00Z' });
     renderScreen();
     await returnToConversation(user);
-    const input = screen.getByRole('textbox', { name: 'Message to ORIN' });
+    const input = screen.getByRole('textbox', { name: 'Message to Centinel' });
     await user.type(input, 'What did that check cover?');
     await user.click(screen.getByRole('button', { name: 'Send' }));
     await user.click(screen.getByRole('radio', { name: 'Something else' }));
@@ -164,8 +164,8 @@ describe('project conversation', () => {
     const card = within(await screen.findByRole('region', { name: 'Check Two mugs total $24.00' }));
     expect(card.getByText('Proven in the browser')).toBeInTheDocument();
     await user.click(card.getByRole('button', { name: 'View' }));
-    expect(screen.getByRole('complementary', { name: 'What ORIN knows' })).toHaveClass('is-open');
-    expect(within(screen.getByRole('complementary', { name: 'What ORIN knows' }))
+    expect(screen.getByRole('complementary', { name: 'What Centinel knows' })).toHaveClass('is-open');
+    expect(within(screen.getByRole('complementary', { name: 'What Centinel knows' }))
       .getByText('Two mugs total $24.00', { selector: '.pc-side-meta' })).toBeInTheDocument();
     expect(navigate).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Back to the conversation' }));
@@ -178,7 +178,7 @@ describe('project conversation', () => {
       reviewId: 'review-1', mode: 'code', phase: 'done', createdAt: '2026-11-25T10:00:00Z', updatedAt: '2026-11-25T10:01:00Z',
       focus: 'Review checkout', documents: [], notes: [] });
     renderScreen();
-    const panel = screen.getByRole('complementary', { name: 'What ORIN knows' });
+    const panel = screen.getByRole('complementary', { name: 'What Centinel knows' });
     await waitFor(() => expect(panel).toHaveClass('is-open'));
     expect(within(panel).getByText('Latest saved Check', { selector: '.pc-side-meta' })).toBeInTheDocument();
     const pane = document.querySelector<HTMLElement>('.ck-detail-content')!;
@@ -211,7 +211,7 @@ describe('project conversation', () => {
     const user = userEvent.setup();
     renderScreen();
     const text = 'In the Browser, verify the home page shows "Ceramic Mug".';
-    await user.type(screen.getByLabelText('Message to ORIN'), text + '{Enter}');
+    await user.type(screen.getByLabelText('Message to Centinel'), text + '{Enter}');
     expect(api.sendConversationRequest).toHaveBeenCalledWith('p1', expect.objectContaining({ text, mode: 'browser', permission: 'auto' }));
     expect(api.startAutoTest).not.toHaveBeenCalled();
   });
@@ -223,7 +223,7 @@ describe('project conversation', () => {
     vi.mocked(api.autoTests).mockResolvedValue([session({ updatedAt: '2026-11-26T12:05:00.000Z', repository: { fingerprint: 'f', files: 10, routes: 4, forms: 1, requirements: true, truncated: false, persistence: [] }, launch: { recipeId: 'r', label: 'node server.js', framework: 'node', url: 'http://localhost:4101', portHonored: true, installing: false, log: '' }, exploration: { pages: [{ path: '/', controls: 8 }], controls: 8 } })]);
     const onNavigate = renderScreen();
     expect(await screen.findByText('Test that two mugs cost $24.00')).toBeInTheDocument();
-    const reply = screen.getByRole('region', { name: "ORIN's reply" });
+    const reply = screen.getByRole('region', { name: "Centinel's reply" });
     const outcome = within(reply).getByText('I found a problem in “Two mugs total $24.00”. I expected the page to show “$24.00”. The browser recorded “This was not shown on the page”.');
     expect(outcome.closest('.pc-result-text')?.querySelector('.ci-triangle')).toBeNull();
     const card = screen.getByRole('region', { name: 'Check Two mugs total $24.00' });
@@ -254,7 +254,7 @@ describe('project conversation', () => {
     vi.mocked(api.autoTests).mockResolvedValue([session({ tests: [], stage: 'failed', reply: null, updatedAt: '2026-11-26T12:05:00.000Z',
       error: { reason: 'browser_startup', message: 'The Browser Check could not start.' } })]);
     renderScreen();
-    const reply = await screen.findByRole('region', { name: "ORIN's reply" });
+    const reply = await screen.findByRole('region', { name: "Centinel's reply" });
     expect(within(reply).getByText(/The Browser Check could not start/).closest('.pc-error')?.querySelector('.ci-triangle')).toBeInTheDocument();
     const actions = within(reply).getByRole('group', { name: 'Reply actions' });
     expect(actions.firstElementChild?.tagName).toBe('TIME');
@@ -276,7 +276,7 @@ describe('project conversation', () => {
     renderScreen();
     await user.click(await screen.findByRole('button', { name: 'Change it' }));
     expect(screen.getByText('Changing “Two mugs total $24.00”')).toBeInTheDocument();
-    await user.type(screen.getByLabelText('Message to ORIN'), 'Also check three mugs{Enter}');
+    await user.type(screen.getByLabelText('Message to Centinel'), 'Also check three mugs{Enter}');
     expect(api.startAutoTest).toHaveBeenCalledWith('p1', { request: 'Also check three mugs', base: { sessionId: session().id, testId: test().id }, lanes: 1, startupPermission: 'auto' });
   });
 
@@ -286,7 +286,7 @@ describe('project conversation', () => {
     await user.click(screen.getByRole('combobox', { name: 'Project conversation permission' }));
     await user.click(screen.getByRole('option', { name: /Ask first/ }));
     expect(screen.getByText('Permission mode changed to Ask first.')).toBeInTheDocument();
-    await user.type(screen.getByLabelText('Message to ORIN'), 'Use admin@test.com / test123 to check orders{Enter}');
+    await user.type(screen.getByLabelText('Message to Centinel'), 'Use admin@test.com / test123 to check orders{Enter}');
     expect(screen.getByText('The AI will see this account. Use test accounts only.')).toBeInTheDocument();
     expect(api.startAutoTest).not.toHaveBeenCalled();
     expect(api.sendConversationRequest).toHaveBeenCalledWith('p1', expect.objectContaining({
@@ -298,7 +298,7 @@ describe('project conversation', () => {
     const user = userEvent.setup();
     renderScreen(vi.fn(), { ...project, workspacePath: '' });
     expect(screen.getByRole('button', { name: /Run a full check/ })).toBeDisabled();
-    await user.type(screen.getByLabelText('Message to ORIN'), 'Test sign in{Enter}');
+    await user.type(screen.getByLabelText('Message to Centinel'), 'Test sign in{Enter}');
     expect(api.startAutoTest).not.toHaveBeenCalled();
     expect(api.sendConversationRequest).toHaveBeenCalledWith('p1', expect.objectContaining({ text: 'Test sign in' }));
   });
@@ -310,7 +310,7 @@ describe('project conversation', () => {
     expect(screen.queryByText('Passes only if')).not.toBeInTheDocument();
   });
 
-  it('shows the latest saved result in What ORIN knows and downloads its report', async () => {
+  it('shows the latest saved result in What Centinel knows and downloads its report', async () => {
     const user = userEvent.setup();
     const review = { id: 'r1', projectId: 'p1', status: 'completed', createdAt: '2026-11-12T10:00:00.000Z', progressJson: '{}', failureReason: '' };
     vi.mocked(api.listStaticSessions).mockResolvedValue([review] as never);
@@ -325,12 +325,12 @@ describe('project conversation', () => {
     vi.mocked(api.exportProjectReport).mockResolvedValue({ downloads: { pdf: 'https://example.test/report.pdf', markdown: null, json: null } } as never);
     const open = vi.spyOn(globalThis, 'open').mockReturnValue(null);
     const onNavigate = renderScreen();
-    const panel = screen.getByRole('complementary', { name: 'What ORIN knows' });
+    const panel = screen.getByRole('complementary', { name: 'What Centinel knows' });
     expect(await within(panel).findByText('Orders open without sign-in')).toBeInTheDocument();
     expect(panel).toHaveClass('is-open');
     expect(within(panel).getByRole('button', { name: 'Back to the conversation' })).toHaveAttribute('aria-expanded', 'true');
     expect(onNavigate).not.toHaveBeenCalled();
-    expect(screen.queryByRole('textbox', { name: 'Message to ORIN' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Message to Centinel' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save for every check' })).not.toBeInTheDocument();
     expect(within(panel).getByText('Orders open without sign-in')).toBeInTheDocument();
     expect(within(panel).queryByText('Debug output')).not.toBeInTheDocument();
@@ -353,7 +353,7 @@ describe('project conversation', () => {
     const full = session({ request: undefined, tests: [test(), test({ id: 't-ok', name: 'Sign in works', state: 'passed' })] } as never);
     vi.mocked(api.autoTests).mockResolvedValue([full]);
     renderScreen();
-    const panel = screen.getByRole('complementary', { name: 'What ORIN knows' });
+    const panel = screen.getByRole('complementary', { name: 'What Centinel knows' });
     expect(await within(panel).findByText('Browser tests · 1 of 2 failed')).toBeInTheDocument();
     expect(within(panel).getByTitle('Sign in works: passed')).toBeInTheDocument();
   });

@@ -1,5 +1,5 @@
 /**
- * A Check is everything ORIN did after one press of Start (DESIGN.md §3).
+ * A Check is everything Centinel did after one press of Start (DESIGN.md §3).
  * It is a thin, device-local index over existing records: the project, one Review
  * and one Auto test session. Results always come from those saved records.
  */
@@ -50,6 +50,7 @@ export type CheckDocument = { name: string; base64: string; saved?: { projectId:
 export type StartCheckInput = {
   startupPermission?: import('./projectPrefs').PermissionMode;
   sourceArtifactIds?: string[];
+  /** The test focus for the browser tests; it steers planning and never removes the fixed tests. */
   browserRequest?: string;
   referenceCheckIds?: string[];
   projectId?: string;

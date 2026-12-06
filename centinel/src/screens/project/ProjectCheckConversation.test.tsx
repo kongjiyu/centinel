@@ -66,7 +66,7 @@ beforeEach(() => {
     createdAt: review.createdAt, updatedAt: review.updatedAt, mode: 'code', phase: 'done', documents: [], focus: 'Review orders', notes: [] });
 });
 
-it('moves Stop to the composer while ORIN works and keeps the draft through cancellation', async () => {
+it('moves Stop to the composer while Centinel works and keeps the draft through cancellation', async () => {
   const id = '66666666-6666-4666-8666-666666666666';
   const running = { ...accepted({ id, text: 'Explain the catalogue.', mode: 'browser', permission: 'auto', references: [] }), state: 'planning' } as const;
   vi.mocked(api.conversationRequests).mockResolvedValue([running]);
@@ -74,10 +74,10 @@ it('moves Stop to the composer while ORIN works and keeps the draft through canc
   const user = userEvent.setup();
   render(<Workspace />);
   await returnToConversation(user);
-  const stop = await screen.findByRole('button', { name: 'Stop ORIN' });
+  const stop = await screen.findByRole('button', { name: 'Stop Centinel' });
   expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
   expect(screen.getByText(/^Working for/).parentElement?.querySelector('.ci.ci-spin')).toBeInTheDocument();
-  const draft = screen.getByRole('textbox', { name: 'Message to ORIN' });
+  const draft = screen.getByRole('textbox', { name: 'Message to Centinel' });
   await user.type(draft, 'Keep this draft{Enter}');
   expect(api.sendConversationRequest).not.toHaveBeenCalled();
   await user.click(stop);
@@ -120,7 +120,7 @@ it('opens a saved card, keeps the result while typing, attaches a problem and re
   expect(card.queryByText('Proven in the browser')).toBeNull();
   await user.click(card.getByRole('button', { name: 'View' }));
   expect(await screen.findByRole('button', { name: 'Back to the conversation' })).toBeInTheDocument();
-  expect(screen.getByRole('complementary', { name: 'What ORIN knows' })).toHaveClass('is-open');
+  expect(screen.getByRole('complementary', { name: 'What Centinel knows' })).toHaveClass('is-open');
   // The panel holds the check page's features, so there is no separate Open full Check (25 Nov 2026).
   expect(screen.queryByRole('button', { name: 'Open full Check' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Open Order Access' }));
@@ -157,7 +157,7 @@ it('recovers an accepted message after a lost acknowledgement and restart withou
   const user = userEvent.setup();
   const view = render(<Workspace />);
   await returnToConversation(user);
-  const prompt = screen.getByRole('textbox', { name: 'Message to ORIN' });
+  const prompt = screen.getByRole('textbox', { name: 'Message to Centinel' });
   await user.type(prompt, 'What is this project called?');
   await user.click(screen.getByRole('button', { name: 'Send' }));
   await screen.findByText('Connection lost');
@@ -171,7 +171,7 @@ it('recovers an accepted message after a lost acknowledgement and restart withou
   render(<Workspace />);
   await returnToConversation(user);
   expect(await screen.findByText('Sample shop.')).toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: 'Message to ORIN' })).toHaveValue('');
+  expect(screen.getByRole('textbox', { name: 'Message to Centinel' })).toHaveValue('');
   expect(api.conversationRequest).toHaveBeenCalledWith(projectId, input.id);
   expect(api.sendConversationRequest).toHaveBeenCalledOnce();
 });
@@ -185,7 +185,7 @@ it('restores an unsent project draft only for its original account after session
   const user = userEvent.setup();
   render(<Workspace />);
   await returnToConversation(user);
-  expect(screen.getByRole('textbox', { name: 'Message to ORIN' })).toHaveValue('Explain this problem');
+  expect(screen.getByRole('textbox', { name: 'Message to Centinel' })).toHaveValue('Explain this problem');
   expect(screen.getByRole('button', { name: 'Remove problem Order ownership' })).toBeInTheDocument();
 });
 
@@ -201,10 +201,10 @@ it('keeps a saved question above the composer and adds the answer only after sav
   const user = userEvent.setup();
   render(<Workspace />);
   await returnToConversation(user);
-  const card = await screen.findByRole('region', { name: 'ORIN has a question' });
+  const card = await screen.findByRole('region', { name: 'Centinel has a question' });
   expect(card.closest('.pc-thread')).toBeNull();
   expect(screen.queryByRole('dialog')).toBeNull();
-  const composer = screen.getByRole('textbox', { name: 'Message to ORIN' });
+  const composer = screen.getByRole('textbox', { name: 'Message to Centinel' });
   await user.type(composer, 'Draft while answering');
   expect(composer).toHaveValue('Draft while answering');
   await user.click(within(card).getByRole('radio', { name: /Code and browser/ }));
@@ -213,7 +213,7 @@ it('keeps a saved question above the composer and adds the answer only after sav
   expect(screen.queryByText('You selected')).toBeNull();
   await user.click(within(card).getByRole('button', { name: 'Send answer' }));
   expect(await screen.findByText('You selected')).toBeInTheDocument();
-  expect(screen.queryByRole('region', { name: 'ORIN has a question' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Centinel has a question' })).toBeNull();
   expect(screen.getByText('Question', { exact: true })).toBeInTheDocument();
   expect(api.answerConversationQuestion).toHaveBeenLastCalledWith(project.id, legacy.id, {
     revision: legacy.revision, questionId: question.id, answer: { kind: 'option', selectedOption: 1 }, askFirst: false,
@@ -228,7 +228,7 @@ it('keeps a safe response failure and its next step in the originating turn', as
   const user = userEvent.setup();
   render(<Workspace />);
   await returnToConversation(user);
-  const heading = await screen.findByText('ORIN could not verify its response.');
+  const heading = await screen.findByText('Centinel could not verify its response.');
   const inline = heading.closest<HTMLElement>('[role="status"]')!;
   expect(inline.closest('.pc-turn')).toHaveTextContent('Proceed with Code only first');
   expect(inline.closest('.pc-thread')).not.toBeNull();
@@ -236,7 +236,7 @@ it('keeps a safe response failure and its next step in the originating turn', as
   expect(inline).toHaveTextContent(/specific check that failed is unavailable/i);
   expect(inline).toHaveTextContent(/select Code and name the exact folder/i);
   expect(screen.queryByText('Internal diagnostic text')).toBeNull();
-  const composer = screen.getByRole('textbox', { name: 'Message to ORIN' });
+  const composer = screen.getByRole('textbox', { name: 'Message to Centinel' });
   await user.type(composer, 'Review src/automation');
   expect(composer).toHaveValue('Review src/automation');
   expect(screen.queryByRole('button', { name: 'View response error' })).toBeNull();
@@ -260,7 +260,7 @@ it('lists a PDF by filename and attaches it through @ for an explanation in Brow
   await user.click(within(preview).getByRole('button', { name: 'Close dialog' }));
   await user.click(screen.getByRole('combobox', { name: 'Check mode' }));
   await user.click(screen.getByRole('option', { name: 'Browser' }));
-  const composer = screen.getByRole('textbox', { name: 'Message to ORIN' });
+  const composer = screen.getByRole('textbox', { name: 'Message to Centinel' });
   await user.type(composer, 'Explain @report.pdf');
   await user.click(await screen.findByRole('button', { name: 'report.pdf' }));
   expect(within(screen.getByRole('list', { name: 'Draft attachments' })).getByText('PDF')).toBeInTheDocument();
@@ -303,7 +303,7 @@ it.each(['proceed', 'proceed with Code only first'])('switches Browser to Code a
   const user = userEvent.setup();
   render(<Workspace />);
   await returnToConversation(user);
-  const prompt = screen.getByRole('textbox', { name: 'Message to ORIN' });
+  const prompt = screen.getByRole('textbox', { name: 'Message to Centinel' });
   const mode = screen.getByRole('combobox', { name: 'Check mode' });
   expect(mode).toHaveTextContent('Browser');
   await user.click(screen.getByRole('combobox', { name: 'Project conversation permission' }));
@@ -312,7 +312,7 @@ it.each(['proceed', 'proceed with Code only first'])('switches Browser to Code a
   await screen.findByRole('button', { name: 'Run this scope' });
   expect(mode).toHaveTextContent(/^Code$/);
   expect(mode).toHaveClass('ck-mode-changed');
-  expect(screen.getByText('ORIN changed Check mode to Code.')).toBeInTheDocument();
+  expect(screen.getByText('Centinel changed Check mode to Code.')).toBeInTheDocument();
   expect(api.sendConversationRequest).toHaveBeenCalledWith(project.id, expect.objectContaining({ mode: 'code', permission: 'ask' }));
   expect(api.confirmConversationRequest).not.toHaveBeenCalled();
   await user.type(prompt, `${approval}{Enter}`);
@@ -330,7 +330,7 @@ it('keeps a waiting Browser plan untouched when the user asks to proceed with Co
   render(<Workspace />);
   await returnToConversation(user);
   await screen.findByText('Browser scope ready.');
-  const prompt = screen.getByRole('textbox', { name: 'Message to ORIN' });
+  const prompt = screen.getByRole('textbox', { name: 'Message to Centinel' });
   await user.type(prompt, 'Proceed with Code only first{Enter}');
   expect(await screen.findByText(/There is no Code-only plan waiting for approval/)).toBeInTheDocument();
   expect(prompt).toHaveValue('Proceed with Code only first');
@@ -352,7 +352,7 @@ it('tracks and approves a newly submitted Review by ID when history is unavailab
   render(<Workspace />);
   await returnToConversation(user);
   await screen.findByText(/Conversation history is temporarily unavailable/);
-  const prompt = screen.getByRole('textbox', { name: 'Message to ORIN' });
+  const prompt = screen.getByRole('textbox', { name: 'Message to Centinel' });
   await user.type(prompt, 'proceed a review on automation module{Enter}');
   await screen.findByRole('button', { name: 'Run this scope' });
   expect(api.sendConversationRequest).toHaveBeenCalledWith(project.id, expect.objectContaining({ mode: 'code' }));
@@ -369,7 +369,7 @@ it('restores each draft when switching checks and posts only the sent draft to t
   const user = userEvent.setup();
   render(<Workspace />);
   await returnToConversation(user);
-  await user.type(screen.getByRole('textbox', { name: 'Message to ORIN' }), 'My project draft');
+  await user.type(screen.getByRole('textbox', { name: 'Message to Centinel' }), 'My project draft');
   await user.click(within(screen.getByRole('region', { name: 'Check Order Access' })).getByRole('button', { name: 'View' }));
   await user.click(screen.getByRole('button', { name: 'Open Order Access' }));
   const prompt = () => screen.getByRole('textbox', { name: 'Follow-up check' });
@@ -391,7 +391,7 @@ it('restores each draft when switching checks and posts only the sent draft to t
   await user.click(screen.getByRole('button', { name: 'Send follow-up' }));
   const body = within(await screen.findByRole('region', { name: 'Conversation about Sample shop' }));
   expect(body.getByText('abc').closest('.pc-msg')).toHaveClass('is-me');
-  expect(screen.getByRole('textbox', { name: 'Message to ORIN' })).toHaveValue('My project draft');
+  expect(screen.getByRole('textbox', { name: 'Message to Centinel' })).toHaveValue('My project draft');
   expect(readConversationDraft(project.id, 'check-one').text).toBe('My first check draft');
   expect(readConversationDraft(project.id, 'check-two').text).toBe('');
 });
@@ -458,9 +458,10 @@ it('opens coverage gaps and exports the exact browser-only card as a saved Markd
     await waitFor(() => expect(writeTextFile).toHaveBeenCalledOnce());
     const [destination, markdown] = vi.mocked(writeTextFile).mock.calls[0];
     expect(destination).toBe('C:/reports/catalog.md');
-    expect(markdown).toContain('# Catalog Filters');
+    expect(markdown).toContain('- **Check:** Catalog Filters');
     expect(markdown).toContain('## Not checked');
-    expect(markdown).toContain('Filter by size: blocked');
+    expect(markdown).toContain('| Filter by size | Could not run |');
+    expect(markdown).toContain('- **Browser tests:** 0 of 1 test passed, 0 failed, 1 unclear or could not run');
     expect(markdown).not.toContain('Order ownership check is missing');
   } finally {
     vi.unstubAllGlobals();
@@ -481,7 +482,7 @@ it('retains a newer draft typed while a previous send is awaiting acknowledgemen
   await user.clear(prompt);
   await user.type(prompt, 'Now explain the ownership evidence');
   acknowledge();
-  const next = await screen.findByRole('textbox', { name: 'Message to ORIN' });
+  const next = await screen.findByRole('textbox', { name: 'Message to Centinel' });
   expect(next).toHaveValue('');
   expect(readConversationDraft(project.id, 'check-one').text).toBe('Now explain the ownership evidence');
 });
@@ -489,12 +490,12 @@ it('retains a newer draft typed while a previous send is awaiting acknowledgemen
 it('asks about a problem from the expanded panel and attaches it to the project message', async () => {
   const user = userEvent.setup();
   render(<Workspace />);
-  const panelElement = screen.getByRole('complementary', { name: 'What ORIN knows' });
+  const panelElement = screen.getByRole('complementary', { name: 'What Centinel knows' });
   const panel = within(panelElement);
   expect(panelElement).toHaveClass('is-open');
   await user.click(await panel.findByText('Order ownership check is missing'));
   await user.click(panel.getByRole('button', { name: 'Ask about this problem' }));
   expect(await screen.findByRole('button', { name: 'Remove problem Order ownership check is missing' })).toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: 'Message to ORIN' })).toHaveValue('Explain the attached problem.');
-  expect(screen.getByRole('complementary', { name: 'What ORIN knows' })).not.toHaveClass('is-open');
+  expect(screen.getByRole('textbox', { name: 'Message to Centinel' })).toHaveValue('Explain the attached problem.');
+  expect(screen.getByRole('complementary', { name: 'What Centinel knows' })).not.toHaveClass('is-open');
 });

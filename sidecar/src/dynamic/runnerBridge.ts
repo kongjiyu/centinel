@@ -1,4 +1,5 @@
 import {writeUsabilityProgress,type UsabilityProgress} from './usability/progress.js';
+import { EMPTY_PAGE_REASON, pageShowsNothing } from './emptyPage.js';
 import {assessUsability} from './usability/assessment.js';
 import {normalizeActionPolicy} from './browser/actionPolicy.js';
 import {normalizeBudget} from './budgets.js';
@@ -106,7 +107,11 @@ export async function verifyAndRetain(service: DynamicService, run: DynamicRun, 
   const screenshot: EvidenceReference = { id: crypto.randomUUID(), kind: 'screenshot', sha256: crypto.createHash('sha256').update(fs.readFileSync(screenshotPath)).digest('hex'), availability: 'local', capturedAt: new Date().toISOString() };
   const manifest=privacy.downloads?{id:crypto.randomUUID(),kind:'file_manifest' as const,sha256:'',availability:'local' as const,capturedAt:new Date().toISOString()}:undefined;
   if(manifest){const content=JSON.stringify({schemaVersion:1,downloads:privacy.downloads},null,2);fs.writeFileSync(path.join(outputDirectory,'file-manifest.json'),content,{mode:0o600});manifest.sha256=crypto.createHash('sha256').update(content).digest('hex');}
-  const results = redactObservationRecord(await checkPage(page, run.revision.checks, [screenshot.id], signal,{...privacy,downloadEvidenceIds:manifest?[manifest.id]:[]}),privacy.sensitiveValues??[]);
+  const checked = redactObservationRecord(await checkPage(page, run.revision.checks, [screenshot.id], signal,{...privacy,downloadEvidenceIds:manifest?[manifest.id]:[]}),privacy.sensitiveValues??[]);
+  // Nothing on the page means a passing check proves nothing: it becomes uncertain, never passed.
+  const results = checked.some(result => result.verdict === 'passed') && await pageShowsNothing(page)
+    ? checked.map(result => result.verdict === 'passed' ? { ...result, verdict: 'uncertain' as const, reason: EMPTY_PAGE_REASON } : result)
+    : checked;
   const resultsPath = path.join(outputDirectory, 'checks.json');
   fs.writeFileSync(resultsPath, JSON.stringify(results, null, 2));
   const evidence: EvidenceReference[] = [screenshot, { id: crypto.randomUUID(), kind: 'checks', sha256: crypto.createHash('sha256').update(fs.readFileSync(resultsPath)).digest('hex'), availability: 'local', capturedAt: new Date().toISOString() },...(manifest?[manifest]:[])];

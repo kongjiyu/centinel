@@ -1,6 +1,6 @@
-# ORIN Design System
+# Centinel Design System
 
-> Status: authoritative for all user-facing ORIN interfaces
+> Status: authoritative for all user-facing Centinel interfaces
 >
 > Direction: give it your project, watch it being checked, read one clear result
 >
@@ -16,23 +16,23 @@ Record a new decision by editing the section it belongs to and adding one line t
 
 ## 1. The promise
 
-ORIN should feel like the apps people already use to hand work to an AI: you give it something, you watch it work, you get the answer.
+Centinel should feel like the apps people already use to hand work to an AI: you give it something, you watch it work, you get the answer.
 
 A person does three things:
 
-1. **Give** ORIN the project folder (or a GitHub link) and any documents.
-2. **Watch** ORIN check it, live.
-3. **Read** one page that says what is wrong, where, and how ORIN knows.
+1. **Give** Centinel the project folder (or a GitHub link) and any documents.
+2. **Watch** Centinel check it, live.
+3. **Read** one page that says what is wrong, where, and how Centinel knows.
 
 Everything else is detail, and detail is opt-in.
 
-The test for every screen: a person who has never seen ORIN understands it in one look, without reading instructions.
+The test for every screen: a person who has never seen Centinel understands it in one look, without reading instructions.
 
 ## 2. Principles
 
 1. **One thing per screen.** Each screen has one job and one primary action.
 2. **Answer first.** Lead with the result in one sentence. Proof comes next. Technical detail is behind a click.
-3. **Show the work, for real.** Progress is shown by what ORIN is actually doing: the file it is reading, the button it is clicking. Never by decoration.
+3. **Show the work, for real.** Progress is shown by what Centinel is actually doing: the file it is reading, the button it is clicking. Never by decoration.
 4. **Say what was proven.** Every problem shows what evidence it has. Describe evidence that exists; do not label a problem by what it lacks.
 5. **Count problems, not successes.** Numbers say how many things need attention. The reader never has to subtract.
 6. **Plain words.** Write for someone who is not a tester. No internal names.
@@ -45,7 +45,7 @@ Use these words in UI copy, navigation, documentation and accessibility labels.
 
 | Concept | Word to use | Meaning |
 |---|---|---|
-| One start-to-result run | **Check** | Everything ORIN did after one press of Start |
+| One start-to-result run | **Check** | Everything Centinel did after one press of Start |
 | Static review of files | **Code review** | Reading code and documents without running the app |
 | Dynamic testing | **Browser test** | Using the running app in a real browser |
 | Finding | **Problem** | Something that needs attention |
@@ -59,7 +59,7 @@ Rules for wording:
 
 - On the three main screens say **problem**, **code** and **browser**. The names Static, Dynamic, Review and Finding remain on older screens under Details until those screens migrate.
 - Never write "could not be tested", "unverified" or "not reproduced" on the main screens. A problem is described by the evidence it has.
-- Use sentence case for labels. The product name is always **ORIN**.
+- Use sentence case for labels. The product name is always **Centinel**.
 - Do not use "QA node", "analysis channel", "agent thought", "autonomous validation" or similar internal terms.
 
 Status words, in sentence case: Not started, Queued, In progress, Paused, Completed, Needs attention, Failed, Stopped. Backend statuses map to these in one shared mapper.
@@ -74,7 +74,7 @@ Home follows the familiar AI-app start page (the user chose Gamma's home as the 
 
 Top to bottom, in one centred column:
 
-1. **The headline** "What should ORIN check?" and one supporting line. The agent's focus-framed aperture sits to the left of the first line. Reserve the full text footprint so the icon stays aligned during typing. The glow (§7) sits behind and below this column.
+1. **The headline** "What should Centinel check?" and one supporting line. The agent's focus-framed aperture sits to the left of the first line. Reserve the full text footprint so the icon stays aligned during typing. The glow (§7) sits behind and below this column.
 2. **The check input**, at most 600 px wide, with the hero radius and the one raised shadow (§8):
    - **Attached items** on the first line, as removable pill chips. The project chip (a folder or a GitHub repository) is dark ink with white text and a folder icon; document chips are light with a file icon.
    - **A text area** for an optional focus ("check that sign-in and checkout follow the requirements"). It maps to the existing Review goal. Focusing the field keeps the card border unchanged and adds no outline around the text area.
@@ -92,7 +92,7 @@ Rules:
   - once a project is attached, the placeholder changes to the optional-focus example;
   - the start button stays visible, and until a project is attached it explains what is missing instead of starting.
 - The whole input accepts dropped documents and folders of documents, and a pasted GitHub link becomes a project chip. Add Document opens a drop area with file and folder pickers. Add Repository is shared by New Check, Project and Check. Its GitHub tab has a filter, refresh button, scrollable repository list and an explicit Add repository action after selection.
-- Home can select a saved project or start from a folder or GitHub link. Add a project opens the project form on Home. Projects without a registered folder get an account-scoped folder under ORIN’s writable application data directory on the current device. Browser testing needs app files in that folder.
+- Home can select a saved project or start from a folder or GitHub link. Add a project opens the project form on Home. Projects without a registered folder get an account-scoped folder under Centinel’s writable application data directory on the current device. Browser testing needs app files in that folder.
 - No environment, permission, model or scope settings on this screen. Sensible defaults apply; settings live under Details and Settings.
 - Show setup notices directly above the composer with a left-aligned title and explanation. Place the settings button at the right, vertically centered, with a distinct hover background. Distinguish blocked steps from optional setup.
 - Documents are optional. Without them the check still runs, and the result says requirements were not provided.
@@ -140,7 +140,7 @@ The Check header stays at the top of the response card. A notice near the top sh
 
 Add Document opens the native file chooser from each composer. Dragging files over the page displays a drop indicator across the workspace. Project and Check composers offer Add Repository directly and omit empty check or problem sections.
 
-**Job:** say what is wrong, where, and how ORIN knows.
+**Job:** say what is wrong, where, and how Centinel knows.
 
 Layout, top to bottom:
 
@@ -174,7 +174,7 @@ Verdict wording:
 | Parts not checked | The normal verdict, plus the footer line "Not checked: …" naming the parts |
 | Stopped, failed or paused | Say which, in one sentence, and show what was found before it ended |
 
-Never write that the project is "safe", "secure" or "ready". ORIN reports what it checked.
+Never write that the project is "safe", "secure" or "ready". Centinel reports what it checked.
 
 Numbers:
 
@@ -201,7 +201,7 @@ Show response failures as an inline agent reply on the originating turn. Use a w
 
 During local harness assessment, an opt-in **Harness trace** disclosure appears on the request owner's evidence-backed conversation turns. It shows counts and saved stage timings for context, selected action, and child execution. It contains only allowlisted stage labels and metadata counts.
 
-An explanation of an attached check or problem cites the saved record and labels missing historical evidence. If Browser cannot start for a combined request, ORIN can switch to Code only when the same attached evidence identifies the source scope. Ask first requests a fresh approval for that scope. The Browser attempt remains visible as a coverage gap.
+An explanation of an attached check or problem cites the saved record and labels missing historical evidence. If Browser cannot start for a combined request, Centinel can switch to Code only when the same attached evidence identifies the source scope. Ask first requests a fresh approval for that scope. The Browser attempt remains visible as a coverage gap.
 
 Show attachments on the sent message. Keep explanations and evidence in the conversation. Show the saved Code excerpt, Browser assertion results and available snapshots before the generated answer to the user's question. Use Markdown tables for comparable information such as project modules and bullets for distinct points. Older turns can load evidence in place. Label a frozen source window separately when the original cited excerpt cannot be verified.
 
@@ -209,39 +209,39 @@ In explanation turns, the original panel Problem component is the card. The refe
 
 Discovery messages use ordinary reply styling. Inline response and execution errors keep the warning icon. The agent reply time and icon actions sit in one row outside its bottom-left edge. Quote attachments have a complete border. Hover or keyboard focus reveals the full item name or available quoted reply. Full quote previews preserve saved Markdown structure, with wide tables scrolling inside the preview.
 
-During active conversation work, the composer Send control becomes Stop ORIN. This uses the current owned request's existing cancellation route and leaves the draft in place. The working timer spins with the icon system's standard progress indicator and respects reduced motion. Project coverage questions compare documented areas with linked Browser outcomes and current file versions with saved Review manifests. List unmapped Browser tests separately so their outcomes do not imply full requirement coverage.
+During active conversation work, the composer Send control becomes Stop Centinel. This uses the current owned request's existing cancellation route and leaves the draft in place. The working timer spins with the icon system's standard progress indicator and respects reduced motion. Project coverage questions compare documented areas with linked Browser outcomes and current file versions with saved Review manifests. List unmapped Browser tests separately so their outcomes do not imply full requirement coverage.
 
-Show Working for with the current recorded activity in each new agent turn. Each recorded Code Review or Browser Check starts a collapsible branch at its “Started” action. Its work message summarizes the activity recorded so far, followed by the detailed actions and Browser steps when available. A combined run has one branch for each mode. Collapse the timeline to Worked for after completion. Place activity above and outside the detail card, followed by the card and then the agent reply. Reveal icon-only Copy and Quote below ORIN responses and Copy below user messages on hover or keyboard focus, with touch access. Show the local 12-hour message time with AM or PM outside the message. Place user times at the trailing edge and agent times with the reply actions at the leading edge. Show a quote and compact attachment tiles for explicit Checks, Problems, documents, and Library entries above the message in the composer and sent turn. Use uploaded filenames in Library and offer those files in @ suggestions for explanations in any mode. A finished Browser or Code Review request shows its result card followed by a brief account of the saved outcome. Keep the scope prompt while approval is needed. A saved Problem keeps its original evidence component and current status. New execution Check cards open as a compact summary. Show Detail reveals the issue categories for the Check mode. The issue rows are static previews, and View opens their full evidence in the result panel. Use the user's requested perspective and Markdown that fits the answer. Module tables give logical product areas a readable column and keep affected files separate. Browser evidence tables keep status text intact and scroll within their wrapper when needed. Show saved screenshots on demand and use frozen excerpts for cited code.
+Show Working for with the current recorded activity in each new agent turn. Each recorded Code Review or Browser Check starts a collapsible branch at its “Started” action. Its work message summarizes the activity recorded so far, followed by the detailed actions and Browser steps when available. A combined run has one branch for each mode. Collapse the timeline to Worked for after completion. Place activity above and outside the detail card, followed by the card and then the agent reply. Reveal icon-only Copy and Quote below Centinel responses and Copy below user messages on hover or keyboard focus, with touch access. Show the local 12-hour message time with AM or PM outside the message. Place user times at the trailing edge and agent times with the reply actions at the leading edge. Show a quote and compact attachment tiles for explicit Checks, Problems, documents, and Library entries above the message in the composer and sent turn. Use uploaded filenames in Library and offer those files in @ suggestions for explanations in any mode. A finished Browser or Code Review request shows its result card followed by a brief account of the saved outcome. Keep the scope prompt while approval is needed. A saved Problem keeps its original evidence component and current status. New execution Check cards open as a compact summary. Show Detail reveals the issue categories for the Check mode. The issue rows are static previews, and View opens their full evidence in the result panel. Use the user's requested perspective and Markdown that fits the answer. Module tables give logical product areas a readable column and keep affected files separate. Browser evidence tables keep status text intact and scroll within their wrapper when needed. Show saved screenshots on demand and use frozen excerpts for cited code.
 
-**Job:** let a person test and change a project by talking to ORIN, instead of filling in forms.
+**Job:** let a person test and change a project by talking to Centinel, instead of filling in forms.
 
-Opening a project shows a conversation with ORIN, not tabs of settings. The user approved this direction on 13 November 2026.
+Opening a project shows a conversation with Centinel, not tabs of settings. The user approved this direction on 13 November 2026.
 
 Layout:
 
 1. **Header:** the project name, History, and **Run a full check** start inside the conversation card. The borderless, transparent header sticks to the top of the scrolling pane. The project name opens Sources in either position. Sources and the shared history and run toolbar use a blurred surface at 60% opacity. The run label is visible by default. Hover or keyboard focus moves the visible label to the active item. The Sources library lists repository and document groups. Opening a project with retained Google Drive sources and a disconnected Drive integration shows a dismissible attention dialog with a link to Connections. On narrow screens the toolbar can wrap below the project name.
 2. **The conversation**, newest at the bottom. It opens with one sentence about the latest check.
 3. **The message input** at the bottom, styled like the check input on Start, with the permission mode beside it (§4.5).
-4. **A side panel** (no title; accessible name "What ORIN knows"). Collapsed it is a 280 px column with the latest check only: the problem count, how many were proven in the browser, the Browser, Code and Not met numbers, every problem with its risk icon, and Open the full result. A two-corner button at its top right (corners out; corners in to return) expands it over the whole conversation area, titled with the project name, with Download report beside the button, and Retry the code review when the latest review stopped or Run a full check otherwise. Expanded it shows what the Review page shows, plus the browser's proof: the review's own summary (when saved); problems grouped as Proven in the browser, then the Review page's categories (Document, Security, Behavior, Human manual, System); and the latest full check's browser tests. Each problem starts as one title row with its risk; opening it shows its category and behavior, the saved code with the cited lines highlighted in yellow and labelled "Highlighted: where the problem is" (the Review page's source view; the panel does not use its green), the issue overview and what to do, or for browser proof what was expected, what the page showed, the labelled AI explanation and Run it again. Run it again closes the panel and puts the saved test in the message box ("Run “…” again"); the person sends it, or types how to change it. The review state sits beside the project name and four risk counts (Critical, High, Medium, Low) open the panel. A right column shows the review scope, duration, files reviewed and time, then requirements, sources, saved browser tests, how the app is tested and past checks. Requirements come only from the project's documents: requirements the model reads from a document are listed as Found in your documents with Keep and Drop, kept ones can be edited or removed, and with no document the panel says there are none. Sources can be added (documents, which are then read for requirements), synced (folder or GitHub), resumed when source search is paused, and removed after a confirm. A finished review is not held for approval, and problems are not decided by hand: the AI's own source-change comparison resolves them. Expanding grows the panel from its column in 220 ms with the standard easing while the conversation fades out; the expanded content fades in once after 180 ms; reduced motion switches instantly. While expanded the conversation cannot be reached; the button or Esc returns to it. Opening a project with a saved Check focuses its latest result. Closing the result reveals chat at the latest message. Below 960 px the panel sits above the conversation at full width and expands to replace it. Apart from managing sources and requirements, it only reads. To change a test, say it.
+4. **A side panel** (no title; accessible name "What Centinel knows"). Collapsed it is a 280 px column with the latest check only: the problem count, how many were proven in the browser, the Browser, Code and Not met numbers, every problem with its risk icon, and Open the full result. A two-corner button at its top right (corners out; corners in to return) expands it over the whole conversation area, titled with the project name, with Download report beside the button, and Retry the code review when the latest review stopped or Run a full check otherwise. Expanded it shows what the Review page shows, plus the browser's proof: the review's own summary (when saved); problems grouped as Proven in the browser, then the Review page's categories (Document, Security, Behavior, Human manual, System); and the latest full check's browser tests. Each problem starts as one title row with its risk; opening it shows its category and behavior, the saved code with the cited lines highlighted in yellow and labelled "Highlighted: where the problem is" (the Review page's source view; the panel does not use its green), the issue overview and what to do, or for browser proof what was expected, what the page showed, the labelled AI explanation and Run it again. Run it again closes the panel and puts the saved test in the message box ("Run “…” again"); the person sends it, or types how to change it. The review state sits beside the project name and four risk counts (Critical, High, Medium, Low) open the panel. A right column shows the review scope, duration, files reviewed and time, then requirements, sources, saved browser tests, how the app is tested and past checks. Requirements come only from the project's documents: requirements the model reads from a document are listed as Found in your documents with Keep and Drop, kept ones can be edited or removed, and with no document the panel says there are none. Sources can be added (documents, which are then read for requirements), synced (folder or GitHub), resumed when source search is paused, and removed after a confirm. A finished review is not held for approval, and problems are not decided by hand: the AI's own source-change comparison resolves them. Expanding grows the panel from its column in 220 ms with the standard easing while the conversation fades out; the expanded content fades in once after 180 ms; reduced motion switches instantly. While expanded the conversation cannot be reached; the button or Esc returns to it. Opening a project with a saved Check focuses its latest result. Closing the result reveals chat at the latest message. Below 960 px the panel sits above the conversation at full width and expands to replace it. Apart from managing sources and requirements, it only reads. To change a test, say it.
 
-Each compact check card shows the name and start time, with the check mode beneath them and the applicable mode and requirement figures below. Browser-only and Code-only checks show their respective mode count, including in the expanded result. Standalone Browser runs with saved tests show the Check card beside their conversation results and replay actions. **Unchecked**, **Export**, and **View** sit at the right of the title row. Their labels expand on hover or keyboard focus. **Unchecked** shows the listed coverage gaps and their count. **Export** saves a Markdown summary of the saved evidence. **View** focuses that check in the expanded project side panel. The expanded panel also offers an action to open the dedicated Check screen.
+Each compact check card shows the name and start time, with the check mode beneath them and the applicable mode and requirement figures below. Browser-only and Code-only checks show their respective mode count, including in the expanded result. Standalone Browser runs with saved tests show the Check card beside their conversation results and replay actions. **Unchecked**, **Export**, and **View** sit at the right of the title row. Their labels expand on hover or keyboard focus. **Unchecked** shows the listed coverage gaps and their count. **Export** saves a Markdown test report of the saved evidence that the developer of the tested app can act on: each problem with where it is, what was expected and what happened, the saved steps of its browser run and any suggested fix, then unclear tests, parts not checked, local set-up suggestions and a table of every test. **View** focuses that check in the expanded project side panel. The expanded panel also offers an action to open the dedicated Check screen.
 
 What a message can do (step 1: browser tests):
 
-- **Add a test.** "Test that coupon SAVE10 lowers the cart total." ORIN starts the app if needed, explores it, writes the test and shows a **test card**: its name, plain-language steps, and "Passes only if the page shows …". The card offers **Run now** and **Change it**.
+- **Add a test.** "Test that coupon SAVE10 lowers the cart total." Centinel starts the app if needed, explores it, writes the test and shows a **test card**: its name, plain-language steps, and "Passes only if the page shows …". The card offers **Run now** and **Change it**.
 - **Run a test.** The live browser tile from Live (§4.2) plays inside the conversation, then the result appears in place: expected, what the page showed, the AI explanation (labelled), **Screenshot** and **Replay**.
-- **Change a test.** "Also check that an expired coupon shows an error." ORIN answers with a **change card** that lists added lines in green and removed lines in red, and says where any test value came from.
+- **Change a test.** "Also check that an expired coupon shows an error." Centinel answers with a **change card** that lists added lines in green and removed lines in red, and says where any test value came from.
 - **Give test data.** "Use admin@test.com / test123." The values are kept as this project's test data.
 
 Rules:
 
-- ORIN starts the app itself, with the same fixed recipe table as Auto test. There is no address field. If the app cannot be started, the conversation says why in one sentence (no folder on this computer, several apps in one folder, a database or Docker is needed). Testing a deployed address needs the person to name it, and opening a non-local address needs their confirmation.
-- The model can only use ORIN's existing actions: write, run or change a test, add a source, record test data. It never writes commands to execute.
+- Centinel starts the app itself, with the same fixed recipe table as Auto test. There is no address field. If the app cannot be started, the conversation says why in one sentence (no folder on this computer, several apps in one folder, a database or Docker is needed). Testing a deployed address needs the person to name it, and opening a non-local address needs their confirmation.
+- The model can only use Centinel's existing actions: write, run or change a test, add a source, record test data. It never writes commands to execute.
 - Pass and fail still come only from independent checks on the page.
-- Test accounts may be filled by the AI: those in the project's seed, fixture or demo files, those it registers on the local app, and those the person types in the conversation. They are used only on local addresses, only in this project. The first time a person types an account, ORIN adds one line: "The AI will see this account. Use test accounts only."
+- Test accounts may be filled by the AI: those in the project's seed, fixture or demo files, those it registers on the local app, and those the person types in the conversation. They are used only on local addresses, only in this project. The first time a person types an account, Centinel adds one line: "The AI will see this account. Use test accounts only."
 - Every action that ran without asking leaves a **Done** card with **Undo**.
 - The conversation is saved with the project. The tabbed project screen is retired. Project details and editing are available from the sidebar’s project options.
-- ORIN uses recent completed turns for ordinary follow-ups and retrieves relevant older turns from the account and project's transcript when needed. **Reply to** uses the selected reply as the conversation reference. A Check reference carries its ID and brief purpose. Retrieve saved details for a question that needs them or an explicit mention. When several Checks match and the attachment or preceding message does not resolve the reference, show choices above the conversation with the latest match recommended. The current request and its verified evidence determine what can run.
+- Centinel uses recent completed turns for ordinary follow-ups and retrieves relevant older turns from the account and project's transcript when needed. **Reply to** uses the selected reply as the conversation reference. A Check reference carries its ID and brief purpose. Retrieve saved details for a question that needs them or an explicit mention. When several Checks match and the attachment or preceding message does not resolve the reference, show choices above the conversation with the latest match recommended. The current request and its verified evidence determine what can run.
 - An explicit “run both” in Project starts the same combined Check as **Run a full check**. Combined Check explanations show Code findings and failed Browser assertions separately. Saved evidence supports the stated quality impact and any links between outcomes. A saved Code problem includes **View original problem** alongside its concise evidence and the answer.
 - Explanations and saved source excerpts appear inside the conversation. Clarification choices and response errors appear in non-blocking containers above the conversation. When a person selects an option, the question and answer appear in the conversation and the scoped request continues under the selected permission mode.
 - Settings that do not fit a sentence (before/after commands, file upload and download permissions) stay under Details for now.
@@ -265,7 +265,7 @@ No mode can:
 
 ## 5. Evidence
 
-ORIN double-checks. A problem the code review finds is handed to a browser test, which tries to show the same problem on the running app.
+Centinel double-checks. A problem the code review finds is handed to a browser test, which tries to show the same problem on the running app.
 
 ### Marks
 
@@ -297,7 +297,7 @@ Marks, the risk word and Live statuses are an icon or a dot plus a word. They ha
 - Use the operating system's window controls.
 - One sidebar, one level. **New Check** opens the check composer and stays fixed above the scrollable **Checks** and **Projects** lists. Search sits beneath New Check. The dialog opens from Search or Ctrl/Cmd+K, puts its input in the header, and shows Checks before Projects. It shares the @ menu’s ranking, shows up to eight items per list, and opens matching Help and Settings sections. The dialog uses a 75% surface with local blur and a light shadow. The page outside the dialog remains clear. Help and Settings sit beside the profile below the scroll area. The profile menu holds Switch account and Log out. Manage account lives in Settings under Account.
 - Checks and Projects use compact rows and each list collapses from its heading. The Projects heading also has an Add project action. Checks show a status icon at the right with an accessible outcome label. Projects show a folder and an ellipsis on the hovered or keyboard-focused row. Long check names, project names, and workspace paths fade at the trailing edge and pan once on hover or keyboard focus. The ellipsis opens project details and editing. Recent projects shows the five most recently updated projects. Show more reveals up to five additional projects.
-- Do not add a second navigation column or an icon rail beside it. ORIN has few destinations; everything else is under Details.
+- Do not add a second navigation column or an icon rail beside it. Centinel has few destinations; everything else is under Details.
 - Each recent check shows the project name and, 4 px below it, its result in a few words with an icon (a warning triangle and "5 problems" in red; a check and "No problems"). Records are separated by more space than a name and its result.
 - A running check appears at the top of the recent list with a live state and returns to Live.
 - Opening a past check opens its Result.
@@ -318,7 +318,7 @@ The style is **Aurora**: a bright, calm page with one soft glow of colour. The u
 
 - **Light and warm.** An off-white canvas, white surfaces and dark ink text. Generous space around the one thing that matters on each screen.
 - **One glow.** A large, blurred wash of blue, pink and orange sits behind the content at the top of the page. It is atmosphere, not decoration on components: nothing else in the app has a gradient.
-- **Soft shapes.** A large rounded check input, pill buttons and chips, and rounded cards, so ORIN feels like an everyday AI app, not an admin console.
+- **Soft shapes.** A large rounded check input, pill buttons and chips, and rounded cards, so Centinel feels like an everyday AI app, not an admin console.
 - **Ink for actions.** The primary action and the selected state are dark ink with white text.
 - **Two colours carry meaning.** Blue means the browser. The risk level runs red, orange, yellow-brown, grey.
 - **Light everywhere.** The live browser tiles look like real browser windows on a light, translucent stage. There is no dark area in the app.
@@ -644,7 +644,7 @@ Migration rules:
 
 ## 15. Norman and Shneiderman rules
 
-| Rule | ORIN requirement |
+| Rule | Centinel requirement |
 |---|---|
 | Visibility and informative feedback | Live shows the current stage, the current file, the current browser action and elapsed time, all from real events. |
 | Match and natural mapping | A problem and the browser proving it share a number and a colour. Evidence sits inside the problem it supports. |
@@ -706,7 +706,7 @@ Decision log (user-approved unless noted):
 - 2026-11-18 (user request): Keep independent drafts for Project and each Check. Align user messages right at up to 60% width and give agent responses the full width.
 - 2026-11-18 (user request): Keep the project name, Sources, history, and Run a full check above the scrolling conversation. Keep check cards to the name and counts, with a coverage disclosure, check report export, and View.
 - 2026-11-18 (user request): Start the Project controls inside the conversation card and pin them on scroll. Animate the results panel in both directions with its contents. Remove the Settings breadcrumb and align the account details left and the provider action right.
-- 2026-11-18 (user request): Use ORIN as the display name and retain the original logo, app icons, and palette.
+- 2026-11-18 (user request): Use Centinel as the display name and retain the original logo, app icons, and palette.
 - 2026-11-18 (user request): Use the aperture compass for the app logo and a focus-framed aperture for the New Check headline. Keep the existing theme palette.
 
 - 2026-11-17 (user request): Share the Add actions and document drop area across New Check, Check and Project. When a saved project is selected, add documents immediately to its library and keep them attached to the draft. Other documents are uploaded when the check prepares its project. Open the Sources add menu to the right when space permits, with a below-trigger fallback on narrow screens.
@@ -760,7 +760,7 @@ Decision log (user-approved unless noted):
 - 2026-11-12: Text of different sizes on one line shares a baseline.
 - 2026-11-12: Each problem on Result shows one risk word with its icon.
 - 2026-11-14 (user choice over a full timeline): results stay out of the conversation. The side panel (no title) opens with Latest check: verdict, three numbers (Browser, Code, Not met), the top three problems, Download report and Open the full result, then each requirement as met, not met or not checked. It reads the latest code review and latest full Auto test from the service (`check/latestResult.ts`), so every device and member sees the same. Details live in the downloadable report.
-- 2026-11-14 (user request, Codex as reference): in the project conversation ORIN speaks in plain text, not bubbles. Each reply shows only the result by default; a collapsed "Worked for …" line opens the opening message and high-level activity lines ("Read the project, started the app, looked at 1 page and wrote 1 test", "Tested … in the browser"), and each line opens its detailed rows. While running the work is open, with a timer and a small live window. The result is written from the saved verdict; no AI explanation. Actions sit below the reply, outside it, as icon-only buttons with tooltips and accessible names: Replay (play), Run again (rotate), Save for every check (bookmark), Change it (pencil). This is an approved exception to the rule that icons never replace labels.
+- 2026-11-14 (user request, Codex as reference): in the project conversation Centinel speaks in plain text, not bubbles. Each reply shows only the result by default; a collapsed "Worked for …" line opens the opening message and high-level activity lines ("Read the project, started the app, looked at 1 page and wrote 1 test", "Tested … in the browser"), and each line opens its detailed rows. While running the work is open, with a timer and a small live window. The result is written from the saved verdict; no AI explanation. Actions sit below the reply, outside it, as icon-only buttons with tooltips and accessible names: Replay (play), Run again (rotate), Save for every check (bookmark), Change it (pencil). This is an approved exception to the rule that icons never replace labels.
 - 2026-11-14 (after the team redesigned the code review page): the Live screen names the file of the batch the Review reports starting, and the phase it saved (Reading the documents, Reading the code, Checking settings and other files); the counter reads "parts reviewed" because document batches now count. Result problem titles use the review page's short title. The review page's five issue categories are not shown on Result yet.
 - 2026-11-14 (user request): the project side panel collapses to the latest check only and expands, with a width animation, to show everything about the project (§4.4). This supersedes the earlier layout where the panel always listed the top three problems, requirements and sources. Motion tokens from §9 are now declared in `tokens.css`.
 - 2026-11-14 (user correction): "expand" means the panel covers the whole conversation area, not a wider column. Collapsed it keeps about its earlier width and shows the latest check with its problems; the toggle uses the user-chosen two-corner glyph (`components/cornerIcons.ts`). Supersedes the 460 px two-column expansion of the same day.
@@ -769,7 +769,7 @@ Decision log (user-approved unless noted):
 - 2026-11-16 (user decisions, later the same day): cited code lines in the panel are one yellow for every risk. Review coverage becomes behavior rows with problem counts and a filter. (Later, 17 November, the coverage card was removed again.) The sidebar history and retiring the Result page were built the same day but dropped on 17 November in favour of the teammate's check page and sidebar. Risk labels in the panel's right column keep their colours.
 - 2026-11-16 (user decisions): no detail pages in the project panel (the teammate's sidebar, which also drops Details, was kept on 17 November). A finished review is shown as Completed with no approval step (no decision is recorded for anyone); problems are resolved by the AI's source comparison, not by hand. The expanded panel gains Retry the code review / Run a full check, source management and requirement editing; requirements come only from documents. Run it again on a browser problem puts the test in the conversation's message box for the person to send. The older screens' code stays until nothing links to it; project rename, delete and collaborators are not yet moved.
 - 2026-11-16 (user request, teammate's Review page as reference): the expanded project panel carries the Review page's information (summary, coverage, issues by category, state, risk, review details) with the browser's proof, and each problem starts as a title row that opens to its code detail. Approval and feedback stay on the Review page. Demo kept at `docs/design/explorations/expanded-panel-demo.html`.
-- 2026-11-13: Projects become a conversation with ORIN (§4.4). Browser tests are added, run and changed by message, with cards instead of forms. ORIN starts the app itself; no address field.
+- 2026-11-13: Projects become a conversation with Centinel (§4.4). Browser tests are added, run and changed by message, with cards instead of forms. Centinel starts the app itself; no address field.
 - 2026-11-13: Three permission modes per project: Ask first, Auto (default) and Bypass. Bypass stays on until the person changes it. Deletion always asks.
 - 2026-11-13: The AI may fill test accounts from project files, accounts it registers locally, or accounts typed in the conversation; only on local addresses.
 - 2026-11-13: The three screens and the sidebar are built on the existing Review and Auto test services. Checks are a device-local index; results are always read from the saved records.
@@ -787,3 +787,8 @@ Decision log (user-approved unless noted):
   - The stopped step and a failed check sit in a soft danger card with a "Stopped here" or "Failed here" tag.
   - Screenshots, including the problem's Screenshot button, open in place in a viewer. It covers the window, steps through the run with ‹ › or the arrow keys, and ends on the page the check saw. It never navigates to another page.
 - 2026-11-24 (user decision): Keep recent conversation context and explicit **Reply to**. Check card **View** focuses the project side panel, which offers a separate action to open the dedicated Check screen. Conversation answers and evidence stay in the chat.
+- 2026-12-05 (user decision): The product name changes from ORIN to **Centinel** everywhere in the app (window title, app name, headings, messages, model prompts and exported file names). The aperture mark stays. Dated documents under docs/ keep the name they used at the time.
+- 2026-12-06 (user decision, alpha findings A-2 and A-7): On New Check, the Enter that follows typing or pasting a project path or link only confirms the attachment and does not start the check; the next Enter, or Conduct the Check, starts it. Everywhere else Enter still sends from compact composers. The install question's command box wraps long tokens such as a pinned Yarn hash inside the dialog.
+- 2026-12-06 (user request): Export writes a developer-facing test report instead of a short summary. It lists every problem in detail (where, expected and observed, saved run steps, code evidence and suggested fix, AI explanations labelled as AI), browser tests with no clear result under Needs a look, parts not checked, and every test with what it did. Plain text is no longer escaped character by character, and the local folder path is never written.
+- 2026-12-06 (user request): The exported report adds **How to let more of the app be tested**: numbered suggestions, each saying what Centinel found, the fix and what it would allow. They come only from saved facts: hosted services in the manifest (Firebase gets the Local Emulator Suite steps), setting names the code reads without a `.env.example`, member pages with no demo account, no unit tests, and no start command. No AI writes them, and setting values are never read.
+- 2026-12-06 (user request): A full check adds the fixed **Access** test (label Access). A page whose address names an admin, account or editing page and that shows a form to a signed-out visitor without a sign-in message is listed as a Browser problem, with the page, the reason it looks like a page for signed-in users and the fields shown. The project activity lists each page it opened and what happened.

@@ -10,7 +10,7 @@ const services = [
     try { const health = JSON.parse(body); return health.status === 'ok' && (!health.service || (health.service === 'centinel-sidecar' && path.resolve(health.workspace) === root)); } catch { return false; }
   } },
   { name: 'demo', workspace: true, port: 37702, pathname: '/', args: ['--filter', '@centinel/sidecar', 'demo'], match: body => body.includes('<title>Centinel Demo App</title>') },
-  { name: 'app', workspace: true, port: 1420, pathname: '/', args: ['--filter', 'centinel', 'tauri', 'dev'], match: body => body.includes('/@vite/client') && /<title>(?:ORIN|Centinel)(?:\s|<)/i.test(body) },
+  { name: 'app', workspace: true, port: 1420, pathname: '/', args: ['--filter', 'centinel', 'tauri', 'dev'], match: body => body.includes('/@vite/client') && /<title>(?:Centinel|Centinel)(?:\s|<)/i.test(body) },
 ];
 
 async function belongsToWorkspace(port) {
@@ -44,11 +44,11 @@ async function hasWorkspaceDesktopApp() {
   const debugDirectory = path.join(root, 'centinel', 'src-tauri', 'target', 'debug');
   if (process.platform === 'win32') {
     try {
-      const expected = ['ORIN.exe', 'centinel.exe']
+      const expected = ['Centinel.exe', 'centinel.exe']
         .map(name => `'${path.join(debugDirectory, name).replace(/'/g, "''")}'`).join(', ');
       const command = `
         $expected = @(${expected})
-        $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'ORIN.exe' OR Name = 'centinel.exe'" -ErrorAction Stop)
+        $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'Centinel.exe' OR Name = 'centinel.exe'" -ErrorAction Stop)
         $matchingProcesses = $processes | Where-Object { $_.ExecutablePath -and [System.IO.Path]::GetFullPath($_.ExecutablePath) -in $expected }
         if ($matchingProcesses) { 'running' } elseif ($processes | Where-Object { -not $_.ExecutablePath }) { 'unknown' } else { 'stopped' }
       `;

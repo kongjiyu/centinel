@@ -187,7 +187,7 @@ function SessionTurn({ session, projectId, prefs, onChange, onRerun, onNavigate,
       <ConversationMessage text={userText} at={session.createdAt}>
         {base && <span className="pc-about"><Icon icon={Pencil} />About “{base.name}”</span>}
       </ConversationMessage>
-      <section className="pc-turn" aria-label="ORIN's reply">
+      <section className="pc-turn" aria-label="Centinel's reply">
         {progress}
         {card}
         {(finished.length > 0 || answerOnly || session.error) && <div className="pc-agent-message">
@@ -218,7 +218,7 @@ function SessionTurn({ session, projectId, prefs, onChange, onRerun, onNavigate,
         </footer>
         </div>}
         {session.stage === 'cancelled' && !finished.length && <p className="pc-ai-text pc-sub"><Icon icon={Info} />Stopped.</p>}
-        {session.dropped.length > 0 && !active && !session.tests.length && !session.reply && <p className="pc-ai-text pc-sub"><Icon icon={Info} />The proposed test was left out because ORIN could not check it safely.</p>}
+        {session.dropped.length > 0 && !active && !session.tests.length && !session.reply && <p className="pc-ai-text pc-sub"><Icon icon={Info} />The proposed test was left out because Centinel could not check it safely.</p>}
       </section>
     </>
   );
@@ -443,7 +443,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
         : await api.startAutoTest(project.id, { request: job.text, ...(job.base ? { base: { sessionId: job.base.sessionId, testId: job.base.testId } } : {}), lanes: 1, startupPermission: prefs.mode });
       setSessions(current => [session, ...current.filter(item => item.id !== session.id)]);
     } catch (cause) {
-      addNote(project.id, userFacingError(cause, 'ORIN could not start that. Try again.'));
+      addNote(project.id, userFacingError(cause, 'Centinel could not start that. Try again.'));
     } finally {
       setSending(false);
     }
@@ -607,7 +607,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
         await refresh();
       }
     } catch {
-      setStopError('ORIN could not stop this request. Try again.');
+      setStopError('Centinel could not stop this request. Try again.');
     } finally { setStopping(false); }
   };
   useEffect(() => {
@@ -626,7 +626,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
       </>}>
       <p>{driveAttention?.status === 'expired'
         ? 'The Google Drive connection has expired. Reconnect it to sync this project’s Drive sources.'
-        : 'This project’s Google Drive sources cannot sync. Connect Google Drive in ORIN to resume syncing.'}</p>
+        : 'This project’s Google Drive sources cannot sync. Connect Google Drive in Centinel to resume syncing.'}</p>
     </Modal>
     <CheckProjectLayout projectHeader expanded={sideOpen} onCloseSidebar={() => toggleSide(false)}
     composer={<CheckFollowUp key={`${historyOwner}:${project.id}:${composerVersion}`} check={{ id: '', projectId: project.id,
@@ -650,7 +650,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
         latestRequest: !pending && latestRequest && (!conversationRequests.error || conversationRequests.directlyRefreshed.includes(latestRequest.id))
           ? latestRequest : undefined,
         latestCheck: latestAction && 'session' in latestAction ? latestAction.browserCard ?? undefined : undefined,
-        placeholder: base ? 'How should this test change?' : 'Ask ORIN to test or change something',
+        placeholder: base ? 'How should this test change?' : 'Ask Centinel to test or change something',
         setPermission: mode => setMode(project.id, mode),
       }} />}
     sidebar={<ProjectSidePanel project={project} latest={panelLatest} onOpen={openLatest} checkLabel={panelRecord ? checkName(panelRecord) : undefined} open={sideOpen} onToggle={() => toggleSide(!sideOpen)}
@@ -803,7 +803,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
               <div className="pc-turn">
                 <div className="pc-card">
                   <p className="pc-card-title"><Icon icon={ShieldCheck} />Ask first is on</p>
-                  <p className="pc-sub">{'rerun' in pending ? `ORIN will start the app and run “${pending.rerun.map(item => item.name).join('”, “')}”.` : `ORIN will start the app, write ${pending.base ? `a new version of “${pending.base.name}”` : 'a test'} for “${pending.text}” and run it.`}</p>
+                  <p className="pc-sub">{'rerun' in pending ? `Centinel will start the app and run “${pending.rerun.map(item => item.name).join('”, “')}”.` : `Centinel will start the app, write ${pending.base ? `a new version of “${pending.base.name}”` : 'a test'} for “${pending.text}” and run it.`}</p>
                   <div className="pc-actions">
                     <button type="button" className="ck-button is-small is-primary" onClick={() => { const job = pending; setPending(null); void launch(job); }}><Icon icon={Play} shape="play" />Go ahead</button>
                     <button type="button" className="ck-button is-small" onClick={() => setPending(null)}><Icon icon={X} />Cancel</button>

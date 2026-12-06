@@ -494,7 +494,7 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
         }
       } catch (error) {
         if (mounted.current) setAttachmentMessage(error instanceof Error && 'status' in error && error.status === 404 && error.message === 'Not found'
-          ? 'The local service does not support chat messages yet. Restart ORIN’s development service and resend. Your draft is saved.'
+          ? 'The local service does not support chat messages yet. Restart Centinel’s development service and resend. Your draft is saved.'
           : error instanceof Error && error.name === 'TimeoutError' ? 'The local service did not acknowledge the send. Your draft is saved. Send again to check whether it arrived.'
           : error instanceof Error ? error.message : 'The request could not be sent. Your draft is saved.');
       } finally { if (mounted.current) setSending(false); }
@@ -548,8 +548,8 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
       {attachedChecks.map(item => <ConversationAttachment key={item.id} kind="check" label={checkName(item)}
         onRemove={() => setAttachedChecks(current => current.filter(entry => entry.id !== item.id))} />)}
     </ul>}
-    <textarea ref={input} className="ck-focus" rows={2} maxLength={2000} aria-label={conversation ? "Message to ORIN" : "Follow-up check"} value={draft} onFocus={conversation?.onFocus}
-      placeholder={conversation?.placeholder ?? (available ? 'What should ORIN check next?' : 'Prepare a follow-up while this check runs')}
+    <textarea ref={input} className="ck-focus" rows={2} maxLength={2000} aria-label={conversation ? "Message to Centinel" : "Follow-up check"} value={draft} onFocus={conversation?.onFocus}
+      placeholder={conversation?.placeholder ?? (available ? 'What should Centinel check next?' : 'Prepare a follow-up while this check runs')}
       onChange={event => changeDraft(event.target.value, event.target.selectionStart)}
       onKeyDown={event => {
         if (mention && event.key === 'Escape') { event.preventDefault(); closeMenu(); return; }
@@ -570,8 +570,8 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
       <Select aria-label="Check mode" className={`ck-mode-select${modeChangedByOrin ? ' ck-mode-changed' : ''}`} value={effectiveMode} disabled={!!conversation?.editing || sending}
         options={CHECK_MODES.map(option => ({ ...option, disabled: !hasFolder && (conversation ? option.value === 'both' : option.value !== 'code') }))}
         onChange={value => { setModeChangedByOrin(false); setMode(value as CheckMode); }} />
-      {modeChangedByOrin && <span className="visually-hidden" role="status">ORIN changed Check mode to Code.</span>}
-      {conversation?.stop ? <button type="button" aria-label="Stop ORIN" title="Stop ORIN" className="ck-round ck-follow-up-send"
+      {modeChangedByOrin && <span className="visually-hidden" role="status">Centinel changed Check mode to Code.</span>}
+      {conversation?.stop ? <button type="button" aria-label="Stop Centinel" title="Stop Centinel" className="ck-round ck-follow-up-send"
         disabled={conversation.stop.busy} onClick={conversation.stop.run}><Icon icon={Square} /></button>
         : <button type="submit" aria-label={conversation ? "Send" : "Send follow-up"} className="ck-round ck-follow-up-send" disabled={!canSend}><Icon icon={ArrowUp} /></button>}
     </div>

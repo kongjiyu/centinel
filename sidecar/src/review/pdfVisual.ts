@@ -67,7 +67,7 @@ export async function inspectPdfVisuals(artifact: Artifact, bytes: Uint8Array, p
   const images = await renderPages(bytes, pageCount, Math.min(pageCount, limit, MAX_PDF_PAGES_PER_REVIEW), signal);
   const coverage: PdfVisualCoverage = { artifactId: artifact.id, fileName: artifact.fileName, sourceVersion: artifact.contentHash, totalPages: pageCount, pages: [] };
   if (!images.length) return coverage;
-  const folder = await mkdtemp(path.join(tmpdir(), 'orin-pdf-'));
+  const folder = await mkdtemp(path.join(tmpdir(), 'centinel-pdf-'));
   const files: string[] = [];
   try {
     for (let i = 0; i < images.length; i += PAGES_PER_REQUEST) {

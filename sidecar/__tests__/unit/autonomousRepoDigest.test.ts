@@ -151,3 +151,33 @@ describe('autonomous repository digest', () => {
     await expect(buildRepoDigest('relative/path')).rejects.toThrow(/absolute/);
   });
 });
+
+describe('seeded accounts in the digest', () => {
+  it('lists account identifiers from seed data with their lines, never passwords', async () => {
+    const { seededAccountsEntry } = await import('../../src/dynamic/autonomous/repoDigest.js');
+    const text = JSON.stringify({ users: [{ id: 1, username: 'Heath93', password: '$2a$10$hash' }, { id: 2, username: 'Dina20', password: 'x' }] }, null, 2);
+    const [entry] = seededAccountsEntry({ path: 'data/database-seed.json', text, hash: 'h' });
+    expect(entry.text).toContain('Heath93 (line 5)');
+    expect(entry.text).toContain('Dina20');
+    expect(entry.text).not.toMatch(/hash|password"/);
+    expect(entry).toMatchObject({ path: 'data/database-seed.json', kind: 'fixture', startLine: 5 });
+    expect(seededAccountsEntry({ path: 'src/config.json', text, hash: 'h' })).toEqual([]);
+    expect(seededAccountsEntry({ path: 'data/broken.json', text: '{', hash: 'h' })).toEqual([]);
+  });
+
+  it('records local set-up facts: setting names, hosted services, env example and demo accounts', async () => {
+    const root = fixture({
+      'package.json': '{"dependencies":{"firebase":"10","react":"18"},"devDependencies":{"vite":"5"}}',
+      'src/firebase.ts': 'initializeApp({ apiKey: import.meta.env.VITE_FIREBASE_API_KEY, projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID });\nif (import.meta.env.DEV) {}',
+      'src/__tests__/a.test.ts': 'process.env.TEST_ONLY_SETTING',
+      'functions/src/index.ts': 'const from = process.env.RESEND_FROM_EMAIL; const rev = process.env.K_REVISION; const p = process.env.GCLOUD_PROJECT;',
+      '.env.local': 'VITE_FIREBASE_API_KEY=real-value-never-read\n',
+    });
+    const digest = await buildRepoDigest(root);
+    expect(digest.setup).toEqual({ envExample: false, envNames: ['VITE_FIREBASE_API_KEY', 'VITE_FIREBASE_PROJECT_ID', 'RESEND_FROM_EMAIL'], hostedServices: ['Firebase'], seededAccounts: 0, demoAccountsDocumented: false });
+    expect(JSON.stringify(digest)).not.toContain('real-value-never-read');
+
+    const seeded = await buildRepoDigest(fixture({ '.env.example': 'API=\n', 'data/users.json': '[{"email":"a@example.test"},{"email":"b@example.test"}]' }));
+    expect(seeded.setup).toMatchObject({ envExample: true, hostedServices: [], seededAccounts: 2 });
+  });
+});

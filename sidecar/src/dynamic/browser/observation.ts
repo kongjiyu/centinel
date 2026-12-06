@@ -39,15 +39,18 @@ export async function observeBrowserPage(page:Page,options:{secrets?:readonly st
      }
     }
    }
-   // Same positional fallback as control discovery, so repeated unnamed controls (one "Add to cart" per row) bind to the exact approved selector.
-   if(!selector){const parts:string[]=[];let node:Element|null=el;for(let depth=0;node&&depth<6;depth++){if(depth>0&&node.id){const candidate='#'+CSS.escape(node.id)+' > '+parts.join(' > ');try{const matches=document.querySelectorAll(candidate);if(matches.length===1&&matches[0]===el)selector=candidate;}catch{}break;}const parent:Element|null=node.parentElement;if(!parent)break;const same=Array.from(parent.children).filter(child=>child.tagName===node!.tagName);parts.unshift(node.tagName.toLowerCase()+(same.length>1?':nth-of-type('+(same.indexOf(node)+1)+')':''));node=parent;}}
+   // Same positional fallback as control discovery (8 levels, generated ids skipped; 6 Dec 2026), so repeated unnamed controls (one "Add to cart" per row) bind to the exact approved selector.
+   if(!selector){const parts:string[]=[];let node:Element|null=el;for(let depth=0;node&&depth<8;depth++){if(depth>0&&node.id&&!/^(?:[:«]r[0-9a-z]+[:»]|\d+|(?:arco|rc|ant|mui|radix|headlessui|react-aria|mantine|chakra|el|downshift|ember|ui-id)[-:_].*\d.*)$/i.test(node.id)){const candidate='#'+CSS.escape(node.id)+' > '+parts.join(' > ');try{const matches=document.querySelectorAll(candidate);if(matches.length===1&&matches[0]===el)selector=candidate;}catch{}break;}const parent:Element|null=node.parentElement;if(!parent)break;const same=Array.from(parent.children).filter(child=>child.tagName===node!.tagName);parts.unshift(node.tagName.toLowerCase()+(same.length>1?':nth-of-type('+(same.indexOf(node)+1)+')':''));node=parent;}}
    if(!selector&&document.querySelectorAll(tag).length===1)selector=tag;
    if(name.length>10000)return {oversized:true} as const;
    const type=el.getAttribute('type')?.toLowerCase();
    const role=el.getAttribute('role')||(tag==='a'?'link':tag==='button'||tag==='input'&&['button','submit','reset'].includes(type??'')?'button':tag==='input'&&['checkbox','radio'].includes(type??'')?type!:tag==='input'||tag==='textarea'?'textbox':tag==='select'?'combobox':tag);
    if(role.length>1000)return {oversized:true} as const;
-   let state:{value?:string;checked?:boolean;selectedValues?:string[];valid?:boolean}|undefined;
-   if(!masks.some(mask=>mask.contains(el))){
+   let state:{value?:string;checked?:boolean;selectedValues?:string[];valid?:boolean;filled?:boolean}|undefined;
+   // A private field shows only whether it holds anything, never its value or length, so the agent does not
+   // retype a password it cannot see (30 Nov 2026, DEF-15: RWA sign-ins typed the password 25 times).
+   if(masks.some(mask=>mask.contains(el))&&(el instanceof HTMLInputElement||el instanceof HTMLTextAreaElement))state={filled:el.value.length>0};
+   else if(!masks.some(mask=>mask.contains(el))){
     if(el instanceof HTMLInputElement||el instanceof HTMLTextAreaElement||el instanceof HTMLSelectElement){
      if(el.value.length>10000)return {oversized:true} as const;
      state={value:el.value,valid:el.validity.valid};

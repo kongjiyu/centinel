@@ -139,7 +139,7 @@ function App() {
     } catch (e) {
       if (generation !== loadGeneration.current) return;
       setSidecarOnline(false);
-      setError(userFacingError(e, 'ORIN could not load this workspace. Try again.'));
+      setError(userFacingError(e, 'Centinel could not load this workspace. Try again.'));
     } finally {
       if (generation === loadGeneration.current) setLoading(false);
     }
@@ -324,7 +324,7 @@ function App() {
     return (
       <div className="error-screen" role="alert">
         <span className="error-screen-icon" aria-hidden="true"><AlertTriangle size={24} /></span>
-        <h1>ORIN</h1>
+        <h1>Centinel</h1>
         <p>The workspace could not be loaded.</p>
         <p className="error-detail">{error}</p>
         <button className="btn-primary" onClick={() => { setLoading(true); loadData(); }}>

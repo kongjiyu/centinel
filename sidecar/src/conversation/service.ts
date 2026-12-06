@@ -467,7 +467,7 @@ export class ConversationRuntime {
     const answeredQuestion: ConversationQuestion = { ...question, answer: savedAnswer };
     const questions = [...(record.questions ?? []).filter(item => item.id !== question.id), answeredQuestion];
     const sourceText = record.input.text;
-    const continuationText = `${sourceText}\n\nORIN asked: ${question.text}\nAnswer: ${answerText}`;
+    const continuationText = `${sourceText}\n\nCentinel asked: ${question.text}\nAnswer: ${answerText}`;
     const continuation = { questionId: question.id, question: question.text, answer: answerText, answerKind: answer.kind, automatic, text: continuationText };
 
     const saveAnswerPatch = async (patch: Partial<ConversationRequest>) => {

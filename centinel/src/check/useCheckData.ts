@@ -78,7 +78,7 @@ export function useCheckData(check: CheckRecord | undefined, savedBrowserSession
         if (running && active) timer = setTimeout(tick, REVIEW_POLL_MS);
       } catch {
         if (!active) return;
-        setLoadError('ORIN could not refresh this check. It will keep trying.');
+        setLoadError('Centinel could not refresh this check. It will keep trying.');
         timer = setTimeout(tick, REVIEW_POLL_MS * 2);
       }
     };

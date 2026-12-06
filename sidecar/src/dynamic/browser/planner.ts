@@ -3,7 +3,7 @@ import type {AgentAction} from './actions.js';
 export function buildPrompt(
   goal: string,
   context: { url: string; title: string; visibleText: string; elements: string[] },
-  trace: Array<{step:number;action:string;result:string;reasoning:string}>,
+  trace: Array<{step:number;action:string;result:string;reasoning:string;error?:string}>,
   step: number,
   policy?:BrowserActionPolicy,
   checkBrief?:string
@@ -12,7 +12,7 @@ export function buildPrompt(
   // sessions without a policy). Otherwise models such as MiMo picked it for test passwords and every run
   // stopped at the private-input gate (18 Nov 2026).
   const secrets = !policy || !!policy.privateInputs?.length;
-  const prevActions = trace.slice(-5).map(t => `Step ${t.step}: ${t.action} (${t.result}) - ${t.reasoning}`).join('\n');
+  const prevActions = trace.slice(-5).map(t => `Step ${t.step}: ${t.action} (${t.result}) - ${t.reasoning}${t.result === 'refused' && t.error ? `\n  Refused, nothing was pressed: ${t.error}` : ''}`).join('\n');
 
   return `You are a QA testing agent. Your goal: ${goal}
 ${checkBrief?'\n'+checkBrief+'\n':''}

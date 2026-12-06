@@ -109,10 +109,13 @@ function describePreset(preset: AutoTestPreset): string {
     `Controls: ${preset.controls.map(control => `${control.selector} (${control.actions.join(', ')})`).join('; ') || 'none'}`].join('\n');
 }
 
-export function buildPlanPrompt(input: { appUrl: string; digest: RepoDigest; discovery: DiscoveryResult; maxTests?: number; request?: AutoTestRequest | null }): string {
+export function buildPlanPrompt(input: { appUrl: string; digest: RepoDigest; discovery: DiscoveryResult; maxTests?: number; request?: AutoTestRequest | null; focus?: string | null }): string {
   const { digest, discovery, request } = input;
   const selectors = knownSelectors(digest, discovery);
   const labels = new Map(discovery.controls.map(control => [control.selector, control.label]));
+  const seenOn = new Map(discovery.controls.map(control => [control.selector, control.pages ?? (control.page ? [control.page] : [])]));
+  const where = (selector: string) => { const pages = seenOn.get(selector) ?? []; return pages.length ? ` (on ${pages.slice(0, 3).join(', ')}${pages.length > 3 ? ` and ${pages.length - 3} more` : ''})` : ''; };
+  const hiddenSelectors = new Set(discovery.controls.filter(control => control.hidden).map(control => control.selector));
   const intro = request ? [
     `A person working on this app wrote, in their own words: \"\"\"${request.text}\"\"\"`,
     request.base
@@ -124,24 +127,28 @@ export function buildPlanPrompt(input: { appUrl: string; digest: RepoDigest; dis
   ].filter(Boolean) : [
     `Plan up to ${input.maxTests ?? MAX_AUTO_TESTS} independent browser tests for the running app at ${input.appUrl}.`,
     'Cover the most important user journeys and every stated requirement you can test through the UI. Prefer requirements that state exact messages or rules.',
+    input.focus ? `The person asked this check to focus on, in their own words: \"\"\"${input.focus}\"\"\" Give those journeys priority, then use any remaining tests for other important journeys.` : '',
     'reply: an empty string.',
-  ];
+  ].filter(Boolean);
   const sections = [
     ...intro,
     'Rules:',
     '- Each test starts from startPath (a path on the app, e.g. "/") with fresh app state; tests never depend on each other.',
     `- goal: plain step-by-step instructions a browser agent can follow, including exact text to type, one step per line. Use only accounts, codes and values written in the repository (seed files, README, fixtures)${request ? ', given by the person' : ''} or invented harmless values. Never invent real-looking secrets.`,
     '- controls: every selector the agent must click or type into, chosen ONLY from "Allowed controls" below, with the actions needed. repeatable: true only when the steps use that same control more than once (for example clicking Add to cart twice); otherwise false.',
-    '- checks: 1-5 observable outcomes after the journey, written from the requirement (what SHOULD happen), not from guesses about bugs. kinds: visible_text (expected = exact text that must appear), url (expected = path or full URL), element_visible (selector), field_value (selector + expected). selector must come from Allowed controls when used.',
+    '- checks: 1-5 observable outcomes after the journey, written from the requirement (what SHOULD happen), not from guesses about bugs. kinds: visible_text (expected = exact text that must appear), url (expected = path or full URL), element_visible (selector), field_value (selector + expected). selector must come from Allowed controls when used. Every test needs at least one check of what the page shows (visible_text, element_visible or field_value); a url check only proves which page is open, and the start page alone proves nothing. A check that already holds when the start page opens (a control visible from the start) also proves nothing: check what the steps change, such as new text, a new address or the value in a field.',
     '- requirementRef: the requirement id (e.g. "REQ-1") the test verifies, or null. sourceRefs: files/lines from the digest that implement the journey.',
     '- Do not assume the app is correct or broken; write the expected behaviour.',
     // 19 Nov 2026: a test once expected "Sign in to view orders." from an API route the page never calls.
+    '- Checks are evaluated only on the final page after the last step. Never write a test that compares two moments (for example the error after a wrong email with the error after a wrong password); write one test per outcome instead.',
+    '- Check only what is on the page after the last step. Controls and forms used earlier in the journey may be gone by then (for example a sign-in form after signing in).',
     '- Every expected text must be something the page itself shows during the journey you describe, reached only through the allowed controls. Do not expect error messages from server routes the page never calls, and do not test pages or routes that no allowed control leads to.',
     '- Say exactly how many times to press each control (for example "click Add to cart for Ceramic Mug twice"), and make checks match those counts.',
     '- Each expected text is the text of one place on the page, for example "Ceramic Mug" or "$12.50". Never join text from separate parts of the page into one expected text (not "Ceramic Mug$12.50"); write two checks instead.',
+    '- Sign in only with accounts found in the project\'s seed, fixture data or demo documentation (for example data/*seed*.json or the README). Never take usernames or passwords from test files (*.test.*, *.spec.*, *.cy.*, cypress/, __tests__/), because those accounts may not exist in the running app.',
     `- A test has at most ${AUTO_TEST_MAX_STEPS} browser steps, and each click, typing or finishing counts as one. Keep every test well inside that, using the fewest presses that show the behaviour.`,
     '',
-    `Allowed controls (selector: actions — visible label):\n${[...selectors].map(([selector, actions]) => `${selector}: ${[...actions].join(', ')}${labels.get(selector) ? ` — ${labels.get(selector)}` : ''}`).join('\n') || '(none found)'}`,
+    `Allowed controls (selector: actions — visible label (pages it was seen on: start the test on one of them); "[hidden]" means not shown when the page loads, for example a mobile-only button or an item in a closed menu: use it only after a step that opens it, and never expect it to be visible otherwise):\n${[...selectors].map(([selector, actions]) => `${selector}: ${[...actions].join(', ')}${labels.get(selector) ? ` — ${labels.get(selector)}` : ''}${where(selector)}${hiddenSelectors.has(selector) ? ' [hidden]' : ''}`).join('\n') || '(none found)'}`,
     `Pages scanned:\n${discovery.pages.map(page => `${new URL(page.finalUrl).pathname} (${page.controls} controls${page.redirected ? ', redirected' : ''})`).join('\n')}`,
     `Detected routes:\n${digest.routes.slice(0, 80).map(route => `${route.method ?? ''} ${route.path} [${route.kind}] ${route.file}:${route.line}`.trim()).join('\n') || '(none)'}`,
     digest.requirementsText ? `Requirements:\n${digest.requirementsText}` : 'Requirements: none written; infer expected behaviour from the README and code.',
@@ -152,6 +159,22 @@ export function buildPlanPrompt(input: { appUrl: string; digest: RepoDigest; dis
 
 const SECRET_LIKE = /(sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[abp]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 const clean = (value: unknown, max: number) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+
+/**
+ * An expected address must be a page the app has: a page route found in the repository, a server GET route, or a
+ * page the scan opened (6 Dec 2026, alpha: the AI expected /login on an app whose sign-in is a dialog, so the test
+ * could never pass). With fewer than two known pages the routes were not found, and every address is accepted.
+ */
+function pageMatcher(digest: RepoDigest, discovery: DiscoveryResult): (url: string) => boolean {
+  const paths = [
+    ...digest.routes.filter(route => route.kind === 'page' || (route.kind === 'server' && (!route.method || route.method === 'GET'))).map(route => route.path),
+    ...discovery.pages.flatMap(page => [page.url, page.finalUrl]).map(value => { try { return new URL(value).pathname; } catch { return ''; } }).filter(Boolean),
+  ];
+  const trim = (value: string) => value.replace(/\.html?$/i, '').replace(/\/+$/, '') || '/';
+  const patterns = [...new Set(paths.map(trim))].map(path => new RegExp(`^${path.split('/').map(part => part === '*' ? '.*' : part.startsWith(':') ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('/')}$`));
+  if (patterns.length < 2) return () => true;
+  return url => { try { const path = trim(new URL(url).pathname); return patterns.some(pattern => pattern.test(path)); } catch { return false; } };
+}
 
 function resolvePath(appUrl: string, value: string): string | null {
   try {
@@ -169,6 +192,17 @@ export function validatePlan(raw: unknown, input: { appUrl: string; projectId: s
   const tests: AutoTest[] = [];
   const list = raw && typeof raw === 'object' && Array.isArray((raw as { tests?: unknown }).tests) ? (raw as { tests: unknown[] }).tests : [];
   const selectors = knownSelectors(input.digest, input.discovery);
+  const knownPage = pageMatcher(input.digest, input.discovery);
+  const controlPages = new Map(input.discovery.controls.map(control => [control.selector, control.pages ?? (control.page ? [control.page] : [])]));
+  const labelCounts = new Map<string, string[]>();
+  for (const control of input.discovery.controls) {
+    const label = control.label?.trim().toLowerCase();
+    if (!label || label.length < 3 || label.length > 40 || !selectors.has(control.selector)) continue;
+    const list = labelCounts.get(label) ?? [];
+    if (!list.includes(control.selector)) list.push(control.selector);
+    labelCounts.set(label, list);
+  }
+  const uniqueLabels = new Map([...labelCounts].filter(([, list]) => list.length === 1).map(([label, list]) => [label, list[0]]));
   const digestPaths = new Set([...input.digest.entries.map(entry => entry.path), ...input.digest.routes.map(route => route.file), ...input.digest.forms.map(form => form.file)]);
   const names = new Set<string>();
   for (const item of list.slice(0, MAX_AUTO_TESTS * 2)) {
@@ -180,7 +214,9 @@ export function validatePlan(raw: unknown, input: { appUrl: string; projectId: s
     const goal = clean(row.goal, 2000);
     if (!goal) { drop('No instructions.'); continue; }
     if (SECRET_LIKE.test(JSON.stringify(row))) { drop('Contained a value that looks like a real secret.'); continue; }
-    const target = resolvePath(input.appUrl, clean(row.startPath, 500));
+    // Checks see only the final page, so a comparison between two moments cannot be checked (30 Nov 2026, DEF-18).
+    if (/\bcompare\b[^.]*\b(step|previous|earlier|first|before)\b/i.test(goal)) { drop('Compares two moments, but checks see only the final page; write one test per outcome.'); continue; }
+    let target = resolvePath(input.appUrl, clean(row.startPath, 500));
     if (!target) { drop('Start page is not on the app.'); continue; }
 
     const controls: AutoTestControl[] = [];
@@ -196,7 +232,35 @@ export function validatePlan(raw: unknown, input: { appUrl: string; projectId: s
       controls.push({ selector, actions, ...((control as { repeatable?: unknown }).repeatable === true && actions.includes('click') ? { repeatable: true } : {}) });
     }
     if (unknownControl) { drop('A required control or action was unavailable or duplicated.'); continue; }
+    // A discovered control that the test's own steps name by selector (or as id "x") is added when the plan
+    // left it out (30 Nov 2026, DEF-12: a sign-up test typed into #username without listing it).
+    for (const [selector, actions] of selectors) {
+      if (controls.some(existing => existing.selector === selector)) continue;
+      const id = /^#([A-Za-z][\w-]*)$/.exec(selector)?.[1];
+      const named = /[#[]/.test(selector) && goal.includes(selector) || (!!id && new RegExp(`\\bid\\s*=?\\s*["']${id}["']`).test(goal));
+      if (named) controls.push({ selector, actions: [...actions] });
+    }
+    // ...or by its exact visible label ("Type x into the Username field"), when that label names one control only.
+    for (const [label, selector] of uniqueLabels) {
+      if (controls.some(existing => existing.selector === selector)) continue;
+      const name = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b(into|in|click|check|select|press|tick)\\s+(the\\s+)?["“]?${name}["”]?\\s+(field|box|input|button|link|checkbox|tab|option)\\b`, 'i').test(goal)) controls.push({ selector, actions: [...selectors.get(selector)!] });
+    }
     if (controls.length > MAX_CONTROLS_PER_TEST) { drop('More controls than one test can use.'); continue; }
+    // A test whose controls were all seen together on another page, and none on its scanned start page, starts
+    // there instead (6 Dec 2026, alpha: a form field from /tournaments/create was used on /tournaments).
+    if (controls.length) {
+      const trimPath = (value: string) => value.replace(/\/+$/, '') || '/';
+      const startAt = trimPath(new URL(target).pathname);
+      const scannedPages = new Set(input.discovery.pages.map(page => { try { return trimPath(new URL(page.finalUrl).pathname); } catch { return ''; } }));
+      const pagesOf = controls.map(control => (controlPages.get(control.selector) ?? []).map(trimPath));
+      if (scannedPages.has(startAt) && pagesOf.every(pages => pages.length && !pages.includes(startAt))) {
+        const common = pagesOf[0].filter(page => pagesOf.every(pages => pages.includes(page)));
+        if (common.length) target = new URL(common[0], input.appUrl).href;
+      }
+    }
+    // A run without allowed controls cannot click or type, so a goal that needs it can only stop (6 Dec 2026, alpha).
+    if (!controls.length && /\b(click|press|tap|type|fill|submit|choose|select|tick|check the box)\b/i.test(goal)) { drop('It needs to press or type into controls, but none it may use were named.'); continue; }
 
     const testId = crypto.randomUUID();
     const criterionId = clean(row.requirementRef, 60) || `auto-${tests.length + 1}`;
@@ -208,12 +272,75 @@ export function validatePlan(raw: unknown, input: { appUrl: string; projectId: s
       const expected = typeof check.expected === 'string' ? check.expected.trim().slice(0, 1000) : '';
       const selector = clean(check.selector, 500);
       const base = { id: `${testId.slice(0, 8)}-c${checks.length + 1}`, criterionId, description, required: true };
-      if (kind === 'visible_text' && expected) checks.push({ ...base, kind, expected });
-      else if (kind === 'url' && expected) { const url = resolvePath(input.appUrl, expected); if (url) checks.push({ ...base, kind, expected: url }); }
+      if (kind === 'visible_text' && expected) {
+        // The exact label of one button or link is its accessible name, which the page may display in other letter
+        // case (RWA's "SIGN IN"); check that the control is visible instead (30 Nov 2026, DEF-16).
+        const control = uniqueLabels.get(expected.trim().toLowerCase());
+        const clickable = control && input.discovery.controls.some(item => item.selector === control && item.label?.trim() === expected.trim() && item.actions.includes('click'));
+        if (clickable) checks.push({ ...base, kind: 'element_visible', selector: control });
+        else checks.push({ ...base, kind, expected });
+      }
+      else if (kind === 'url' && expected) { const url = resolvePath(input.appUrl, expected); if (url && knownPage(url)) checks.push({ ...base, kind, expected: url }); }
       else if (kind === 'element_visible' && selectors.has(selector)) checks.push({ ...base, kind, selector });
-      else if (kind === 'field_value' && selectors.has(selector)) checks.push({ ...base, kind, selector, expected });
+      else if (kind === 'field_value' && selectors.has(selector)) {
+        // A checkbox or radio holds "on" as its value; a planned true/false means its checked state (30 Nov 2026, DEF-14).
+        const state = /^(true|checked)$/i.test(expected) ? true : /^(false|unchecked)$/i.test(expected) ? false : null;
+        if (state !== null && selectors.get(selector)?.has('set_checked')) checks.push({ ...base, kind: 'field_checked', selector, expected: state });
+        else checks.push({ ...base, kind, selector, expected });
+      }
+    }
+    // A control hidden when the page loads cannot become visible in a test that presses nothing (6 Dec 2026: a
+    // mobile-only menu button was expected to be visible at desktop width).
+    // Later the same day: a test that only follows a link cannot open it either, so the check is kept only when the
+    // test presses a visible button (a menu toggle) that might reveal it. A test whose controls are all hidden at
+    // load has nothing it can press first and is dropped.
+    const hiddenAtLoad = new Set(input.discovery.controls.filter(control => control.hidden).map(control => control.selector));
+    const kindOf = new Map(input.discovery.controls.map(control => [control.selector, control.kind]));
+    // Navigation (links and menu items) opens another page rather than revealing a control, and a control can only
+    // reveal one on a page where both were seen (6 Dec 2026, alpha: pressing the "Tournaments" menu item did not show
+    // a filter button hidden at desktop width, and three tests failed on it).
+    const NAVIGATION = new Set(['Link', 'Menu item']);
+    const sharePage = (a: string, b?: string) => {
+      if (!b) return true;
+      const pagesA = controlPages.get(a) ?? []; const pagesB = controlPages.get(b) ?? [];
+      return !pagesA.length || !pagesB.length || pagesA.some(page => pagesB.includes(page));
+    };
+    const canReveal = (except?: string) => controls.some(control => control.selector !== except && !hiddenAtLoad.has(control.selector) && control.actions.includes('click')
+      && !NAVIGATION.has(kindOf.get(control.selector) ?? '') && sharePage(control.selector, except));
+    // A test that relies on a hidden control but has only links besides it can never press that control (the
+    // run stopped twice on a mobile-only menu button).
+    if (controls.some(control => hiddenAtLoad.has(control.selector)) && !canReveal()) { drop('It needs a control that is not shown when the page loads, and nothing it may press first would show it.'); continue; }
+    for (let index = checks.length - 1; index >= 0; index--) {
+      const check = checks[index];
+      if (check.kind !== 'element_visible' || !hiddenAtLoad.has(check.selector)) continue;
+      if (!canReveal(check.selector)) checks.splice(index, 1);
+    }
+    // A test that expects to end on a scanned page cannot see a control the scan never found there (6 Dec 2026,
+    // alpha: #name_input from /tournaments/create was expected on /tournaments).
+    {
+      const trimPath = (value: string) => value.replace(/\/+$/, '') || '/';
+      const scannedPages = new Set(input.discovery.pages.map(page => { try { return trimPath(new URL(page.finalUrl).pathname); } catch { return ''; } }));
+      const endPages = checks.flatMap(check => check.kind === 'url' ? [trimPath(new URL(check.expected).pathname)] : []);
+      const end = endPages.length === 1 && scannedPages.has(endPages[0]) ? endPages[0] : null;
+      if (end) for (let index = checks.length - 1; index >= 0; index--) {
+        const check = checks[index];
+        const pages = 'selector' in check && check.selector ? (controlPages.get(check.selector) ?? []).map(trimPath) : [];
+        if (pages.length && !pages.includes(end)) checks.splice(index, 1);
+      }
     }
     if (!checks.length) { drop('No usable independent check.'); continue; }
+    // Only checking that the start page is still open passes on a blank or crashed page (6 Dec 2026, alpha A-8).
+    const samePage = (url: string) => { const a = new URL(url), b = new URL(target); return a.origin === b.origin && a.pathname.replace(/\/+$/, '') === b.pathname.replace(/\/+$/, '') && a.search === b.search; };
+    if (checks.every(check => check.kind === 'url' && samePage(check.expected))) { drop('Its only check is that the start page opened, which says nothing about what the page shows.'); continue; }
+    // Checks that already hold when the start page opens prove nothing about the test's steps (6 Dec 2026, alpha:
+    // "Login overlay opens" only checked that the Login button, visible from the start, was visible).
+    {
+      const trimPath = (value: string) => value.replace(/\/+$/, '') || '/';
+      const startAt = trimPath(new URL(target).pathname);
+      const scannedStart = input.discovery.pages.some(page => { try { return trimPath(new URL(page.finalUrl).pathname) === startAt; } catch { return false; } });
+      const visibleAtStart = (selector: string) => !hiddenAtLoad.has(selector) && (controlPages.get(selector) ?? []).map(trimPath).includes(startAt);
+      if (scannedStart && checks.every(check => (check.kind === 'url' && samePage(check.expected)) || (check.kind === 'element_visible' && visibleAtStart(check.selector)))) { drop('Its checks already hold when the start page opens, so they say nothing about what its steps did.'); continue; }
+    }
 
     const mission = { name, goal, targetUrl: target, maxSteps: AUTO_TEST_MAX_STEPS, checks, context: null, contextAcknowledged: false, mode: 'guided' as const };
     let validated: MissionInput;

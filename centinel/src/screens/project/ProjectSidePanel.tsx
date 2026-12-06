@@ -43,7 +43,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
   const [message, setMessage] = useState<string | null>(null);
   const { result, review } = latest;
   const problems = result ? [...result.proven, ...result.foundInCode] : [];
-  const problemSummary = result ? checkProblemSummary(result) : {};
+  const problemSummary: Partial<ReturnType<typeof checkProblemSummary>> = result ? checkProblemSummary(result) : {};
   const running = !!result && !result.finished;
   const reviewDone = !!review && result?.codeState === 'done';
   const tally = result?.requirements ?? null;
@@ -91,7 +91,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
     : <>
       <p className={`pc-latest-verdict${!running && problems.length ? ` problem-count-tone is-${problemCountTone(problemSummary)}` : ''}`}>
         {running ? <Icon icon={LoaderCircle} className="ci-spin" /> : <ProblemCountIcon summary={problemSummary} />}
-        <span>{running ? 'A check is running' : problems.length ? `${problems.length} problem${problems.length === 1 ? '' : 's'}` : 'No problems found'}{open && !running && result.proven.length > 0 ? `. ${result.proven.length} proven in the browser.` : ''}</span>
+        <span>{running ? 'A check is running' : problems.length ? `${problems.length} problem${problems.length === 1 ? '' : 's'}` : problemSummary.coverageIncomplete ? 'Check incomplete' : 'No problems found'}{open && !running && result.proven.length > 0 ? `. ${result.proven.length} proven in the browser.` : ''}</span>
       </p>
       {!open && !running && result.proven.length > 0 && <p className="pc-latest-sub">{result.proven.length} proven in the browser</p>}
       {!running && (
@@ -104,7 +104,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
     </>;
 
   return (
-    <aside className={`pc-side${open ? ' is-open' : ''}`} aria-label="What ORIN knows">
+    <aside className={`pc-side${open ? ' is-open' : ''}`} aria-label="What Centinel knows">
       <div className="pc-side-top">
         <div className="pc-side-heading">
           <h2>{open ? project.name : latestLabel}</h2>
@@ -151,7 +151,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
               <section aria-label="How it is tested">
                 <h3>How it is tested</h3>
                 <ul>
-                  <li><Icon icon={Globe} /><span>{hasFolder ? 'ORIN starts the app itself' : 'No folder on this computer, so browser tests cannot run'}</span></li>
+                  <li><Icon icon={Globe} /><span>{hasFolder ? 'Centinel starts the app itself' : 'No folder on this computer, so browser tests cannot run'}</span></li>
                   <li><Icon icon={ShieldCheck} /><span>{MODE_LABEL[mode]} mode</span></li>
                   {accountGiven && <li><Icon icon={Lock} /><span>Test account given in the conversation</span></li>}
                 </ul>

@@ -140,6 +140,12 @@ function detectReactRouter(file: RouteSourceFile, out: DetectedRoute[]) {
       if (route) out.push({ path: route, kind: 'page', file: file.path, line: lineAt(text, match.index!) });
     }
   }
+  // A route table the app maps to <Route> itself, e.g. {path: "/register", component: RegisterPage} (6 Dec 2026, alpha:
+  // Sport-Stacking-Website keeps its routes in src/config/routes.tsx). Only objects that also name a page component.
+  for (const match of text.matchAll(/\{[^{}]*?\bpath\s*:\s*(['"`])(\/[^'"`]*)\1[^{}]*?\b(?:component|Component|element|lazy|page)\s*:/g)) {
+    const route = cleanPath(match[2]);
+    if (route) out.push({ path: route, kind: 'page', file: file.path, line: lineAt(text, match.index! + match[0].indexOf('path')) });
+  }
 }
 
 function nextSegments(segments: string[]): string | null {

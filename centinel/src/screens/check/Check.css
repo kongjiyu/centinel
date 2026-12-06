@@ -1095,8 +1095,9 @@ button.ck-toolbar-item:not(:disabled) { cursor: pointer; }
 .ck-interruption-notices > .ck-setup-step { margin: 0; align-items: flex-start; }
 .ck-interruption-notices .ck-setup-step > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .ck-interruption-notices p { margin: var(--space-1) 0 0; }
-.ck-startup-question, .ck-startup-options { display: grid; gap: var(--space-3); }
-.ck-startup-question .ck-excerpt { max-height: 200px; overflow: auto; }
+.ck-startup-question, .ck-startup-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; }
+/* A pinned Yarn hash is one long token: break it inside the box instead of widening the dialog (alpha A-7). */
+.ck-startup-question .ck-excerpt { max-height: 200px; overflow: auto; min-width: 0; overflow-wrap: anywhere; }
 .ck-startup-options { padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-inner); }
 .ck-startup-options label { display: block; }
 .ck-startup-options textarea { display: block; width: 100%; min-height: 76px; }

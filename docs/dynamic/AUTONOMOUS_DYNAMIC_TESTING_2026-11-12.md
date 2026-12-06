@@ -125,3 +125,38 @@ Verification:
 - **Real-browser scan of Sample Shop:** 3 pages returned 200 or 404 and none failed. The exploration controls excluded "Place order".
 - **Live run on Sample Shop:** it stopped at planning because the selected Codex model was unavailable. No end-to-end run with the model was completed.
 
+
+## The app's own extra ports (26 November 2026)
+
+User decision. Some apps serve their API on a second local port, for example the Cypress Real World App (frontend on 3000, API on 3001). The test browser used to reach only the started app's own origin, so every API request of such an app was blocked as outside the allowed origins.
+
+- Before each test, `workspace/listeningPorts.ts` asks `lsof` which TCP ports the process group of the app ORIN started is listening on. It runs the fixed program with fixed arguments and no shell text.
+- Each port other than the app's own becomes two allowed origins, `http://localhost:<port>` and `http://127.0.0.1:<port>`. At most four extra ports are used, so the environment stays within its limit of ten origins.
+- Ports of any other process, including other servers on the same computer, are never added. Remote origins stay blocked.
+- On Windows, where there are no POSIX process groups, and whenever `lsof` fails, only the app's own origin is allowed, as before.
+- An app that falls back to another port because its configured one is taken can still call a port that belongs to someone else. That request stays blocked, which shows up as a failed or blocked test, never as a pass.
+
+## Settling before each step, and passive remote resources (26 November 2026)
+
+User request, after the RWA run of 26 November 2026.
+
+- **Settling.** Before each browser step, the runner waits up to 2.5 seconds for the page's load event and then for the network to go quiet (`settlePage` in `dynamicRunner.ts`). A timeout never fails the step. Before this, ORIN could click RWA's Sign Up link while the freshly loaded app was still starting, and the click did nothing.
+- **Passive remote resources.** A request outside the allowed origins is still never sent. When it is an image, font, media file or stylesheet, the run now continues and the run log notes which origins were not loaded. Remote pages, scripts, API calls and sockets still stop the run. An origin that the page also uses for one of those counts as active. Before this, RWA's remote avatar images (`api.dicebear.com`) stopped every test after signing in.
+
+## Retest fixes (30 November 2026)
+
+Found by the Chapter 5 system tests on the Cypress Real World App with MiMo v2.6 Flash:
+
+- **Blocked, then failed (DEF-6).** A written test whose first run could not finish and whose retry failed now gets one more confirming run (`:confirm` Run key). The blocked run is kept as `blockedAttempt` and the failed retry as `firstAttempt`; fail + pass becomes Unclear, as for any first failure.
+- **Wrong control reference (DEF-12).** The model sometimes gave the reference of the wrong element (the "Remember me" checkbox while describing the Sign In button). The action policy still refuses it, but `BrowserPolicyUnapprovedTarget` is raised before any dispatch, so the runner records the step as `refused`, shows the refusal in the next prompt and lets the model choose a different control, at most twice per Run; proposing the same refused control again stops the Run. All other policy stops (repetition, files, origins, coordinates) remain terminal.
+- **Controls left out of the plan (DEF-12).** Plan validation adds a discovered control that the test's own steps name by selector, as `id "x"`, or by an exact visible label that belongs to one control only ("Type x into the Username field"). Nothing outside the discovered controls is ever added.
+- **Refusal names the element.** The refusal message says what the refused reference is ("e2 is the checkbox Remember me, not the control you described"), because the model confused list positions with references.
+- **Filled private fields (DEF-15).** A masked private field (password) appears in the observation as `state={"filled":true}` or `false` only, never its value or length. Before this, the model could not see that a password was typed and retyped it until the 25-step limit.
+- **Labels are not page text (DEF-16).** RWA's Material UI button has the accessible name "Sign In" but shows "SIGN IN". A planned `visible_text` equal to the exact label of one clickable control becomes `element_visible` on that control, A first version also told the model to use element_visible on such controls; on Sample Shop that led it to check the sign-in button after signing in, so the sentence was replaced by "check only what is on the page after the last step". Checks are also evaluated after the same short settle as every step.
+- **Comparisons are dropped (DEF-18).** On Sample Shop the AI wrote one test that signed in with a wrong email, then with a wrong password, and "compared" the two messages. Checks see only the final page, so the planted REQ-1 defect passed unnoticed. Plan validation now drops a test whose steps compare one moment with another (reason shown in the Result), and the prompt asks for one test per outcome.
+- **Known limitation (DEF-17).** For an app without requirement documents (RWA) the AI's expected behaviour is its own assumption, for example that a failed sign-in keeps the typed username. ORIN observes the behaviour correctly, but such a failure is not evidence of a defect against a requirement. The same happens when the AI writes a check that contradicts a correct journey (Sample Shop, 30 Nov: after a successful sign-in it expected the sign-in button to remain visible); because the mistake is the same on both runs, the confirming run cannot catch it.
+- **Checkbox checks (DEF-14).** A planned `field_value` of `true`/`false`/`checked`/`unchecked` on a control with `set_checked` becomes a `field_checked` check, because a checkbox's value is `on`.
+
+- **Step names from the page.** Each action trace row records `targetName`, the observed accessible name of the chosen control (public labels only). The step timeline prefers it over the model's own description, because MiMo v2.6 Flash described every step as "Fill field" or "Click control".
+
+Tests: `dynamicRefusedPick.test.ts` (real Chromium), the private-state case in `dynamicBrowserExecution.test.ts`, and new cases in `autonomousOrchestrator.test.ts`.

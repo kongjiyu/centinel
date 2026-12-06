@@ -77,7 +77,7 @@ export function formatProjectCoverage(areas: Area[], sessions: AutoTestSession[]
     if (currentReview.reportedGaps?.length) lines.push(`- Partial Reviews reported gaps involving ${currentReview.reportedGaps.slice(0, 6).map(escapeCell).join(', ')}.`);
     if (currentReview.missing.length) lines.push(`- ${currentReview.missing.length} current files have no matching completed Review manifest. Examples: ${currentReview.missing.slice(0, 6).map(escapeCell).join(', ')}.`);
   } else lines.push('The current source versions or completed Review history could not be loaded.');
-  if (inventoryLimited || unavailable) lines.push('', 'Coverage is limited to the records ORIN could load. Missing evidence leaves the scope open.');
+  if (inventoryLimited || unavailable) lines.push('', 'Coverage is limited to the records Centinel could load. Missing evidence leaves the scope open.');
   return lines.join('\n');
 }
 

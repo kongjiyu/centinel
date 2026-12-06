@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Demo · expanded project panel</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --canvas: #fbfaf7; --surface: #fff; --subtle: #f4f2ee; --border: #e9e5de; --border-strong: #d9d4cb;
+    --text: #1b1722; --muted: #6f6a78; --browser: #2563eb; --browser-subtle: #eaf0ff;
+    --danger: #d6304a; --danger-subtle: #fdecef; --success: #15803d; --success-subtle: #f0fdf4;
+    --critical: #d6304a; --high: #c2410c; --medium: #a16207; --low: #6f6a78;
+    --ease: cubic-bezier(0.2, 0, 0, 1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font: 400 14px/1.5 'Onest', system-ui, sans-serif; color: var(--text); background: var(--canvas); }
+  ul { list-style: none; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  code, .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; }
+
+  .app { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+  .nav { padding: 16px 12px; border-right: 1px solid var(--border); background: #f7f5f1; }
+  .nav .new { width: 100%; padding: 9px 12px; border: 0; border-radius: 10px; background: var(--text); color: #fff; text-align: left; }
+  .nav p { margin: 18px 6px 6px; font-size: 12px; color: var(--muted); }
+  .nav .item { padding: 7px 8px; border-radius: 8px; }
+  .nav .item.on { background: #efecf5; }
+  .stage { position: relative; overflow: clip; padding: 24px 32px; }
+  .glow { position: absolute; inset: -200px -100px auto auto; width: 700px; height: 500px; background: radial-gradient(closest-side, rgba(72,120,255,.18), transparent), radial-gradient(closest-side at 70% 60%, rgba(255,86,150,.12), transparent); pointer-events: none; }
+  .crumbs { font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+
+  .layout { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; max-width: 1200px; height: calc(100vh - 100px); margin: 0 auto; }
+  .chat { display: flex; flex-direction: column; gap: 14px; transition: opacity 150ms var(--ease); }
+  .layout.open .chat { opacity: 0; }
+  .chat h1 { font-size: 24px; font-weight: 600; }
+  .msg { max-width: 70%; padding: 10px 14px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border); }
+  .msg.me { align-self: flex-end; background: var(--text); color: #fff; border: 0; }
+  .composer { margin-top: auto; margin-bottom: 24px; padding: 14px 16px; border-radius: 26px; background: var(--surface); box-shadow: 0 24px 60px -18px rgba(60,40,120,.28); color: var(--muted); }
+
+  .panel { position: absolute; z-index: 2; top: 0; right: 0; bottom: 24px; width: 280px; overflow: hidden auto; padding: 16px; border: 1px solid var(--border); border-radius: 18px; background: rgba(255,255,255,.8); backdrop-filter: blur(8px); transition: width 220ms var(--ease); }
+  .layout.open .panel { width: 100%; padding: 20px 24px; background: rgba(255,255,255,.95); box-shadow: 0 14px 34px -14px rgba(60,40,120,.3); }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .top h2 { font-size: 12px; font-weight: 500; color: var(--muted); }
+  .layout.open .top h2 { font-size: 18px; font-weight: 600; color: var(--text); }
+  .top .meta { display: none; font-size: 13px; color: var(--muted); }
+  .layout.open .top .meta { display: inline; margin-left: 10px; }
+  .top-actions { display: flex; gap: 8px; align-items: center; }
+  .toggle { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); }
+  .toggle:hover { border-color: var(--border); background: var(--surface); color: var(--text); }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); font-size: 13px; }
+  .btn.primary { background: var(--text); color: #fff; border-color: var(--text); }
+  .only-open { display: none !important; }
+  .layout.open .only-open { display: revert !important; }
+  .layout.open .only-closed { display: none !important; }
+  .fade { animation: fade 150ms var(--ease) 180ms both; }
+  @keyframes fade { from { opacity: 0; transform: translateY(6px); } }
+
+  .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 28px; }
+  .layout.open .body { grid-template-columns: minmax(0, 1fr) 300px; }
+  h3 { margin: 18px 0 8px; font-size: 12px; font-weight: 500; color: var(--muted); }
+  .layout.open h3 { font-size: 13px; }
+  .verdict { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; }
+  .layout.open .verdict { font-size: 22px; }
+  .sub { margin: 2px 0 10px 26px; font-size: 12px; color: var(--muted); }
+  .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .nums div { padding: 6px 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+  .nums small { display: block; font-size: 11px; color: var(--muted); }
+  .nums b { font-size: 18px; font-weight: 600; }
+  .layout.open .nums div { padding: 10px 14px; }
+  .layout.open .nums b { font-size: 24px; }
+  .mini li { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
+  .mini li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .card { padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+  .summary { color: #3b3644; line-height: 1.6; }
+  .bar { height: 6px; border-radius: 3px; background: var(--subtle); overflow: hidden; margin: 8px 0 6px; }
+  .bar i { display: block; height: 100%; width: 100%; background: var(--text); }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); }
+  .behaviors { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; margin-top: 10px; font-size: 13px; }
+  .behaviors[hidden] { display: none; }
+  .behaviors span { padding: 4px 8px; border-radius: 8px; background: var(--subtle); }
+
+  .cat { margin-top: 18px; }
+  .cat > summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; font-size: 15px; padding: 6px 0; }
+  .cat > summary::-webkit-details-marker { display: none; }
+  .cat > summary .count { font-weight: 400; color: var(--muted); font-size: 13px; }
+  .issue { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); margin-top: 8px; }
+  .issue > summary { list-style: none; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto auto; gap: 10px; align-items: center; padding: 11px 14px; cursor: pointer; }
+  .issue > summary::-webkit-details-marker { display: none; }
+  .issue .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .risk { font-size: 12px; font-weight: 500; }
+  .risk.critical { color: var(--critical); } .risk.high { color: var(--high); } .risk.medium { color: var(--medium); } .risk.low { color: var(--low); }
+  .lines { font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap; }
+  .mark { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: var(--subtle); color: var(--muted); white-space: nowrap; }
+  .mark.browser { background: var(--browser-subtle); color: var(--browser); }
+  .issue-body { padding: 0 14px 14px; display: grid; gap: 10px; }
+  .behavior { font-size: 13px; color: var(--muted); }
+  .code { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .code header { display: flex; justify-content: space-between; padding: 6px 10px; background: var(--subtle); font-size: 12px; }
+  .code header span { color: var(--muted); }
+  .code pre { margin: 0; padding: 6px 0; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 1.6; overflow-x: auto; background: #fcfbf9; }
+  .code pre div { padding: 0 10px; white-space: pre; }
+  .code pre div.hl { background: #e9f7ee; box-shadow: inset 3px 0 0 var(--success); }
+  .code pre b { display: inline-block; width: 28px; color: #a6a1ad; font-weight: 400; }
+  .overview { line-height: 1.6; }
+  .in-browser { padding: 10px 12px; border-radius: 10px; background: var(--subtle); display: grid; gap: 6px; font-size: 13px; }
+  .in-browser small { color: var(--muted); display: block; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .rail section { padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .rail section:first-child { padding-top: 0; }
+  .rail h4 { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+  .rail dl div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 13px; }
+  .rail dt { color: var(--muted); }
+  .chip { padding: 2px 10px; border-radius: 999px; font-size: 12px; background: #fff4e5; color: #9a5b00; }
+  .rail li { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
+  .rail li span:not(.bad):not(.ok) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bad { color: var(--danger); } .ok { color: var(--success); } .dim { color: var(--muted); }
+  .link { border: 0; background: none; color: var(--muted); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; padding: 0; }
+
+  .note { position: relative; }
+  .tag { display: none; position: absolute; top: -9px; right: 8px; z-index: 3; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; }
+  body.notes .tag { display: inline-block; }
+  .tag.team { background: #efe7ff; color: #5b21b6; }
+  .tag.ours { background: #e0f2f1; color: #0f766e; }
+  .tag.new { background: #fff4e5; color: #9a5b00; }
+  .demo-bar { position: fixed; left: 16px; bottom: 16px; z-index: 10; display: flex; gap: 8px; padding: 8px; border-radius: 12px; background: var(--text); color: #fff; font-size: 13px; align-items: center; }
+  .demo-bar button { padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.3); background: none; color: #fff; }
+  .left-out { display: none; position: fixed; left: 16px; bottom: 64px; z-index: 10; width: 340px; padding: 14px 16px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: 0 14px 34px -14px rgba(60,40,120,.3); font-size: 13px; }
+  body.notes .left-out { display: block; }
+  .left-out h5 { font-size: 13px; margin-bottom: 6px; }
+  .left-out li { padding: 2px 0; color: var(--muted); }
+  .left-out li::before { content: '– '; }
+  @media (prefers-reduced-motion: reduce) { .panel, .chat { transition: none; } .fade { animation: none; } }
+</style>
+</head>
+<body class="notes">
+<div class="app">
+  <aside class="nav">
+    <button class="new">+ New check</button>
+    <p>Recent checks</p>
+    <div class="item">sample-shop<br><small class="bad">9 problems</small></div>
+    <p>Details</p>
+    <div class="item">Overview</div><div class="item on">Projects</div><div class="item">Code reviews</div><div class="item">Browser tests</div>
+  </aside>
+  <main class="stage">
+    <div class="glow"></div>
+    <div class="crumbs">Projects › sample-shop</div>
+    <div class="layout open" id="layout">
+      <section class="chat" aria-label="Conversation">
+        <h1>sample-shop</h1>
+        <div class="msg me">Test that adding the Ceramic Mug twice makes the cart total $24.00</div>
+        <div class="msg">"Ceramic Mug quantity two totals $24.00" found a problem. I expected the page to show "$24.00", but it was not shown on the page.</div>
+        <div class="msg me">Test that signing in with a wrong password shows an error</div>
+        <div class="msg">"Wrong password shows generic sign-in error" passed.</div>
+        <div class="composer">Ask Centinel to test or change something</div>
+      </section>
+
+      <aside class="panel" aria-label="What Centinel knows">
+        <div class="top">
+          <div><h2><span class="only-closed">Latest check · 12 Nov</span><span class="only-open">sample-shop</span></h2><span class="meta">Latest check · 12 Nov 2026, 22:50 · checked in 8 min 30 s</span></div>
+          <div class="top-actions">
+            <span class="only-open note"><span class="tag ours">ours</span><button class="btn primary">⤓ Download report</button></span>
+            <span class="only-open"><button class="btn">Open Review page</button></span>
+            <button class="toggle" id="toggle" aria-label="Back to the conversation" title="Back to the conversation">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path id="c1" d="M20 10h-6V4"/><path id="c2" d="M10 20v-6H4"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="body">
+          <div class="main">
+            <div class="note"><span class="tag ours">ours · same as collapsed</span>
+              <p class="verdict"><span class="bad">⚠</span><span>9 problems<span class="only-open">. 1 proven in the browser.</span></span></p>
+              <p class="sub only-closed">1 proven in the browser</p>
+              <div class="nums" style="margin-top:8px">
+                <div><small>Browser</small><b>1</b></div>
+                <div><small>Code</small><b>8</b></div>
+                <div><small>Not met</small><b>1</b> <small style="display:inline">/2</small></div>
+              </div>
+            </div>
+
+            <div class="only-closed">
+              <h3>Problems</h3>
+              <ul class="mini">
+                <li><span class="mark browser" style="padding:0 5px">▣</span><span>Unknown email uses the generic sign-in error</span></li>
+                <li><span class="risk critical">●</span><span>Broken Object-Level Authorization</span></li>
+                <li><span class="risk critical">●</span><span>Possible hardcoded credential in "password"</span></li>
+                <li><span class="risk high">▲</span><span>Order Ownership Bypass</span></li>
+                <li><span class="risk medium">▲</span><span>Unvalidated Order Line Values</span></li>
+                <li><span class="risk medium">▲</span><span>Unvalidated Order Quantity</span></li>
+                <li><span class="risk medium">▲</span><span>Request Body Limit Does Not Stop Buffering</span></li>
+                <li><span class="risk medium">▲</span><span>HTML injection sink needs flow verification</span></li>
+                <li><span class="risk low">●</span><span>Possible debug output call</span></li>
+              </ul>
+            </div>
+
+            <div class="only-open fade">
+              <div class="note" style="margin-top:18px"><span class="tag team">from Review page</span>
+                <div class="card summary">The review examined 10 selected files. It traced the recorded behaviors through the selected code. It recorded issues in document, security, and behavior. Start with Broken Object-Level Authorization.</div>
+              </div>
+
+              <div class="note card" style="margin-top:12px"><span class="tag team">from Review page</span>
+                <div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font-weight:600">Review coverage</b><button class="link" id="beh-btn">View all 6 behaviors</button></div>
+                <div class="bar"><i></i></div>
+                <div class="legend"><span>● 6 checked</span><span>○ 0 not checked</span><span>Reviewed for 8m 26s</span></div>
+                <div class="behaviors" id="beh" hidden><span>Sign in</span><span>List products</span><span>Add to cart</span><span>Create order</span><span>View order</span><span>Sign out</span></div>
+              </div>
+
+              <details class="cat" open><summary>▾ Security issues <span class="count">4</span></summary>
+                <div class="note"><span class="tag team">from Review page</span>
+                <details class="issue" open>
+                  <summary><span class="risk critical">●</span><span class="t">Broken Object-Level Authorization</span><span class="mark">Code</span><span class="risk critical">Critical</span><span class="lines">15 lines · 2 files</span></summary>
+                  <div class="issue-body">
+                    <p class="behavior">Behavior: View order · Open</p>
+                    <div class="code"><header><b class="mono">server.js</b><span>2 highlighted</span></header>
+                      <pre><div><b>74</b>  if (url.pathname.startsWith('/api/orders/')) {</div><div class="hl"><b>75</b>    const order = findOrder(url.pathname.split('/').pop());</div><div class="hl"><b>76</b>    return sendJson(res, 200, order);</div><div><b>77</b>  }</div></pre>
+                    </div>
+                    <p class="overview"><b style="font-weight:600">Issue overview.</b> The order route returns any order by ID without checking that it belongs to the signed-in user, so one customer can read another customer's order.</p>
+                    <div class="actions"><button class="btn">Test this in the browser</button><button class="btn">Ignore issue</button></div>
+                  </div>
+                </details></div>
+                <details class="issue"><summary><span class="risk critical">●</span><span class="t">Possible hardcoded credential in "password"</span><span class="mark">Code</span><span class="risk critical">Critical</span><span class="lines">1 line · 1 file</span></summary><div class="issue-body"><p class="overview">…</p></div></details>
+                <details class="issue"><summary><span class="risk high">▲</span><span class="t">Order Ownership Bypass</span><span class="mark">Code</span><span class="risk high">High</span><span class="lines">9 lines · 1 file</span></summary><div class="issue-body"><p class="overview">…</p></div></details>
+                <details class="issue"><summary><span class="risk medium">▲</span><span class="t">HTML injection sink needs flow verification</span><span class="mark">Code</span><span class="risk medium">Medium</span><span class="lines">3 lines · 1 file</span></summary><div class="issue-body"><p class="overview">…</p></div></details>
+              </details>
+
+              <details class="cat" open><summary>▾ Behavior issues <span class="count">4</span></summary>
+                <div class="note"><span class="tag ours">ours · browser evidence</span>
+                <details class="issue" open>
+                  <summary><span class="mark browser" style="padding:0 5px">▣</span><span class="t">Unknown email uses the generic sign-in error</span><span class="mark browser">Browser</span><span class="risk high">High</span><span class="lines">docs/requirements.md:7</span></summary>
+                  <div class="issue-body">
+                    <div class="in-browser"><div><small>Expected</small>The same generic message required for all invalid credentials is displayed.</div><div><small>The page showed</small>This was not shown on the page.</div></div>
+                    <div class="code"><header><b class="mono">server.js</b><span>1 highlighted</span></header>
+                      <pre><div><b>43</b>  const user = findUserByEmail(body.email);</div><div class="hl"><b>44</b>  if (!user) return sendJson(res, 401, { error: 'No account uses this email.' });</div></pre>
+                    </div>
+                    <p class="overview"><b style="font-weight:600">AI explanation.</b> The app says the email is unknown instead of the required generic "Email or password is incorrect." message, which lets someone find which emails have accounts.</p>
+                    <div class="actions"><button class="btn">Screenshot</button><button class="btn">Replay the test</button></div>
+                  </div>
+                </details></div>
+                <details class="issue"><summary><span class="risk medium">▲</span><span class="t">Unvalidated Order Quantity</span><span class="mark">Code</span><span class="risk medium">Medium</span><span class="lines">5 lines · 3 files</span></summary><div class="issue-body"><p class="overview">…</p></div></details>
+                <details class="issue"><summary><span class="risk medium">▲</span><span class="t">Unvalidated Order Line Values</span><span class="mark">Code</span><span class="risk medium">Medium</span><span class="lines">4 lines · 1 file</span></summary><div class="issue-body"><p class="overview">…</p></div></details>
+                <details class="issue"><summary><span class="risk medium">▲</span><span class="t">Request Body Limit Does Not Stop Buffering</span><span class="mark">Code</span><span class="risk medium">Medium</span><span class="lines">4 lines · 1 file</span></summary><div class="issue-body"><p class="overview">…</p></div></details>
+              </details>
+
+              <details class="cat" open><summary>▾ System issues <span class="count">1</span></summary>
+                <details class="issue"><summary><span class="risk low">●</span><span class="t">Possible debug output call</span><span class="mark">Code</span><span class="risk low">Low</span><span class="lines">1 line · 1 file</span></summary><div class="issue-body"><p class="overview">…</p></div></details>
+              </details>
+
+              <div class="note" style="margin-top:22px"><span class="tag ours">ours</span>
+                <b style="font-weight:600;font-size:15px">Browser tests · 1 of 3 failed</b>
+                <ul class="mini" style="margin-top:6px">
+                  <li><span class="bad">✕</span><span>Unknown email uses the generic sign-in error</span></li>
+                  <li><span class="ok">✓</span><span>Wrong password uses the generic sign-in error</span></li>
+                  <li><span class="ok">✓</span><span>Unsigned visitor cannot place an order</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="rail only-open fade">
+            <section class="note"><span class="tag team">from Review page</span>
+              <dl><div><dt>State</dt><dd><span class="chip">Need approval</span></dd></div></dl>
+            </section>
+            <section class="note"><span class="tag team">from Review page</span><h4>Risk</h4>
+              <dl><div><dt class="risk critical">Critical</dt><dd>2</dd></div><div><dt class="risk high">High</dt><dd>2</dd></div><div><dt class="risk medium">Medium</dt><dd>4</dd></div><div><dt class="risk low">Low</dt><dd>1</dd></div></dl>
+            </section>
+            <section class="note"><span class="tag ours">ours</span><h4>Requirements · 1 of 2 not met</h4>
+              <ul><li><span class="bad">✕</span><span>REQ-1 Generic sign-in error</span></li><li><span class="ok">✓</span><span>REQ-3 Orders are private</span></li></ul>
+            </section>
+            <section class="note"><span class="tag team">from Review page</span><h4>Review</h4>
+              <dl><div><dt>Scope</dt><dd>Full review</dd></div><div><dt>Duration</dt><dd>8m 26s</dd></div><div><dt>Source reviewed</dt><dd>10 files</dd></div><div><dt>Reviewed</dt><dd>12 Nov 2026 22:50</dd></div><div><dt>Snapshot</dt><dd class="mono">78a83d70…</dd></div></dl>
+            </section>
+            <section class="note"><span class="tag ours">ours</span><h4>Sources</h4>
+              <ul><li>📁<span>sample-shop · 10 files</span></li><li>📄<span>docs/requirements.md</span></li></ul>
+            </section>
+            <section class="note"><span class="tag ours">ours</span><h4>Saved browser tests · 1</h4>
+              <ul><li><span class="bad">⚠</span><span>Ceramic Mug quantity two totals $24.00</span><button class="link" aria-label="Remove">✕</button></li></ul>
+            </section>
+            <section class="note"><span class="tag ours">ours</span><h4>How it is tested</h4>
+              <ul><li>🌐<span>Centinel starts the app itself</span></li><li>🛡<span>Auto mode</span></li><li>🔒<span>Test account given in the conversation</span></li></ul>
+            </section>
+            <section class="note" style="border:0"><span class="tag ours">ours</span><h4>Checks</h4>
+              <ul><li><span class="bad">⚠</span><span>12 Nov · 9 problems</span></li></ul>
+            </section>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+
+<div class="left-out" aria-label="Left out of the panel">
+  <h5>Left out (stays on the Review page)</h5>
+  <ul>
+    <li>Approve review button</li>
+    <li>Write feedback box on each issue and at the bottom</li>
+    <li>Attach supportive documents</li>
+    <li>Human decision history</li>
+    <li>Last saved Review activity log</li>
+    <li>Goal text</li>
+    <li>Coverage gaps / approval evidence / blocking evidence</li>
+    <li>Version: repository, branch, commit</li>
+    <li>Issues table with "Source affected" (merged into each issue row)</li>
+  </ul>
+</div>
+<div class="demo-bar">Demo
+  <button id="demo-toggle">Collapse</button>
+  <button id="demo-notes">Hide notes</button>
+</div>
+
+<script>
+  const layout = document.getElementById('layout');
+  const c1 = document.getElementById('c1'), c2 = document.getElementById('c2');
+  const toggleBtn = document.getElementById('toggle'), demoToggle = document.getElementById('demo-toggle');
+  function setOpen(open) {
+    layout.classList.toggle('open', open);
+    c1.setAttribute('d', open ? 'M20 10h-6V4' : 'M14 4h6v6');
+    c2.setAttribute('d', open ? 'M10 20v-6H4' : 'M4 14v6h6');
+    const label = open ? 'Back to the conversation' : 'Show the whole project';
+    toggleBtn.setAttribute('aria-label', label); toggleBtn.title = label;
+    demoToggle.textContent = open ? 'Collapse' : 'Expand';
+    document.querySelectorAll('.fade').forEach(el => { el.style.animation = 'none'; el.offsetHeight; el.style.animation = ''; });
+  }
+  toggleBtn.onclick = () => setOpen(!layout.classList.contains('open'));
+  demoToggle.onclick = () => setOpen(!layout.classList.contains('open'));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') setOpen(false); });
+  document.getElementById('demo-notes').onclick = e => { const on = document.body.classList.toggle('notes'); e.target.textContent = on ? 'Hide notes' : 'Show notes'; };
+  document.getElementById('beh-btn').onclick = () => { const b = document.getElementById('beh'); b.hidden = !b.hidden; };
+</script>
+</body>
+</html>

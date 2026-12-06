@@ -23,7 +23,7 @@ export async function attachCheckDocuments(batch: CheckDocumentBatch, existing: 
   });
   if (!projectId || !additions.length) return { documents: additions, message: batch.message };
   const { documents, failed } = await saveCheckDocuments(api, projectId, additions);
-  return { documents, message: [batch.message, failed.length ? `Could not save ${failed.length} documents to the library. ORIN will try again when you send the check.` : null].filter(Boolean).join(' ') || null };
+  return { documents, message: [batch.message, failed.length ? `Could not save ${failed.length} documents to the library. Centinel will try again when you send the check.` : null].filter(Boolean).join(' ') || null };
 }
 
 export async function readCheckDocuments(files: LocalSourceFile[], limited = false): Promise<CheckDocumentBatch> {

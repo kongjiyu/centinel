@@ -282,7 +282,7 @@ describe('AppShell module launch', () => {
     expect(within(menu).queryByText('GitHub repository access connected')).not.toBeInTheDocument();
     expect(within(menu).queryByText('Signed in with GitHub')).not.toBeInTheDocument();
     expect(within(menu).queryByText('Current account')).not.toBeInTheDocument();
-    expect(within(menu).queryByText('Local ORIN session')).not.toBeInTheDocument();
+    expect(within(menu).queryByText('Local Centinel session')).not.toBeInTheDocument();
     expect(within(menu).queryByText('GitHub')).not.toBeInTheDocument();
     expect(within(menu).queryByText('Google email')).not.toBeInTheDocument();
     expect(within(menu).queryByRole('button', { name: 'Manage account' })).not.toBeInTheDocument();

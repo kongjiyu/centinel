@@ -10,6 +10,13 @@ export const INTERACTION_ACTIONS=['click','type','select_option','set_checked'] 
 export type InteractionAction=typeof INTERACTION_ACTIONS[number];
 export type BrowserActionPolicy={schemaVersion:1;interactions:Array<{selector:string;actions:InteractionAction[];repeatable?:boolean}>;allowCoordinates:boolean;uploads?:UploadGrant[];downloads?:DownloadGrant[];privateInputs?:PrivateInputGrant[]};
 export class BrowserPolicyBlocked extends Error {}
+/** The chosen control is on the page but not approved for this test. Nothing was pressed, so the
+ * runner may let the model choose again (30 Nov 2026, DEF-12: a model gave the reference of the
+ * "Remember me" checkbox while describing the approved Sign In button). */
+export class BrowserPolicyUnapprovedTarget extends BrowserPolicyBlocked {}
+/** The target is missing or not unique right now: nothing was dispatched, so the step fails and the run may continue
+ * (three such failures in a row still stop it). 6 Dec 2026, alpha: a page still loading stopped whole runs. */
+export class BrowserPolicyTargetMissing extends Error {}
 /** Environment settings are authoritative. Page/model content cannot add grants. */
 export function normalizeActionPolicy(value?:unknown):BrowserActionPolicy {
  const fail=():never=>{throw new DynamicContractError(400,'Action permissions need at most 20 unique selectors, supported actions and an explicit coordinate setting.');};
@@ -47,7 +54,8 @@ export async function authorizeBrowserAction(page:Page,action:AgentAction,option
  if(!INTERACTION_ACTIONS.includes(action.action as InteractionAction))return {repeatable:true};
  const proposal=action as Extract<AgentAction,{action:'click'|'type'|'select_option'|'set_checked'}>;
  const binding=proposal.elementRef?options.bindings?.get(proposal.elementRef):proposal.selector;
- if(proposal.elementRef&&!binding)throw new BrowserPolicyBlocked('The element reference is unavailable in the current observation.');
+ // A reference that is not in the current observation pressed nothing; the run may choose again (6 Dec 2026).
+ if(proposal.elementRef&&!binding)throw new BrowserPolicyUnapprovedTarget('The element reference is unavailable in the current observation.');
  let target:Locator;
  if(binding)target=typeof binding==='string'?page.locator(binding):page.getByRole(binding.role,{name:binding.name,exact:true});
  else {
@@ -59,7 +67,7 @@ export async function authorizeBrowserAction(page:Page,action:AgentAction,option
   const match=await page.evaluate(({x,y,selectors})=>{const element=document.elementFromPoint(x,y);return selectors.filter(selector=>{try{return !!element?.matches(selector)&&document.querySelectorAll(selector).length===1;}catch{return false;}});},{x:proposal.x,y:proposal.y,selectors:approved.map(row=>row.selector)});
   if(match.length!==1)throw new BrowserPolicyBlocked('Coordinates must resolve to one explicitly approved control.');target=page.locator(match[0]);
  }
- const matches=await target.count();if(matches===0)throw new BrowserPolicyBlocked('The interaction target is not on the page.');if(matches!==1)throw new BrowserPolicyBlocked('The approved interaction target must be unique.');
+ const matches=await target.count();if(matches===0)throw new BrowserPolicyTargetMissing('The interaction target is not on the page.');if(matches!==1)throw new BrowserPolicyTargetMissing('The approved interaction target must be unique.');
  const grants=options.policy.interactions.filter(row=>row.actions.includes(action.action as InteractionAction)).map(row=>row.selector);
  const permitted=await target.evaluate((element,selectors)=>{
   const forbidden=element.closest('input[type="file"],a[download]')||element.closest('label')?.control?.matches('input[type="file"]');
@@ -70,7 +78,7 @@ export async function authorizeBrowserAction(page:Page,action:AgentAction,option
  if(permitted===null)throw new BrowserPolicyBlocked('File controls and downloads require their own approval.');
  if(!Array.isArray(permitted)||!permitted.length){
   const actionLabel={click:'Clicking',type:'Typing into',select_option:'Selecting an option in',set_checked:'Changing the checked state of'}[proposal.action];
-  throw new BrowserPolicyBlocked(`${actionLabel} this control was not approved in this run’s saved interaction permissions.`);
+  throw new BrowserPolicyUnapprovedTarget(`${actionLabel} this control was not approved in this run’s saved interaction permissions.`);
  }
  const location=new URL(page.url());const targetKey=crypto.createHash('sha256').update(location.origin+location.pathname+'\n'+permitted.slice().sort().join('\n')).digest('hex');
  return {targetKey,repeatable:options.policy.interactions.filter(row=>permitted.includes(row.selector)).every(row=>row.repeatable===true)};

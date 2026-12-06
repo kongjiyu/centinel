@@ -60,9 +60,13 @@ export function pageLabel(page: string): string {
   return page === '/' ? 'First page' : page;
 }
 
-/** Index of the step that stopped the test, or -1 when every step ran. */
+/**
+ * Index of the step that stopped the test, or -1 when every step ran. The AI's closing "finished"
+ * step is recorded as a failure when Centinel's own check then fails; that is not where the test
+ * stopped, so it reads as a completed step and the failed check is shown after it.
+ */
 export function stoppedAt(steps: RunStep[]): number {
-  return steps.findIndex(step => step.result !== 'success');
+  return steps.findIndex((step, index) => step.result !== 'success' && !(step.action === 'finish_success' && index === steps.length - 1));
 }
 
 /** Loads a run's timeline; shared by the timeline and the Screenshot button. */
