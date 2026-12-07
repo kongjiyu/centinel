@@ -94,4 +94,20 @@ describe('project conversation question timer persistence', () => {
     expect(otherState.cancelled).toBe(false);
     other.unmount();
   });
+
+  it('gives each project its own oldest question when an older one waits in another project', async () => {
+    const other: Project = { ...project, id: 'project-b', name: 'Project B' };
+    const later: ConversationRequest = { ...pending(), id: 'request-b', projectId: other.id, createdAt: '2026-12-06T00:00:00.000Z', pendingQuestionId: 'question-b',
+      questions: [{ id: 'question-b', createdAt: '2026-12-06T00:00:01.000Z', text: 'Which page should I open?', options: ['Records', 'Login'] }] };
+    vi.mocked(api.pendingConversationQuestions).mockResolvedValue([later, pending()]);
+    const both = [project, other];
+    const screen: Screen = { name: 'project', projectId: other.id };
+    const hook = renderHook(() => useConversationQuestionQueue(both, screen, true, account));
+    await settle();
+    expect(hook.result.current.head?.question.id).toBe('question-a');
+    expect(hook.result.current.headFor(other.id)?.question.id).toBe('question-b');
+    expect(hook.result.current.headFor(project.id)?.question.id).toBe('question-a');
+    expect(hook.result.current.headFor('project-c')).toBeUndefined();
+    hook.unmount();
+  });
 });

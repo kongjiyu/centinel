@@ -745,19 +745,37 @@ export class ConversationRuntime {
         } else if (proposesRun && !userRequestedRun) {
           plan = { action: 'clarify', reply: 'Do you want me to run a check? Tell me what to verify, or ask for an explanation.', citations: [], scope: [] };
         } else {
+          let browserTargetFromUser = false;
+          const projectOnlyEvidence = !record.input.references.length && !prior
+            && evidence.length === 1 && evidence[0].id === `project:${record.projectId}`;
           try {
-            let browserTargetFromUser = false;
             if (proposedAction === 'browser' && !record.input.references.length && !prior
               && evidence.length === 1 && evidence[0].id === `project:${record.projectId}`) {
               try { browserTargetFromUser = browserTargets(evidence, authorityText, clarifiedTarget).length === 1; }
               catch { /* A prompt without an independent test target still needs evidence. */ }
             }
+            // A Browser test the person described with only the project record as evidence needs no citation (the
+            // target comes from their own words). A citation of that project record alone adds no fact, so an
+            // unmatched quote on it must not reject the request (alpha finding, 6 Dec 2026).
+            const projectOnlyCitation = browserTargetFromUser && Array.isArray(proposal?.citations) && proposal.citations.length > 0
+              && proposal.citations.every(id => id === `project:${record.projectId}`);
+            const checked = projectOnlyCitation ? { ...(raw as object), citations: [], claims: [] } : raw;
             plan = namedReview && (namedReview.action === 'clarify' || proposedAction === 'code')
-              ? namedReview : validatePlanWithLiteralRecall(raw, record, evidence, earlierTurns, browserTargetFromUser);
+              ? namedReview : validatePlanWithLiteralRecall(checked, record, evidence, earlierTurns, browserTargetFromUser);
           } catch (error) {
             if (error instanceof ConversationValidationError) {
               validationReason = error.reason;
               console.warn(`[conversation] Response validation rejected request ${record.id} (${validationReason}).`);
+              // Alpha finding (6 Dec 2026): a click-through request such as "click Records, then Login" has no target the
+              // conversation can verify. Say what it can check instead of failing the request.
+              if (proposedAction === 'browser' && projectOnlyEvidence && !browserTargetFromUser
+                && ['citation_missing', 'quote_unmatched', 'citation_unknown'].includes(validationReason)) {
+                await checkpoint({ state: 'completed', action: 'clarify', citations: [], scope: [], replyFormat: 'markdown',
+                  reply: 'Here I can open a page and check that it shows one text you put in quotation marks, for example: '
+                    + 'Check that the home page shows "Records". Tests that click through menus or dialogs run in a full check: '
+                    + 'choose **Run a full check** and describe them as the test focus.' });
+                return;
+              }
               if (proposesRun && validationReason === 'scope_unbound') {
                 await checkpoint({ state: 'completed', action: 'clarify', reply: record.input.mode === 'browser'
                   ? 'Which page should I open, and what quoted text should it show?' : 'Which repository folder or file should I review? Reply with **Review** followed by the path.' });

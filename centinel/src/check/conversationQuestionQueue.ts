@@ -218,10 +218,14 @@ export function useConversationQuestionQueue(projects: Project[], screen: Screen
   }, [accountId, enabled, acceptUpdatedRequest]);
 
   const pendingProjects = useMemo(() => new Set(queue.map(item => item.request.projectId)), [queue]);
+  // DESIGN.md §4.5: a project shows its own oldest pending question. An older question in another project must not
+  // hide it (alpha finding, 6 Dec 2026). The first-choice countdown still follows the global head only.
+  const headFor = useCallback((projectId: string) => queue.find(item => item.request.projectId === projectId), [queue]);
   const activeCountdown = countdown && head && countdown.projectId === head.request.projectId ? countdown : undefined;
   return {
     loaded,
     head,
+    headFor,
     pendingProjects,
     countdown: activeCountdown,
     secondsRemaining: activeCountdown ? Math.max(0, Math.ceil((activeCountdown.deadlineAt - now) / 1000)) : undefined,

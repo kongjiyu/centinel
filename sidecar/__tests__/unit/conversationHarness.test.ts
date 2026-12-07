@@ -68,6 +68,33 @@ describe('conversation request harness', () => {
     const completed = await waitFor(store, input.id, 'completed');
     expect(completed).toMatchObject({ action: 'browser', scope: [], questions: [{ answer: { kind: 'custom', automatic: false } }] });
   });
+  it('runs a Browser test described by the user even when the model cites only the project record with an unmatched quote', async () => {
+    const { deps, input, runtime, store } = fixture();
+    vi.mocked(deps.resolve).mockResolvedValue([{ id: 'project:project', text: '{"name":"Sample Shop"}', hash: 'project' }]);
+    vi.mocked(deps.plan).mockResolvedValue({ action: 'browser', executionIntent: 'current_request', reply: 'I will check the home page.',
+      citations: ['project:project'], claims: [{ citation: 'project:project', excerpt: 'a project with a catalogue' }], scope: [] });
+    await runtime.accept('project', { ...input, text: 'Open the signed-out home page and verify that it shows "Ceramic Mug".', mode: 'browser' }, deps);
+    await vi.waitFor(() => expect(deps.execute).toHaveBeenCalledOnce());
+    expect(await waitFor(store, input.id, 'completed')).toMatchObject({ action: 'browser', citations: [] });
+  });
+  it('explains what the conversation can check when a click-through Browser request has no verifiable target', async () => {
+    const { deps, input, runtime, store } = fixture();
+    vi.mocked(deps.resolve).mockResolvedValue([{ id: 'project:project', text: '{"name":"Sample Shop"}', hash: 'project' }]);
+    vi.mocked(deps.plan).mockResolvedValue({ action: 'browser', executionIntent: 'current_request', reply: 'I will click Records and Login.',
+      citations: [], claims: [], scope: [] });
+    await runtime.accept('project', { ...input, text: 'Test that clicking Records opens the records page, and that clicking Login opens the sign-in dialog.', mode: 'browser' }, deps);
+    const saved = await waitFor(store, input.id, 'completed');
+    expect(saved).toMatchObject({ action: 'clarify', reply: expect.stringContaining('Run a full check') });
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+  it('still rejects an unmatched quote on the project record when other evidence was attached', async () => {
+    const { deps, input, runtime, store } = fixture();
+    vi.mocked(deps.resolve).mockResolvedValue([{ id: 'project:project', text: '{"name":"Sample Shop"}', hash: 'project' }, ...evidence]);
+    vi.mocked(deps.plan).mockResolvedValue({ action: 'explain', reply: 'The project sells mugs.',
+      citations: ['project:project'], claims: [{ citation: 'project:project', excerpt: 'a project with a catalogue' }], scope: [] });
+    await runtime.accept('project', { ...input, text: 'What does this project sell?' }, deps);
+    expect(await waitFor(store, input.id, 'failed')).toMatchObject({ validationReason: 'quote_unmatched' });
+  });
   it('compares documented scope with saved coverage without asking the provider to guess or starting a run', async () => {
     const { input, runtime, deps, store } = fixture();
     const areas = documentedAreas('## REQ-2 Product catalogue\n## REQ-3 Checkout\n## REQ-4 Order history');
