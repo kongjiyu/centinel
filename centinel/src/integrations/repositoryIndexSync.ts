@@ -1,4 +1,8 @@
-export const REPOSITORY_INDEX_SYNC_INTERVAL_MS = 5 * 60_000;
+import { isPageVisible } from '../hooks/usePageVisible';
+
+// Supabase egress (7 Dec 2026): a pass reads the file list of every project. Run at most every 30 minutes, and
+// only while the window is visible. Explicit Reviews still build or download the index they need.
+export const REPOSITORY_INDEX_SYNC_INTERVAL_MS = 30 * 60_000;
 const MAX_PROJECTS_PER_PASS = 20;
 type SyncApi = { syncRepositoryIndex(projectId: string, signal?: AbortSignal): Promise<unknown> };
 
@@ -35,7 +39,7 @@ export function startRepositoryIndexSync(api: SyncApi, getProjectIds: () => stri
     finally { running = false; }
   };
   const first = window.setTimeout(() => { void reconcile(); }, 5_000);
-  const timer = window.setInterval(() => { void reconcile(); }, 30_000);
+  const timer = window.setInterval(() => { if (isPageVisible()) void reconcile(); }, 30_000);
   window.addEventListener('focus', reconcile);
   return () => {
     controller.abort();

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../api/client';
-import { setVisibleInterval } from './usePageVisible';
+import { setVisibleTimeout } from './usePageVisible';
 import type { Finding, ReviewProgress, StaticSession } from '../types';
 import { rememberReviewActivity } from '../reviewActivityCache';
 import {
@@ -11,7 +11,9 @@ import {
   type ActiveReviewControls,
 } from '../context/ActiveReviewContext';
 
-const POLL_INTERVAL_MS = 1000;
+// Supabase egress (7 Dec 2026): poll every 2 s while a Review is running or just finished, every 10 s when none is.
+const POLL_INTERVAL_MS = 2000;
+const IDLE_POLL_INTERVAL_MS = 10_000;
 const AUTO_DISMISS_MS = 5 * 60 * 1000; // 5 min after success
 const FAILURE_DISMISS_MS = 30 * 1000;  // 30s after failure/cancelled
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -212,15 +214,14 @@ export function useActiveReview(accountId?: string | null) {
       }
     };
 
-    void (async () => {
+    const tick = async () => {
       const { ok, active } = await runOnce();
       await handleResult(ok, active);
-    })();
-
-    stopPolling = setVisibleInterval(async () => {
-      const { ok, active } = await runOnce();
-      await handleResult(ok, active);
-    }, POLL_INTERVAL_MS);
+      if (cancelled) return;
+      const busy = active.length > 0 || !!stateRef.current || !ok;
+      stopPolling = setVisibleTimeout(() => { void tick(); }, busy ? POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS);
+    };
+    void tick();
 
     return () => {
       cancelled = true;

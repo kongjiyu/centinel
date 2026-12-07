@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { createSupabaseClient, isSupabaseJwtIssuedAtFuture } from '../supabase.js';
+import { cachedProjectMember, cachedVerifiedUser, rememberProjectMember, rememberVerifiedUser } from './verificationCache.js';
 
 const FUTURE_JWT_MESSAGE = 'Supabase rejected the signed session as not yet valid. Verify that the device date and time are correct, then retry. If the device time is correct, this may be a temporary Supabase Auth/PostgREST time-validation issue.';
 
@@ -80,6 +81,11 @@ export class AuthGateway {
       throw new AuthGatewayError('Authentication service is not configured.', 503, 'auth_unavailable');
     }
 
+    const remembered = cachedVerifiedUser(accessToken);
+    if (remembered) {
+      return { userId: remembered.id, accessToken, client, user: remembered, suppliedUserId: suppliedUserId(headers),
+        verifiedIssuedAt: verifiedIssuedAt(accessToken, remembered.id) };
+    }
     let result: { data: { user: User | null }; error: { message?: string; code?: string; status?: number } | null };
     try {
       result = await client.auth.getUser(accessToken);
@@ -107,6 +113,7 @@ export class AuthGateway {
       throw new AuthGatewayError('Your session is missing or expired. Sign in again.', 401, 'unauthenticated');
     }
 
+    rememberVerifiedUser(accessToken, result.data.user);
     return {
       userId: result.data.user.id,
       accessToken,
@@ -129,10 +136,12 @@ export class AuthGateway {
    * members without a service-role lookup.
    */
   async requireProjectMember(context: AuthenticatedRequest, projectId: string): Promise<void> {
+    if (cachedProjectMember(context.userId, projectId)) return;
     const { data, error } = await context.client.from('projects').select('id').eq('id', projectId).maybeSingle();
     if (error && isSupabaseJwtIssuedAtFuture(error)) throw new AuthGatewayError(FUTURE_JWT_MESSAGE, 503, 'supabase_jwt_future');
     if (error) throw new AuthGatewayError('Authorization service is unavailable.', 503, 'auth_unavailable');
     if (!data) throw new AuthGatewayError('You do not have access to this project.', 403, 'forbidden');
+    rememberProjectMember(context.userId, projectId);
   }
 }
 

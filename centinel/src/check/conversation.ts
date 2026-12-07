@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
+import { setVisibleTimeout } from '../hooks/usePageVisible';
+import { announceConversationQuestions } from './conversationQuestionQueue';
 import { getCheck, saveCheck, updateCheck } from './store';
 import type { CheckDocument, CheckRecord } from './types';
 import type { ConversationInput, ConversationReference, ConversationRequest } from './conversationTypes';
+
+const ACTIVE_REFRESH_MS = 2500;
+const IDLE_REFRESH_MS = 30_000;
 
 export type ProblemAttachment = { label: string; reference: ConversationReference };
 type SavedCheckAttachment = Pick<CheckRecord, 'id' | 'projectId' | 'projectName' | 'title' | 'mode' | 'phase' | 'reviewId' | 'autoTestId' | 'createdAt' | 'updatedAt'> & { focus?: string };
@@ -163,20 +168,28 @@ export function useConversationRequests(projectId: string, projectName: string) 
     if (typeof api.conversationRequests !== 'function') return;
     let active = true;
     let known = new Map((acknowledged.get(scope) ?? []).map(record => [record.id, record]));
-    let timer: ReturnType<typeof setTimeout>;
+    // Supabase egress (7 Dec 2026): each refresh reads up to a page of full conversation records. Refresh every
+    // 2.5 s only while one of this person's requests is in progress, every 30 s otherwise, never while hidden.
+    let cancelTimer: () => void = () => undefined;
     let delay = 2500;
     let historyRetryAt = 0;
     let refreshing = false;
     const mergeKnown = (items: ConversationRequest[]) => {
+      let asked = false;
       for (const item of items) {
-        if ((known.get(item.id)?.revision ?? -1) <= item.revision) known.set(item.id, item);
+        const previous = known.get(item.id);
+        if ((previous?.revision ?? -1) <= item.revision) {
+          if (item.pendingQuestionId && previous && previous.pendingQuestionId !== item.pendingQuestionId) asked = true;
+          known.set(item.id, item);
+        }
       }
+      if (asked) announceConversationQuestions();
       setRecordState({ scope, items: [...known.values()] });
     };
     const showAcknowledged = (changed: string) => {
       if (changed !== scope) return;
       mergeKnown(acknowledged.get(scope) ?? []);
-      if (historyRetryAt && !refreshing) { clearTimeout(timer); void refresh(); }
+      if (!refreshing) { cancelTimer(); void refresh(); }
     };
     requestListeners.add(showAcknowledged);
     const activeRequests = () => {
@@ -247,13 +260,14 @@ export function useConversationRequests(projectId: string, projectName: string) 
         refreshing = false;
         if (active) {
           setLoadedState({ scope, value: true });
-          const wait = historyRetryAt && !activeRequests().length ? Math.max(2500, historyRetryAt - Date.now()) : 2500;
-          timer = setTimeout(refresh, wait);
+          const busy = activeRequests().length > 0;
+          const wait = historyRetryAt && !busy ? Math.max(ACTIVE_REFRESH_MS, historyRetryAt - Date.now()) : busy ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS;
+          cancelTimer = setVisibleTimeout(() => { void refresh(); }, wait);
         }
       }
     };
     void refresh();
-    return () => { active = false; clearTimeout(timer); requestListeners.delete(showAcknowledged); };
+    return () => { active = false; cancelTimer(); requestListeners.delete(showAcknowledged); };
   }, [scope, projectId, projectName, retryVersion]);
   const olderItems = older.scope === scope ? older.items : [];
   const unique = new Map<string, ConversationRequest>();
