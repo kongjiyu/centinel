@@ -11,6 +11,7 @@ import type { EmbeddingSettingsCatalog } from '../types';
 import type { ProjectCreationResult, ProjectRepositoryInput } from '../types';
 const BASE = SIDECAR_BASE_URL;
 const GET_REQUEST_TIMEOUT_MS = 30_000;
+const SIDECAR_STARTUP_TIMEOUT_MS = 45_000;
 
 /** A transport error that retains status/code without exposing response data. */
 export class ApiError extends Error {
@@ -55,7 +56,7 @@ function request<T>(path: string, init?: RequestInit): Promise<T> {
  * request can arrive before it listens. Wait for /health (up to `timeoutMs`)
  * instead of showing an error on every cold start. Resolves false on timeout.
  */
-export async function waitForSidecar(timeoutMs = 45_000, sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))): Promise<boolean> {
+export async function waitForSidecar(timeoutMs = SIDECAR_STARTUP_TIMEOUT_MS, sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   let delay = 250;
   for (;;) {
@@ -69,6 +70,7 @@ export async function waitForSidecar(timeoutMs = 45_000, sleep = (ms: number) =>
   }
 }
 
+let sidecarStart: Promise<void> | null = null;
 let sidecarRecovery: Promise<boolean> | null = null;
 
 function usesDesktopSidecar(): boolean {
@@ -76,13 +78,20 @@ function usesDesktopSidecar(): boolean {
     && typeof window !== 'undefined' && '__TAURI_IPC__' in window;
 }
 
-export function prepareWorkspaceSidecar(): Promise<boolean> {
-  return usesDesktopSidecar() ? recoverSidecar() : waitForSidecar();
+export async function prepareWorkspaceSidecar(): Promise<boolean> {
+  if (usesDesktopSidecar()) await ensureDesktopSidecar();
+  return waitForSidecar();
+}
+
+function ensureDesktopSidecar(): Promise<void> {
+  sidecarStart ??= invoke<void>('ensure_sidecar')
+    .catch(() => undefined)
+    .finally(() => { sidecarStart = null; });
+  return sidecarStart;
 }
 
 function recoverSidecar(): Promise<boolean> {
-  sidecarRecovery ??= invoke('ensure_sidecar')
-    .catch(() => undefined)
+  sidecarRecovery ??= ensureDesktopSidecar()
     .then(() => waitForSidecar(5_000))
     .catch(() => false)
     .finally(() => { sidecarRecovery = null; });

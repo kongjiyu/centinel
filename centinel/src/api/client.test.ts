@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, waitForSidecar } from './client';
+import { api, prepareWorkspaceSidecar, waitForSidecar } from './client';
 import { refreshSupabaseSession } from '../auth/supabaseAuth';
 import { invoke } from '@tauri-apps/api/tauri';
 
@@ -81,6 +81,22 @@ describe('sidecar authentication response handling', () => {
     await expect(waitForSidecar(10_000, sleep)).resolves.toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(sleep.mock.calls.map(call => call[0])).toEqual([250, 500]);
+  });
+
+  it('waits longer for a cold desktop launch than for a failed workspace read', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('__TAURI_IPC__', vi.fn());
+    vi.mocked(invoke).mockClear();
+    const readyAt = Date.now() + 8_000;
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      if (Date.now() < readyAt) throw new TypeError('Connection refused');
+      return new Response('{"status":"ok"}');
+    }));
+
+    const ready = prepareWorkspaceSidecar();
+    await vi.advanceTimersByTimeAsync(9_000);
+    await expect(ready).resolves.toBe(true);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('ensure_sidecar');
   });
 
   it('gives up after the timeout so the error screen can offer Retry', async () => {
