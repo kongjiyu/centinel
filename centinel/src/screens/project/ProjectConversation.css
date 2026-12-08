@@ -602,7 +602,6 @@
 .pc-ov-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 /* A running check inside its conversation card (25 Nov 2026). */
 .ck-live.is-embedded { margin-top: var(--space-3); }
-.ck-live.is-embedded .ck-columns { grid-template-columns: minmax(0, 1fr); }
 
 /* History paging, live progress and message actions (26 Nov 2026). */
 .pc-history-top { display: grid; gap: var(--space-2); }
@@ -617,7 +616,6 @@
 .pc-combined-progress .pc-progress-summary { display: flex; align-items: center; gap: var(--space-2); width: fit-content; cursor: pointer; color: var(--color-text-muted); }
 .pc-combined-progress .pc-progress-summary::-webkit-details-marker { display: none; }
 .pc-combined-progress[open] > summary .ci { transform: rotate(90deg); }
-.pc-combined-progress .ck-columns { grid-template-columns: minmax(0, 1fr); }
 .pc-worked-label { cursor: default; }
 .pc-progress-body { display: grid; gap: var(--space-2); padding: 0 0 var(--space-2); color: var(--color-text-muted); font-size: 13px; }
 .pc-progress-body p { margin: 0; }

@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
+import { detectArtifactType } from '../artifacts.js';
 import { findingsWithinBatch, type AssessmentSourceSegment } from './assessmentBatches.js';
 import type { EvidenceArtifact } from './evidenceSufficiency.js';
 import { applyFeatureDomainAssessments, type ReviewAnalysisMap, type ReviewDomain } from './featurePathAnalysis.js';
+import { hasPlainTextSourceIntent } from './plainTextLogic.js';
 import type { StaticFindingInput } from './types.js';
 import { specializeAssessmentSchema } from './assessmentResponseSchema.js';
 
-export const ASSESSMENT_VALIDATION_VERSION = 'static-assessment-2026-10-30-bounded-line-windows.3';
+export const ASSESSMENT_VALIDATION_VERSION = 'static-assessment-2026-12-06-requirement-boundaries.5';
 export const MAX_SUPPORT_CANDIDATES = 32;
 export const MAX_SUPPORT_CANDIDATE_TEXT = 2_000;
 export const MAX_SUPPORT_AUTHORITIES = 128;
@@ -203,6 +205,20 @@ const supportBoundaries = new Set<CandidateSupportBoundary>(['local_source', 'se
 const supportDispositions = new Set<CandidateSupportDisposition>(['supported', 'contradicted', 'insufficient']);
 const supportRoles = new Set<CandidateSupportRole>(['entry', 'guard', 'sink', 'counterevidence', 'contract']);
 
+export function hasImplementationAnchor(finding: StaticFindingInput, sources: readonly AssessmentSourceSegment[]): boolean {
+  return sources.some(({ artifact }) => hasPlainTextSourceIntent(artifact)
+    && artifact.id === finding.artifactId && artifact.filePath === finding.filePath
+    && artifact.contentHash === finding.sourceVersion);
+}
+
+function citesRequirement(finding: StaticFindingInput, sources: readonly AssessmentSourceSegment[]): boolean {
+  return Boolean(finding.requirementId || finding.issueType === 'implementation_gap')
+    || (finding.relatedLocations ?? []).some(reference => sources.some(({ artifact }) =>
+      artifact.id === reference.artifactId && artifact.filePath === reference.filePath
+      && artifact.contentHash === reference.sourceVersion
+      && (artifact.type === 'requirement' || artifact.type === 'other' && detectArtifactType(artifact.filePath) === 'requirement')));
+}
+
 /** Validate every challenge row and reference; return only unambiguous safe siblings on repair. */
 export function validateCandidateSupportResponse(
   value: unknown,
@@ -250,6 +266,7 @@ export function validateCandidateSupportResponse(
       continue;
     }
     const validatedReferences: CandidateSupportReference[] = [];
+    const implementationRoles = new Set<CandidateSupportRole>();
     let referenceInvalid = false;
     let referenceOutsideBatch = false;
     let referenceIssue: Omit<CandidateSupportRepairIssue, 'candidateIndex' | 'code'> | undefined;
@@ -341,6 +358,7 @@ export function validateCandidateSupportResponse(
         lineNumber: reference.lineNumber as number,
         evidence: checked.evidence,
       });
+      if (hasPlainTextSourceIntent(matchedSource.artifact)) implementationRoles.add(reference.role as CandidateSupportRole);
     }
     if (referenceInvalid) {
       feedback.push({ candidateIndex: expectedRow.index, code: 'reference_invalid', ...referenceIssue });
@@ -381,16 +399,23 @@ export function validateCandidateSupportResponse(
       feedback.push({ candidateIndex: expectedRow.index, code: 'reference_required' });
       continue;
     }
-    if (disposition === 'contradicted' && !roles.has('guard') && !roles.has('counterevidence')) {
+    const implementationAnchor = hasImplementationAnchor(candidate.finding, sources);
+    const requirementImplementation = citesRequirement(candidate.finding, sources) && implementationAnchor;
+    const explicitlyTestsImplementation = requirementImplementation || candidate.finding.issueType === 'implementation_gap' || row.claimBoundary !== 'local_source';
+    const testsImplementation = explicitlyTestsImplementation || implementationAnchor;
+    const evidenceRoles = explicitlyTestsImplementation ? implementationRoles : roles;
+    if (disposition === 'contradicted' && !evidenceRoles.has('guard') && !evidenceRoles.has('counterevidence')) {
       feedback.push({ candidateIndex: expectedRow.index, code: 'counterevidence_required' });
       continue;
     }
     if (disposition === 'supported' && row.claimBoundary === 'selected_call_path'
-      && (!roles.has('entry') || !roles.has('sink'))) {
+      && (!implementationRoles.has('entry') || !implementationRoles.has('sink'))) {
       feedback.push({ candidateIndex: expectedRow.index, code: 'selected_path_incomplete' });
       continue;
     }
-    if (disposition === 'supported' && row.claimBoundary === 'runtime_dependent' && !roles.has('contract')) {
+    if (disposition === 'supported' && ((testsImplementation && !implementationRoles.size)
+      || (candidate.finding.issueType === 'implementation_gap' && !implementationAnchor)
+      || (row.claimBoundary === 'runtime_dependent' && !roles.has('contract')))) {
       feedback.push({ candidateIndex: expectedRow.index, code: 'reference_required' });
       continue;
     }
@@ -408,15 +433,19 @@ export function validateCandidateSupportResponse(
       feedback.push({ candidateIndex: expectedRow.index, code: 'candidate_shape' });
       continue;
     }
+    // A local behavior can establish a requirement violation only when
+    // evidence binds that requirement to the local boundary itself.
+    const needsSelectedBoundary = disposition === 'supported' && row.claimBoundary === 'local_source' && requirementImplementation
+      && !validatedReferences.some(reference => reference.role === 'contract' && reference.artifactId === candidate.finding.artifactId);
     records.push({
       candidateId: candidate.candidateId,
-      claimBoundary: row.claimBoundary as CandidateSupportBoundary,
-      disposition,
+      claimBoundary: needsSelectedBoundary ? 'selected_call_path' : row.claimBoundary as CandidateSupportBoundary,
+      disposition: needsSelectedBoundary ? 'insufficient' : disposition,
       trigger: row.trigger,
       consequence: row.consequence,
       references: validatedReferences,
       authorityReferences: validatedAuthorities,
-      limitation: row.limitation as string | null,
+      limitation: needsSelectedBoundary ? 'The cited local behavior does not establish a violation at the boundary governed by the requirement.' : row.limitation as string | null,
     });
   }
   return { records, feedback, complete: feedback.length === 0 && records.length === candidates.length };

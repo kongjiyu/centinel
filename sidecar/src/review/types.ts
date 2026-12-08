@@ -202,6 +202,8 @@ export type ModelProviderSettings = {
 };
 
 export type StaticModelRequest = {
+  /** Internal, stable process slot for the parallel Code Review workers. */
+  reviewWorker?: number;
   imagePaths?: string[];
   outputSchema?: Record<string, unknown>;
   reviewId: string;
@@ -358,6 +360,9 @@ export type StaticReviewRetryInput = {
   idempotencyKey?: string;
   refreshSourceManifest?: boolean;
   reuseValidatedBatches?: boolean;
+  /** Explicitly resume a Review stopped by a provider pause. On frozen sources,
+   * eligible same-origin batch checkpoints may be reused opportunistically. */
+  resumeProviderPause?: boolean;
   artifacts?: Artifact[];
 };
 
@@ -379,7 +384,7 @@ export interface StaticReviewOrchestrator {
   start(input: StaticReviewStartInput): Promise<StaticReviewStartResult>;
   cancel(input: StaticReviewCancelInput): Promise<StaticReviewRecord>;
   retry(input: StaticReviewRetryInput): Promise<StaticReviewStartResult>;
-  resumeQueuedReview(reviewId: string): Promise<StaticReviewStartResult>;
+  resumeQueuedReview(reviewId: string, resumeProvider?: boolean): Promise<StaticReviewStartResult>;
   prepareReviewIteration(input: import('./iteration.js').PrepareReviewIterationInput): Promise<StaticReviewRecord>;
   startPreparedIteration(input: import('./iteration.js').StartPreparedIterationInput): Promise<StaticReviewStartResult>;
 }

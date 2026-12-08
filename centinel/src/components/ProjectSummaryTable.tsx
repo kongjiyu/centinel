@@ -4,8 +4,7 @@ import {
   getProjectState,
   type ProjectSummary,
 } from '../hooks/useProjectSummaries';
-import type { DynamicSession, Screen } from '../types';
-import { dynamicActivityScreen } from '../dynamic/runActivity';
+import type { Screen } from '../types';
 import { formatEntityId } from '../utils/entityId';
 import './LoadingSkeleton.css';
 import './ProjectSummaryTable.css';
@@ -24,17 +23,6 @@ type Props = {
   /** Dashboard rows intentionally omit the directory's action column. */
   variant?: 'directory' | 'directory-recent' | 'dashboard';
 };
-
-function openSummary(summary: ProjectSummary, onNavigate: Props['onNavigate']) {
-  const activity = summary.latestActivity;
-  if (!activity) {
-    onNavigate({ name: 'project-detail', projectId: summary.project.id });
-  } else if (activity.kind === 'dynamic') {
-    onNavigate(dynamicActivityScreen(summary.project.id, activity.session as DynamicSession));
-  } else {
-    onNavigate({ name: 'review-activity', projectId: summary.project.id, sessionId: activity.session.id, reviewName: activity.session.name });
-  }
-}
 
 export function ProjectSummaryTable({
   summaries,
@@ -77,9 +65,8 @@ export function ProjectSummaryTable({
               const loadingActivity = showsDirectoryControls && summary.loading && !activity;
               const isDynamic = activity?.kind === 'dynamic';
               const ActivityIcon = isDynamic ? MonitorPlay : FileCheck2;
-              const actionLabel = activity
-                ? isDynamic ? 'Open test' : 'Open review'
-                : 'Open project';
+              const actionLabel = 'Open project';
+              const openProject = () => onNavigate({ name: 'project', projectId: summary.project.id });
 
               return (
                 <tr
@@ -89,13 +76,13 @@ export function ProjectSummaryTable({
                   aria-label={`Open ${summary.project.name} overview`}
                   onClick={event => {
                     if (event.target instanceof Element && event.target.closest('button')) return;
-                    onNavigate({ name: 'project-detail', projectId: summary.project.id });
+                    openProject();
                   }}
                   onKeyDown={event => {
                     if (event.target instanceof Element && event.target.closest('button')) return;
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault();
-                      onNavigate({ name: 'project-detail', projectId: summary.project.id });
+                      openProject();
                     }
                   }}
                 >
@@ -127,14 +114,14 @@ export function ProjectSummaryTable({
                         <strong title={activity.session.name}>{activity.session.name} <span className="project-activity-id">{formatEntityId(activity.session.id)}</span></strong>
                         <div className="project-activity-meta">
                           <ActivityIcon size={14} strokeWidth={1.8} aria-hidden="true" />
-                          <span>{isDynamic ? 'Dynamic testing' : 'Review'}</span>
+                          <span>{isDynamic ? 'Browser test' : 'Code review'}</span>
                           <span className="project-activity-separator" aria-hidden="true">·</span>
                           <time dateTime={activity.updatedAt}>{formatActivityTime(activity.updatedAt)}</time>
                         </div>
                       </div>
                     ) : (
                       <div className="project-activity-stack project-activity-empty">
-                        <span>{summary.loading ? 'Loading activity…' : summary.unavailable ? 'Activity unavailable' : 'No review or dynamic testing activity yet'}</span>
+                        <span>{summary.loading ? 'Loading activity…' : summary.unavailable ? 'Activity unavailable' : 'No check activity yet'}</span>
                       </div>
                     )}
                   </td>
@@ -147,7 +134,7 @@ export function ProjectSummaryTable({
                       <button
                         type="button"
                         className="project-summary-open"
-                        onClick={() => onEdit ? onEdit(summary.project.id) : openSummary(summary, onNavigate)}
+                        onClick={() => onEdit ? onEdit(summary.project.id) : openProject()}
                         aria-label={onEdit ? `Edit project ${summary.project.name}` : `${actionLabel} for ${summary.project.name}`}
                         title={onEdit ? 'Edit project' : actionLabel}
                       >

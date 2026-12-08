@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
-import { resetCheckStore, saveCheck } from '../../check/store';
+import { listChecks, resetCheckStore, saveCheck } from '../../check/store';
 import { readConversationDraft, writeConversationDraft } from '../../check/conversation';
 import type { ConversationRequest } from '../../check/conversationTypes';
 import type { Finding, Project, Screen, StaticSession } from '../../types';
@@ -17,7 +17,7 @@ vi.mock('@tauri-apps/api/fs', () => ({ writeTextFile: vi.fn() }));
 
 vi.mock('../../api/client', () => ({ api: {
   autoTests: vi.fn(), getConnectedSourceStatus: vi.fn().mockResolvedValue({ connected: true, sources: [] }), autoTest: vi.fn(), listArtifacts: vi.fn(), getArtifactContent: vi.fn(), listStaticSessions: vi.fn(), listStaticFindings: vi.fn(),
-  listRequirements: vi.fn(), listConnectedSources: vi.fn(), getStaticSession: vi.fn(), getReviewHarness: vi.fn(), conversationRequests: vi.fn(),
+  listRequirements: vi.fn(), listConnectedSources: vi.fn(), getStaticSession: vi.fn(), getReviewHarness: vi.fn(), conversationRequests: vi.fn(), retryStaticSession: vi.fn(),
   sendConversationRequest: vi.fn(), conversationRequest: vi.fn(), confirmConversationRequest: vi.fn(), cancelConversationRequest: vi.fn(), answerConversationQuestion: vi.fn(), startAutoTest: vi.fn(), exportProjectReport: vi.fn(), getReviewTraceability: vi.fn(),
 } }));
 const project: Project = { id: '11111111-1111-4111-8111-111111111111', name: 'Sample shop', description: '', workspacePath: '/shop', createdAt: '', updatedAt: '' };
@@ -64,6 +64,33 @@ beforeEach(() => {
   vi.mocked(api.conversationRequest).mockRejectedValue(Object.assign(new Error('Conversation request unavailable.'), { status: 404 }));
   saveCheck({ id: 'check-one', projectId: project.id, projectName: project.name, title: 'Order Access', reviewId,
     createdAt: review.createdAt, updatedAt: review.updatedAt, mode: 'code', phase: 'done', documents: [], focus: 'Review orders', notes: [] });
+});
+
+it.each([
+  { status: 'cancelled', stage: 'cancelled', providerPaused: false },
+  { status: 'blocked', stage: 'freezing_sources', providerPaused: false },
+  { status: 'blocked', stage: 'provider_paused', providerPaused: true },
+] as const)('opens the queued retry from $stage in Project Overview', async ({ status, stage, providerPaused }) => {
+  const original = await api.getStaticSession(project.id, reviewId);
+  const parent = { ...original, status, progressJson: JSON.stringify({ stage }) };
+  const child = { ...original, id: 'retried-review', name: 'Retry of Checkout review', status: 'queued' as const };
+  vi.mocked(api.getStaticSession).mockImplementation(async (_project, id) => id === child.id ? child : parent);
+  vi.mocked(api.retryStaticSession).mockResolvedValue(child);
+  function Project() {
+    const [selected, setSelected] = useState(reviewId);
+    return <ProjectConversationScreen key={selected} reviewId={selected} project={project} projects={[project]}
+      onNavigate={next => { if (next.name === 'project' && next.reviewId) setSelected(next.reviewId); }} />;
+  }
+  render(<Project />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Retry the code review' }));
+  await waitFor(() => expect(api.getStaticSession).toHaveBeenCalledWith(project.id, child.id));
+  expect(api.retryStaticSession).toHaveBeenCalledWith(project.id, reviewId, {
+    refreshSourceManifest: !providerPaused, idempotencyKey: expect.any(String), ...(providerPaused ? { resumeProviderPause: true } : {}),
+  });
+  expect(await within(screen.getByRole('complementary', { name: 'What Centinel knows' })).findByText(child.name)).toBeInTheDocument();
+  expect(listChecks()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ reviewId }), expect.objectContaining({ reviewId: child.id }),
+  ]));
 });
 
 it('moves Stop to the composer while Centinel works and keeps the draft through cancellation', async () => {

@@ -15,6 +15,7 @@ import { InMemoryGroundingRepository } from '../../src/review/grounding.js';
 import { encryptSecret } from '../../src/tokenVault.js';
 import type { StaticAnalysisModelProvider, StaticModelRequest } from '../../src/review/types.js';
 import { candidateSupportResult, isCandidateSupportRequest } from '../fixtures/semanticSupport.js';
+import { CodeReviewQueue } from '../../src/review/batchWorkers.js';
 
 function createStaticReviewOrchestrator(deps: Parameters<typeof createRawStaticReviewOrchestrator>[0]) {
   const wrap = (provider: StaticAnalysisModelProvider | undefined): StaticAnalysisModelProvider | undefined => provider && ({
@@ -79,6 +80,86 @@ function baseDependencies(repository: InMemoryStaticReviewRepository) {
   };
 }
 
+function parallelReviewDependencies(repository: InMemoryStaticReviewRepository) {
+  return {
+    ...baseDependencies(repository),
+    codeReviewQueue: new CodeReviewQueue(), cacheOwnerId: 'owner-1', batchWorkerCount: 3 as const,
+    deterministic: async () => [],
+    readArtifactContent: async () => Array.from({ length: 24 }, (_, index) =>
+      `export function operation${index}(value: number) { if (value < 0) return 0; return value + ${index}; }`).join('\n'),
+  };
+}
+
+function emptyBatchResponse(request: StaticModelRequest) {
+  return { result: { featureAssessments: completeFeatureAssessments(request), findings: [] },
+    settings: { provider: 'fixture' as const, apiFormat: 'openai-compatible' as const, model: 'offline' } };
+}
+
+describe('Parallel Code Review execution', () => {
+  it('shares three workers across batches and queues another project until the whole review finishes', async () => {
+    const repository = new InMemoryStaticReviewRepository();
+    const startedRequests: StaticModelRequest[] = [];
+    const release: Array<() => void> = [];
+    let active = 0;
+    let peak = 0;
+    const orchestrator = createRawStaticReviewOrchestrator({ ...parallelReviewDependencies(repository), modelProvider: {
+      analyze: async request => {
+        startedRequests.push(request);
+        active++;
+        peak = Math.max(peak, active);
+        if (startedRequests.length <= 3) await new Promise<void>(resolve => { release.push(resolve); });
+        active--;
+        return emptyBatchResponse(request);
+      },
+    } });
+    const first = await orchestrator.start({ projectId: artifact.projectId, reviewType: 'code_review', artifacts: [artifact] });
+    await vi.waitFor(() => expect(release).toHaveLength(3));
+    const other = { ...artifact, id: 'artifact-2', projectId: 'project-2' };
+    const second = await orchestrator.start({ projectId: other.projectId, reviewType: 'code_review', artifacts: [other] });
+    expect(await repository.getReview(second.review.id)).toMatchObject({ status: 'queued' });
+    expect(startedRequests.map(request => request.reviewWorker).sort()).toEqual([1, 2, 3]);
+    release[2]();
+    await vi.waitFor(() => expect(startedRequests.length).toBeGreaterThan(3));
+    expect(startedRequests.every(request => request.reviewId === first.review.id)).toBe(true);
+    release[1]();
+    release[0]();
+    expect(await first.completion).toMatchObject({ modelStatus: 'succeeded' });
+    expect(await second.completion).toMatchObject({ modelStatus: 'succeeded' });
+    expect(peak).toBe(3);
+    const completion = repository.audits.find(event => event.reviewId === first.review.id && event.event === 'review_source_batches_finished');
+    const finished = repository.audits.filter(event => event.reviewId === first.review.id && event.event === 'review_assessment_batch_finished');
+    expect(finished).toHaveLength(Number(completion?.detail?.plannedBatches));
+    expect(finished.every(event => event.detail?.outcome === 'verified')).toBe(true);
+  });
+
+  it('drains sent requests after a capacity pause and records unfinished coverage without sending new work', async () => {
+    const repository = new InMemoryStaticReviewRepository();
+    const requests: StaticModelRequest[] = [];
+    const release: Array<() => void> = [];
+    const orchestrator = createRawStaticReviewOrchestrator({ ...parallelReviewDependencies(repository), modelProvider: {
+      analyze: async request => {
+        requests.push(request);
+        await new Promise<void>(resolve => { release.push(resolve); });
+        if (request.reviewWorker === 2) throw new ModelProviderError('Quota paused', { code: 'quota_exhausted' });
+        return emptyBatchResponse(request);
+      },
+    } });
+    const review = await orchestrator.start({ projectId: artifact.projectId, reviewType: 'code_review', artifacts: [artifact] });
+    await vi.waitFor(() => expect(release).toHaveLength(3));
+    release[requests.findIndex(request => request.reviewWorker === 2)]();
+    await vi.waitFor(() => expect(repository.audits.some(event => event.event === 'review_assessment_batch_finished'
+      && event.detail?.outcome === 'interrupted')).toBe(true));
+    for (const finish of release) finish();
+    expect(await review.completion).toMatchObject({ status: 'blocked', modelStatus: 'partial', progress: {
+      stage: 'provider_paused', pauseCode: 'quota_exhausted', coverage: 'partial',
+      unverifiedParts: [expect.objectContaining({ reason: 'provider_paused' })],
+    } });
+    expect(requests).toHaveLength(3);
+    const finished = repository.audits.filter(event => event.event === 'review_assessment_batch_finished');
+    expect(finished.map(event => event.detail?.outcome).sort()).toEqual(['interrupted', 'verified', 'verified']);
+  });
+});
+
 describe('Provider capacity lifecycle', () => {
   it('waits for source indexing and uses frozen sources when the native index cannot finish', async () => {
     const repository = new InMemoryStaticReviewRepository();
@@ -111,9 +192,23 @@ describe('Provider capacity lifecycle', () => {
     });
     const sleep = vi.fn();
     const correlate = vi.spyOn(repository, 'saveFindingCorrelations');
-    const orchestrator = createStaticReviewOrchestrator({ ...baseDependencies(repository), modelProvider: { analyze },
+    const frozenArtifact = { ...artifact, versionId: 'original-version' };
+    const currentArtifacts = vi.fn(async (): Promise<Artifact[]> => []);
+    const deps = baseDependencies(repository);
+    const readArtifactContent = vi.fn(async (selected: Artifact) => {
+      expect(selected).toEqual(frozenArtifact);
+      return deps.readArtifactContent();
+    });
+    const groundingRepository = new InMemoryGroundingRepository();
+    const listConfirmedRequirements = vi.spyOn(groundingRepository, 'listConfirmedRequirements').mockResolvedValue([{
+      id: 'original-requirement', projectId: artifact.projectId, title: 'Check account ownership',
+      description: 'Verify ownership before returning data.', category: 'functional', priority: 'high',
+      sourceCandidateId: null, sourceLocator: null, sourceVersion: null, confidence: null, createdAt: artifact.createdAt,
+    }]);
+    const orchestrator = createStaticReviewOrchestrator({ ...deps, artifacts: currentArtifacts, readArtifactContent, groundingRepository, modelProvider: { analyze },
       allowDeterministicOnly: true, retry: { sleep } });
-    const started = await orchestrator.start({ projectId: 'project-1', reviewType: 'code_review', artifacts: [artifact], idempotencyKey: 'transient-provider-pause' });
+    const started = await orchestrator.start({ projectId: artifact.projectId, reviewType: 'code_review', artifacts: [frozenArtifact],
+      scope: { artifactIds: [frozenArtifact.id] }, idempotencyKey: 'transient-provider-pause' });
     const paused = await started.completion;
     expect(paused).toMatchObject({ status: 'blocked', modelStatus: 'partial', progress: { stage: 'provider_paused', pauseCode: 'provider_unavailable' } });
     expect(analyze).toHaveBeenCalledTimes(3);
@@ -122,11 +217,18 @@ describe('Provider capacity lifecycle', () => {
     expect(correlate).not.toHaveBeenCalled();
     expect(paused.progress?.completedStages).not.toContain('model_analysis');
     expect(paused.failureReason).not.toMatch(/exhausted.*quota/i);
+    listConfirmedRequirements.mockResolvedValue([]);
+    readArtifactContent.mockClear();
     analyze.mockImplementation(successfulModel().analyze);
-    const resumed = await orchestrator.retry({ reviewId: paused.id, artifacts: [artifact], idempotencyKey: 'manual-after-access-restored' });
-    expect((await resumed.completion).status).toBe('pending_approval');
-    expect(resumed.review.lineage.parentReviewId).toBe(paused.id);
-    expect(resumed.review.lineage.reusedSourceManifest).toBe(true);
+    const resumed = await orchestrator.retry({ reviewId: paused.id, refreshSourceManifest: false, resumeProviderPause: true,
+      idempotencyKey: 'manual-after-access-restored' });
+    expect(await resumed.completion).toMatchObject({ status: 'pending_approval', sourceManifestId: paused.sourceManifestId,
+      lineage: { parentReviewId: paused.id, reusedSourceManifest: true } });
+    expect(currentArtifacts).not.toHaveBeenCalled();
+    expect(readArtifactContent).toHaveBeenCalledWith(frozenArtifact, expect.any(AbortSignal));
+    expect(listConfirmedRequirements).toHaveBeenCalledOnce();
+    expect((await repository.getTraceabilitySnapshot(resumed.review.id))?.metadata?.grounding?.confirmedRequirements)
+      .toMatchObject([{ id: 'original-requirement', title: 'Check account ownership' }]);
     expect((await repository.getReview(paused.id))?.status).toBe('blocked');
   });
   it('pauses an unknown Codex turn failure without replaying its potentially consumed request', async () => {
@@ -891,6 +993,93 @@ describe('StaticReviewOrchestrator', () => {
     expect(cancelled.status).toBe('cancelled');
     expect(finished.status).toBe('cancelled');
     expect(repository.attempts).toHaveLength(0);
+  });
+
+  it('publishes a stopped Review only after supported findings from completed analysis are saved', async () => {
+    const repository = new InMemoryStaticReviewRepository();
+    const updateProgress = repository.updateProgress.bind(repository);
+    let enterSave!: () => void;
+    let releaseSave!: () => void;
+    const reachedSave = new Promise<void>(resolve => { enterSave = resolve; });
+    const held = new Promise<void>(resolve => { releaseSave = resolve; });
+    vi.spyOn(repository, 'updateProgress').mockImplementation(async (id, progress) => {
+      if (progress.stage === 'persisting_evidence') {
+        enterSave();
+        await held;
+      }
+      await updateProgress(id, progress);
+    });
+    let onStop!: () => void;
+    const stopRequested = new Promise<void>(resolve => { onStop = resolve; });
+    const provider = successfulModel();
+    const orchestrator = createStaticReviewOrchestrator({ ...baseDependencies(repository), modelProvider: {
+      analyze: request => {
+        request.signal?.addEventListener('abort', onStop, { once: true });
+        return provider.analyze(request);
+      },
+    } });
+    const started = await orchestrator.start({ projectId: artifact.projectId, reviewType: 'code_review', artifacts: [artifact] });
+    await reachedSave;
+    const cancel = orchestrator.cancel({ reviewId: started.review.id });
+    try {
+      await stopRequested;
+      expect(await repository.getReview(started.review.id)).toMatchObject({ status: 'running' });
+    } finally {
+      releaseSave();
+    }
+    expect(await cancel).toMatchObject({ status: 'cancelled', modelFindingCount: 1 });
+    expect(await started.completion).toMatchObject({ status: 'cancelled', modelFindingCount: 1 });
+    expect(repository.findings.filter(finding => finding.source === 'model')).toEqual([
+      expect.objectContaining({ title: 'Missing authorization check', filePath: artifact.filePath, lineNumber: 1, reviewId: started.review.id }),
+    ]);
+  });
+
+  it('stops a Review when its provider ignores the cancellation signal', async () => {
+    const repository = new InMemoryStaticReviewRepository();
+    const analyze = vi.fn(() => new Promise<never>(() => {}));
+    const orchestrator = createStaticReviewOrchestrator({ ...baseDependencies(repository), modelProvider: { analyze } });
+    const started = await orchestrator.start({ projectId: artifact.projectId, reviewType: 'code_review', artifacts: [artifact] });
+    await vi.waitFor(() => expect(analyze).toHaveBeenCalled());
+    expect(await orchestrator.cancel({ reviewId: started.review.id })).toMatchObject({ status: 'cancelled' });
+    expect(repository.attempts).toEqual([expect.objectContaining({ outcome: 'cancelled' })]);
+  });
+
+  it('reports the original cart implementation gap and suppresses a requirement-only repeat after the fix', async () => {
+    const cart = { ...artifact, fileName: 'server.js', filePath: 'server.js' };
+    const requirement: Artifact = { ...artifact, id: 'requirement-3', type: 'requirement',
+      fileName: 'requirements.md', filePath: 'docs/requirements.md', contentHash: 'requirements-v1' };
+    const rule = 'Each quantity must be a whole number from 1 to 10.';
+    const original = 'export function readQuantity(item) { return Number(item.quantity); }';
+    const corrected = 'export function readQuantity(item) { const quantity = Number(item.quantity); if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) return null; return quantity; }';
+    const runVersion = async (code: string, fixed: boolean) => {
+      const repository = new InMemoryStaticReviewRepository();
+      const source = { ...cart, contentHash: fixed ? 'corrected-v2' : 'original-v1' };
+      const modelProvider: StaticAnalysisModelProvider = { analyze: async request => {
+        const response = emptyBatchResponse(request);
+        const anchored = fixed ? requirement : source;
+        const containsAnchor = request.prompt.includes(`--- Artifact: ${anchored.filePath} (`);
+        const title = 'Server does not reject out-of-range quantities';
+        return { ...response, result: { ...response.result, findings: containsAnchor ? [{
+          title, description: 'Quantities outside the documented range are accepted.',
+          filePath: anchored.filePath, artifactId: anchored.id, sourceVersion: anchored.contentHash,
+          lineNumber: 1, evidence: fixed ? rule : original, category: 'document', issueType: 'implementation_gap',
+          severity: 'medium', recommendation: 'Check integer values and allowed range before returning.', confidence: 'high',
+        }] : [] } };
+      } };
+      const runner = createStaticReviewOrchestrator({
+        ...baseDependencies(repository), modelProvider, deterministic: async () => [],
+        readArtifactContent: async artifact => artifact.id === requirement.id ? rule : code,
+      });
+      const started = await runner.start({ projectId: artifact.projectId, reviewType: 'code_review', artifacts: [source, requirement] });
+      return { review: await started.completion, findings: repository.findings };
+    };
+    const baseline = await runVersion(original, false);
+    expect(baseline.review).toMatchObject({ status: 'pending_approval', modelFindingCount: 1 });
+    expect(baseline.findings[0]).toMatchObject({ filePath: cart.filePath, sourceVersion: 'original-v1' });
+    const fixed = await runVersion(corrected, true);
+    expect(fixed.review).toMatchObject({ status: 'pending_approval', modelFindingCount: 0,
+      progress: { coverage: 'partial', unverifiedParts: expect.arrayContaining([expect.objectContaining({ reason: 'semantic_support' })]) } });
+    expect(fixed.findings).toEqual([]);
   });
 
   it('cancels a held Supabase-style grounding lookup during source freezing', async () => {

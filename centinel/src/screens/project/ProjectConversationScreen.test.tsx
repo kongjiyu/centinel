@@ -216,7 +216,7 @@ describe('project conversation', () => {
     expect(api.startAutoTest).not.toHaveBeenCalled();
   });
 
-  it('collapses the work under "Worked for", shows failed assertions as discoveries and groups reply actions', async () => {
+  it('shows saved Browser steps inline without a Replay link and groups reply actions', async () => {
     const user = userEvent.setup();
     vi.mocked(api.dynamicRunSteps).mockResolvedValue({ runId: 'run-1', state: 'finished', verdict: 'failed', reason: null, truncated: false,
       steps: [{ step: 1, action: 'click', target: 'Add to cart', page: '/', result: 'success', error: null, typedLength: null, screenshot: false }] });
@@ -246,8 +246,10 @@ describe('project conversation', () => {
     expect(replyActions.firstElementChild?.tagName).toBe('TIME');
     expect(replyActions).toContainElement(within(replyActions).getByRole('button', { name: 'Copy reply' }));
     expect(replyActions).toContainElement(actions);
-    await userEvent.click(screen.getByRole('button', { name: 'Replay' }));
-    expect(onNavigate).toHaveBeenCalledWith({ name: 'dynamic-testing', projectId: 'p1', runId: 'run-1' });
+    expect(within(actions).queryByRole('button', { name: 'Replay' })).not.toBeInTheDocument();
+    expect(within(reply).getByRole('button', { name: 'Run again' })).toBeInTheDocument();
+    expect(api.startAutoTest).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
   });
 
   it('keeps the warning icon for a real Browser execution error', async () => {
@@ -265,6 +267,8 @@ describe('project conversation', () => {
     const user = userEvent.setup();
     vi.mocked(api.autoTests).mockResolvedValue([session()]);
     renderScreen();
+    expect(screen.queryByRole('button', { name: 'Replay' })).not.toBeInTheDocument();
+    expect(api.startAutoTest).not.toHaveBeenCalled();
     await user.click(await screen.findByRole('button', { name: 'Run again' }));
     expect(screen.queryByRole('button', { name: 'Save for every check' })).not.toBeInTheDocument();
     expect(api.startAutoTest).toHaveBeenCalledWith('p1', { rerun: [{ sessionId: session().id, testId: test().id }], lanes: 1, startupPermission: 'auto' });

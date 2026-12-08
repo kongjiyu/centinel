@@ -131,10 +131,10 @@ function IconAction({ icon, label, onClick, shape, pressed }: { icon: typeof Che
   );
 }
 
-function SessionTurn({ session, projectId, prefs, onChange, onRerun, onNavigate, card }: {
-  session: AutoTestSession; projectId: string; prefs: ReturnType<typeof useProjectPrefs>;
+function SessionTurn({ session, prefs, onChange, onRerun, card }: {
+  session: AutoTestSession; prefs: ReturnType<typeof useProjectPrefs>;
   card?: ReactNode;
-  onChange(ref: AutoTestRef & { name: string }): void; onRerun(ref: AutoTestRef & { name: string }): void; onNavigate: Navigate;
+  onChange(ref: AutoTestRef & { name: string }): void; onRerun(ref: AutoTestRef & { name: string }): void;
 }) {
   const active = isActive(session);
   const now = useTicker(active);
@@ -209,7 +209,6 @@ function SessionTurn({ session, projectId, prefs, onChange, onRerun, onNavigate,
             const reusable = !!test.controls && test.checks.length > 0;
             if (!test.runId && !reusable) return null;
             return <span key={test.id} className="pc-response-action-set" role="group" aria-label={`Actions for ${test.name}`}>
-              {test.runId && <IconAction icon={Play} shape="play" label="Replay" onClick={() => onNavigate({ name: 'dynamic-testing', projectId, runId: test.runId })} />}
               {reusable && <IconAction icon={RotateCcw} label="Run again" onClick={() => onRerun(ref)} />}
               {reusable && <IconAction icon={Pencil} label="Change it" onClick={() => onChange(ref)} />}
             </span>;
@@ -224,11 +223,12 @@ function SessionTurn({ session, projectId, prefs, onChange, onRerun, onNavigate,
   );
 }
 
-export function ProjectConversationScreen({ project, projects, onNavigate, pendingQuestionRequest, questionQueueReady, questionDeadlineAt, questionFocus, onQuestionAnswered }: {
+export function ProjectConversationScreen({ project, projects, onNavigate, pendingQuestionRequest, questionQueueReady, questionDeadlineAt, questionFocus, onQuestionAnswered, reviewId }: {
   project: Project; projects: Project[]; onNavigate: Navigate;
   pendingQuestionRequest?: ConversationRequest | null; questionDeadlineAt?: number;
   questionQueueReady?: boolean;
   questionFocus?: number;
+  reviewId?: string;
   onQuestionAnswered?: (updated: ConversationRequest) => void;
 }) {
   const prefs = useProjectPrefs(project.id);
@@ -497,7 +497,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
     setEntryPanelState({ scope: panelScope, open: !!latestSavedCheck || !!latest.result || prefs.sideOpen });
   }, [conversationRequests.loaded, entryPanelOpen, latest.loading, latest.result, latestSavedCheck, loaded, panelScope, prefs.sideOpen]);
   const userPanelChoice = sideChoice?.scope === panelScope ? sideChoice.open : null;
-  const sideOpen = userPanelChoice ?? entryPanelOpen ?? prefs.sideOpen;
+  const sideOpen = userPanelChoice ?? (reviewId ? true : entryPanelOpen ?? prefs.sideOpen);
   useEffect(() => {
     if (questionFocus !== undefined) setSideChoice({ scope: panelScope, open: false });
   }, [panelScope, questionFocus]);
@@ -517,15 +517,21 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
   // behind the latest result. A running check plays in its card in the conversation, not here.
   const latestRecord = checks.find(check => latest.review && check.reviewId === latest.review.id || latest.autoTest && check.autoTestId === latest.autoTest.id);
   const defaultRecord = latestSavedCheck ?? latestRecord;
-  const panelRecord = focusCheck ?? (sideOpen ? defaultRecord : undefined);
+  const savedRoutedReview = reviewId ? checks.find(check => check.reviewId === reviewId) : undefined;
+  const routedReview: CheckRecord | undefined = savedRoutedReview ?? (reviewId ? {
+    id: `saved-review-${reviewId}`, reviewId, projectId: project.id, projectName: project.name,
+    mode: 'code', phase: 'done', createdAt: '', updatedAt: '', documents: [], notes: [], focus: '',
+  } : undefined);
+  const panelRecord = focusCheck ?? (sideOpen ? routedReview ?? defaultRecord : undefined);
   const targetRecord = panelRecord;
-  const focusData = useCheckData(targetRecord ?? undefined);
+  const focusData = useCheckData(targetRecord ?? undefined, undefined, !!routedReview && targetRecord === routedReview && !savedRoutedReview);
   const panelLatest: LatestResult = panelRecord
     ? focusData ? {
       review: focusData.review, autoTest: focusData.autoTest, requirements: focusData.requirements, findings: focusData.findings,
       result: focusData.requirementsState === 'unavailable' ? { ...focusData.result, requirements: null } : focusData.result,
-      at: panelRecord.finishedAt ?? panelRecord.createdAt, loading: focusData.evidenceLoaded === false, reload: latest.reload,
-    } : { ...latest, loading: true }
+      at: panelRecord.finishedAt || panelRecord.createdAt || focusData.review?.createdAt || null,
+      loading: focusData.evidenceLoaded === false, reload: latest.reload,
+    } : { ...latest, review: null, result: null, findings: [], loading: true }
     : latest;
   const toggleSide = (open: boolean) => {
     setSideChoice({ scope: panelScope, open });
@@ -544,6 +550,25 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
     const saved = checks.find(item => item.id === check.id);
     if (!saved && check.projectId === project.id) saveCheck(check);
     setFocusCheck(saved ?? check);
+    toggleSide(true);
+  };
+  const openReference = (reference: ConversationRequest['input']['references'][number], evidenceId: string, request: ConversationRequest) => {
+    if (!reference.reviewId && !reference.autoTestId) return;
+    const matchesReference = (check: CheckRecord) =>
+      (!reference.reviewId || check.reviewId === reference.reviewId) && (!reference.autoTestId || check.autoTestId === reference.autoTestId);
+    const savedCheck = (reference.checkId && checks.find(check => check.id === reference.checkId && matchesReference(check)))
+      || checks.find(matchesReference);
+    if (savedCheck) { openCheck(savedCheck); return; }
+
+    // Open saved Review or Browser evidence in the project panel when this device has no Check index entry.
+    const section = request.explanation?.sections.find(entry => entry.evidenceId === evidenceId);
+    setFocusCheck({
+      id: reference.checkId ?? evidenceId, projectId: project.id, projectName: project.name,
+      title: section?.presentation === 'check' ? section.title : undefined,
+      createdAt: request.createdAt, updatedAt: request.updatedAt, phase: 'done',
+      mode: reference.reviewId && reference.autoTestId ? 'both' : reference.reviewId ? 'code' : 'browser',
+      focus: reference.checkFocus ?? '', notes: [], documents: [], reviewId: reference.reviewId, autoTestId: reference.autoTestId,
+    });
     toggleSide(true);
   };
   /** Ask about this problem: attach it to the conversation box, as on the check page. */
@@ -653,7 +678,8 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
         placeholder: base ? 'How should this test change?' : 'Ask Centinel to test or change something',
         setPermission: mode => setMode(project.id, mode),
       }} />}
-    sidebar={<ProjectSidePanel project={project} latest={panelLatest} onOpen={openLatest} checkLabel={panelRecord ? checkName(panelRecord) : undefined} open={sideOpen} onToggle={() => toggleSide(!sideOpen)}
+    sidebar={<ProjectSidePanel project={project} latest={panelLatest} onOpen={openLatest} checkLabel={panelRecord ? panelRecord.title || focusData?.review?.name || checkName(panelRecord) : undefined} open={sideOpen} onToggle={() => toggleSide(!sideOpen)}
+      live={focusData?.live} loadError={focusData?.loadError}
       artifacts={artifacts} onSourcesChanged={loadArtifacts} codeFiles={codeFiles} mode={prefs.mode}
       accountGiven={prefs.accountReminderShown} checks={checks} onNavigate={onNavigate} onRunFullCheck={() => { runFullCheck(); }} onRunAgain={runAgain} onOpenCheck={openCheck} onAsk={askAbout} evidenceAssessment={focusData?.evidenceAssessment} />}>
       <div className="ck-screen"><section className="ck-panel pc-response" aria-label={`Conversation about ${project.name}`}>
@@ -745,16 +771,10 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
                     || ref.autoTestId && `browser:${ref.autoTestId}${ref.testId ? `:${ref.testId}` : ''}` === evidenceId
                     || ref.reviewId && !ref.findingId && `review:${ref.reviewId}` === evidenceId);
                   if (!reference) return;
-                  if (reference.findingId && reference.reviewId) return () => onNavigate({ name: 'review-finding', projectId: project.id,
-                    sessionId: reference.reviewId!, findingId: reference.findingId! });
-                  if (!reference.testId) {
-                    const check = checks.find(saved => (!reference.checkId || saved.id === reference.checkId) && (reference.reviewId || reference.autoTestId)
-                      && (!reference.reviewId || saved.reviewId === reference.reviewId) && (!reference.autoTestId || saved.autoTestId === reference.autoTestId));
-                    if (check) return () => openCheck(check);
-                  }
-                  return undefined;
+                  if (!reference.reviewId && !reference.autoTestId) return;
+                  return () => openReference(reference, evidenceId, item.request);
                 }}
-                onOpenProblem={(evidenceId, browserRunId) => {
+                onOpenProblem={evidenceId => {
                   const reference = item.request.input.references.find(ref =>
                     (ref.findingId ? `finding:${ref.findingId}` === evidenceId
                       : ref.testId ? `browser:${ref.autoTestId}:${ref.testId}` === evidenceId
@@ -762,37 +782,12 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
                           : ref.reviewId ? `review:${ref.reviewId}` === evidenceId
                             : ref.autoTestId && `browser:${ref.autoTestId}` === evidenceId));
                   if (!reference) return;
-                  if (browserRunId && reference.testId) {
-                    onNavigate({ name: 'dynamic-testing', projectId: project.id, runId: browserRunId });
-                    return;
-                  }
-                  const { reviewId, autoTestId, findingId } = reference;
-                  if (reviewId && findingId) {
-                    onNavigate({ name: 'review-finding', projectId: project.id, sessionId: reviewId, findingId });
-                    return;
-                  }
-                  const matchesReference = (check: CheckRecord) =>
-                    (!reviewId || check.reviewId === reviewId) && (!autoTestId || check.autoTestId === autoTestId);
-                  const savedCheck = (reference.checkId && checks.find(check => check.id === reference.checkId && matchesReference(check)))
-                    || checks.find(check => check.reviewId === reviewId && check.autoTestId === autoTestId)
-                    || checks.find(matchesReference);
-                  if (savedCheck) { openCheck(savedCheck); return; }
-                  if (!reviewId && !autoTestId) return;
-                  // Saved evidence can be opened on another device without first rebuilding its local Check index.
-                  const section = item.request.explanation?.sections.find(entry => entry.evidenceId === evidenceId);
-                  setFocusCheck({
-                    id: reference.checkId ?? evidenceId, projectId: project.id, projectName: project.name,
-                    title: section?.presentation === 'check' ? section.title : undefined,
-                    createdAt: item.request.createdAt, updatedAt: item.request.updatedAt, phase: 'done',
-                    mode: reviewId && autoTestId ? 'both' : reviewId ? 'code' : 'browser',
-                    focus: reference.checkFocus ?? '', notes: [], documents: [], reviewId, autoTestId,
-                  });
-                  toggleSide(true);
+                  openReference(reference, evidenceId, item.request);
                 }}
                 replySourceExcerpt={item.request.replyTo?.status === 'resolved' ? replySources.get(item.request.replyTo.turnId) : undefined}
                 onQuote={replySources.has(item.request.id) ? () => quoteTurn(item.request.id) : undefined} />
               : 'session' in item
-              ? <div key={item.key} className="pc-timeline-item" data-conversation-key={item.key}><SessionTurn session={item.session} projectId={project.id} prefs={prefs} onNavigate={onNavigate}
+              ? <div key={item.key} className="pc-timeline-item" data-conversation-key={item.key}><SessionTurn session={item.session} prefs={prefs}
                   card={item.browserCard && <ProjectCheckCard check={item.browserCard} onNavigate={onNavigate} onOpen={openCheck} externalProgress />}
                   onChange={ref => { setBase(ref); inputRef.current?.focus(); }}
                   onRerun={ref => submit({ rerun: [ref] })} />

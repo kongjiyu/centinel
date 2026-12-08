@@ -940,4 +940,3 @@ function buildSummaryMd(
 
   return lines.filter(Boolean).join('\n');
 }
-

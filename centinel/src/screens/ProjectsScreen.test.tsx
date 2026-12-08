@@ -206,7 +206,7 @@ describe('Project directory', () => {
     expect(within(row).getByRole('status', { name: 'Loading activity for Release review' })).toBeInTheDocument();
     expect(screen.queryByText(/Updating project activity/)).not.toBeInTheDocument();
     await user.click(row);
-    expect(onNavigate).toHaveBeenCalledWith({ name: 'project-detail', projectId: 'review-project' });
+    expect(onNavigate).toHaveBeenCalledWith({ name: 'project', projectId: 'review-project' });
   });
 
   it('uses the shared table and honors carried state and activity filters', async () => {

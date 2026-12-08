@@ -19,11 +19,16 @@ type RecoveredBatch = { features: Map<string, ReviewAnalysisFeature>; supported:
 /** Same-Review lease recovery (user-approved, 6 November 2026): the retained
  * conclusions of each batch this Review journaled before its interruption. */
 export type RecoveryBatchBasis = { kind: 'recovery'; reviewId: string; projectId: string; batches: Map<string, RecoveredBatch> };
+type ProviderPauseBatch = RecoveredBatch & { assessmentSaved: boolean; supportSaved: boolean; verified: boolean };
+/** A provider-pause Resume may reuse only batches durably proven by that exact
+ * paused Review. This intentionally does not admit ancestor checkpoints. */
+export type ProviderPauseBatchBasis = { kind: 'provider_pause'; reviewId: string; projectId: string; batches: Map<string, ProviderPauseBatch> };
 /** Events that mark a batch as negative, uncertain, timed out or unverified in
  * this Review. Any one of them permanently vetoes same-Review reuse. */
 const RECOVERY_VETO_EVENTS = new Set(['review_batch_needs_verification', 'review_analysis_batch_unverified',
   'review_candidate_support_incomplete', 'review_candidate_support_limited', 'review_candidate_support_conflict', 'review_batch_cache_rejected']);
-export const RECOVERY_JOURNAL_EVENTS = ['review_lease_recovered', 'review_analysis_batch_saved', 'review_candidate_support_saved', ...RECOVERY_VETO_EVENTS] as const;
+export const RECOVERY_JOURNAL_EVENTS = ['review_lease_recovered', 'review_analysis_batch_saved', 'review_candidate_support_saved',
+  'review_assessment_batch_finished', ...RECOVERY_VETO_EVENTS] as const;
 /** Builds a recovery basis only when this Review was requeued by lease
  * recovery. Must be read before the resumed run journals any batch. */
 export function recoveryBasisFromJournal(events: ReviewAuditEvent[], review: { id: string; projectId: string }): RecoveryBatchBasis | null {
@@ -56,6 +61,64 @@ export function recoveryBasisFromJournal(events: ReviewAuditEvent[], review: { i
     }
   }
   return { kind: 'recovery', reviewId: review.id, projectId: review.projectId, batches };
+}
+/** A provider-paused Review's own journal is a narrower checkpoint basis than
+ * explicit saved-source reuse. Every hit needs a complete validated assessment,
+ * an exact all-supported candidate set (including an explicit empty set), and
+ * a verified batch-finished receipt. Any uncertainty permanently vetoes it. */
+export function providerPauseBasisFromJournal(events: ReviewAuditEvent[], review: {
+  id: string; projectId: string; status: string; sourceManifestId?: string | null; progress?: { stage?: string } | null;
+}): ProviderPauseBatchBasis | null {
+  if (review.status !== 'blocked' || review.progress?.stage !== 'provider_paused' || !review.sourceManifestId) return null;
+  const relevant = new Set<string>(['review_analysis_batch_saved', 'review_candidate_support_saved', 'review_assessment_batch_finished', ...RECOVERY_VETO_EVENTS]);
+  const own = events.filter(event => event.reviewId === review.id && event.projectId === review.projectId && relevant.has(event.event));
+  const batches = new Map<string, ProviderPauseBatch>();
+  const entry = (batchId: string) => {
+    let item = batches.get(batchId);
+    if (!item) batches.set(batchId, item = { features: new Map(), supported: new Set(), vetoed: false,
+      assessmentSaved: false, supportSaved: false, verified: false });
+    return item;
+  };
+  for (const event of own) {
+    const batchId = typeof event.detail?.batchId === 'string' && event.detail.batchId.trim() ? event.detail.batchId : null;
+    if (!batchId) return null;
+    const item = entry(batchId);
+    if (RECOVERY_VETO_EVENTS.has(event.event)) { item.vetoed = true; continue; }
+    if (event.event === 'review_analysis_batch_saved') {
+      const features = event.detail?.features;
+      if (!Array.isArray(features)) { item.vetoed = true; continue; }
+      item.assessmentSaved = true;
+      const featureIds = new Set<string>();
+      for (const feature of features as ReviewAnalysisFeature[]) {
+        if (!feature || typeof feature.id !== 'string' || !feature.id || featureIds.has(feature.id)) { item.vetoed = true; continue; }
+        featureIds.add(feature.id);
+        item.features.set(feature.id, feature);
+      }
+      continue;
+    }
+    if (event.event === 'review_candidate_support_saved') {
+      if (item.supportSaved) { item.vetoed = true; continue; }
+      const candidates = event.detail?.candidates;
+      if (!Array.isArray(candidates) || event.detail?.validationVersion !== ASSESSMENT_VALIDATION_VERSION
+        || event.detail?.supportedCount !== candidates.length || event.detail?.contradictedCount !== 0
+        || event.detail?.insufficientCount !== 0) { item.vetoed = true; continue; }
+      item.supportSaved = true;
+      for (const candidate of candidates as Array<{ candidateId?: unknown; disposition?: unknown }>) {
+        if (typeof candidate?.candidateId !== 'string' || !candidate.candidateId || candidate.disposition !== 'supported'
+          || item.supported.has(candidate.candidateId)) item.vetoed = true;
+        else item.supported.add(candidate.candidateId);
+      }
+      continue;
+    }
+    if (event.event === 'review_assessment_batch_finished') {
+      if (item.verified || (event.detail?.outcome !== 'verified' && event.detail?.outcome !== 'unverified' && event.detail?.outcome !== 'interrupted')) {
+        item.vetoed = true;
+      }
+      if (event.detail?.outcome === 'verified') item.verified = true;
+      else item.vetoed = true;
+    }
+  }
+  return { kind: 'provider_pause', reviewId: review.id, projectId: review.projectId, batches };
 }
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
@@ -95,7 +158,7 @@ export function projectPublicAssessment(input: unknown): unknown | null {
 type ValidationOptions = {
   projectId: string; ownerId: string; requestHash: string; providerFingerprint: string; policyVersion: string;
   batch: AssessmentBatch; map: ReviewAnalysisMap; evidence: EvidenceArtifact[]; authorities: CandidateSupportAuthority[];
-  allowedOrigins: Set<string>; basis: BatchCacheBasis | RecoveryBatchBasis;
+  allowedOrigins: Set<string>; basis: BatchCacheBasis | RecoveryBatchBasis | ProviderPauseBatchBasis;
   ground(findings: StaticFindingInput[]): { findings: StaticFindingInput[]; rejectedRequirementReferences: number; rejectedStandardReferences: number };
 };
 /** A historical candidate is not a cache hit merely because its bytes match.
@@ -108,16 +171,23 @@ export function validateCachedBatch(record: ValidatedBatchCacheRecord, options: 
     || !options.allowedOrigins.has(record.originReviewId) || options.basis.projectId !== options.projectId
     || canonical(projectPublicAssessment(record.generation)) !== canonical(record.generation)) throw new Error('Cache identity');
   const recovery = 'kind' in options.basis && options.basis.kind === 'recovery' ? options.basis : null;
+  const providerPause = 'kind' in options.basis && options.basis.kind === 'provider_pause' ? options.basis : null;
   const recovered = recovery?.batches.get(options.batch.id);
+  const paused = providerPause?.batches.get(options.batch.id);
+  const journaled = recovered ?? paused;
   if (recovery && (record.originReviewId !== recovery.reviewId || !recovered || recovered.vetoed)) throw new Error('Cache recovery journal');
+  if (providerPause && (record.originReviewId !== providerPause.reviewId || !paused || paused.vetoed
+    || !paused.assessmentSaved || !paused.supportSaved || !paused.verified)) throw new Error('Cache provider-pause journal');
   const candidates = partitionFindingCandidates(record.generation);
   if (candidates.rejectedCount) throw new Error('Cache finding shape');
   const validated = validateAssessmentResponse(record.generation, options.map, { requireCompleteLocalDomains: true, sources: options.batch.sources });
   for (const feature of validated.features) {
-    const retained = recovered ? recovered.features.get(feature.id)
+    const retained = journaled ? journaled.features.get(feature.id)
       : (options.basis as BatchCacheBasis).analysisMap.features.find(item => item.id === feature.id);
     if (!retained || canonical(retained.assessments) !== canonical(feature.assessments)) throw new Error('Cache conclusion superseded');
   }
+  if (paused && (paused.features.size !== validated.features.length
+    || validated.features.some(feature => !paused.features.has(feature.id)))) throw new Error('Cache provider-pause assessment set');
   const findings = normalizeModelFindings({ findings: candidates.findings }).map(finding => {
     const source = options.evidence.find(item => item.artifact.id === finding.artifactId)
       ?? options.evidence.find(item => item.artifact.filePath.replace(/\\/g, '/').toLowerCase() === finding.filePath.replace(/\\/g, '/').toLowerCase());
@@ -131,11 +201,11 @@ export function validateCachedBatch(record: ValidatedBatchCacheRecord, options: 
   const evidence = validateFindingEvidence(ranked, options.evidence);
   if (evidence.rejectedCount) throw new Error('Cache evidence');
   const normalized = normalizeAndDeduplicateFindings([], evidence.findings).model;
-  if (recovered) {
+  if (journaled) {
     // This Review's own journal must have recorded exactly these candidates
     // as fully supported before the interruption.
     const ids = new Set(normalized.map(finding => candidateSupportId(options.batch.id, finding)));
-    if (ids.size !== normalized.length || ids.size !== recovered.supported.size || [...ids].some(id => !recovered.supported.has(id))) {
+    if (ids.size !== normalized.length || ids.size !== journaled.supported.size || [...ids].some(id => !journaled.supported.has(id))) {
       throw new Error('Cache finding not journaled');
     }
   } else for (const finding of normalized) {

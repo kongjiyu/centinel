@@ -693,7 +693,7 @@ function Screen() { return <button onClick={save}/>; }`, 'src/Screen.tsx');
       expect(feature.assessments.every(item => item.status === 'unverified' && item.outcome === 'unverified')).toBe(true);
       expect(feature.paths).toHaveLength(1);
       expect(feature.paths[0]).toMatchObject({ kind: 'unresolved', status: 'unverified' });
-      expect(feature.unresolved[0]?.reason).toContain('no parser-backed entry point');
+      expect(feature.unresolved[0]?.reason).toMatch(/no parser-backed entry point/i);
     }
   });
   it('segments by adjacent whole original lines and preserves indivisible long lines', () => {

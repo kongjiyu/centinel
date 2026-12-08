@@ -1,7 +1,7 @@
 import { AlertTriangle } from 'lucide-react';
 import { LoadingSkeleton } from './components/LoadingSkeleton';
-import { hashToScreen, isRouteHash, resolveLegacyProjectRoute, screenToHash } from './navigation/screenHash';
-import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
+import { hashToScreen, isRouteHash, resolveAppRoute, screenToHash } from './navigation/screenHash';
+import { Fragment, useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import './App.css';
 import { userFacingError } from './utils/userFacingError';
 import './command.css';
@@ -19,8 +19,6 @@ import { api, prepareWorkspaceSidecar } from './api/client';
 import { startConnectedSourceReconciliation } from './integrations/connectedSourceReconciliation';
 import { startRepositoryIndexSync } from './integrations/repositoryIndexSync';
 import type { Project, AiProviderSetting, Screen } from './types';
-import { ActiveReviewProvider } from './hooks/useActiveReview';
-import { ReviewToast } from './components/ReviewToast';
 import { UpdatePrompt } from './components/UpdatePrompt';
 import { GithubConnectionPrompt } from './components/GithubConnectionPrompt';
 import { isSupabaseAuthConfigured, restoreSupabaseSession, signOutSupabase, subscribeToDeepLinkAuth, subscribeToSupabaseAuth } from './auth/supabaseAuth';
@@ -28,17 +26,9 @@ import type { Session } from '@supabase/supabase-js';
 
 // Screens outside the first view load on demand so the initial bundle stays
 // small. Home and the sign-in screen stay in the main chunk.
-const DynamicWorkspaceScreen = lazy(() => import('./screens/DynamicWorkspaceScreen').then(module => ({ default: module.DynamicWorkspaceScreen })));
-const DynamicSessionScreen = lazy(() => import('./screens/DynamicSessionScreen').then(module => ({ default: module.DynamicSessionScreen })));
-const ActivityDirectoryScreen = lazy(() => import('./screens/ActivityDirectoryScreen').then(module => ({ default: module.ActivityDirectoryScreen })));
 const SettingsScreen = lazy(() => import('./screens/SettingsScreen').then(module => ({ default: module.SettingsScreen })));
 const ProfileScreen = lazy(() => import('./screens/ProfileScreen').then(module => ({ default: module.ProfileScreen })));
 const RequirementsScreen = lazy(() => import('./screens/RequirementsScreen').then(module => ({ default: module.RequirementsScreen })));
-const EvidenceBrowser = lazy(() => import('./screens/EvidenceBrowser').then(module => ({ default: module.EvidenceBrowser })));
-const ReviewActivityScreen = lazy(() => import('./screens/ReviewActivityScreen').then(module => ({ default: module.ReviewActivityScreen })));
-const ReviewEntryScreen = lazy(() => import('./screens/ReviewEntryScreen').then(module => ({ default: module.ReviewEntryScreen })));
-const ReviewPlaygroundScreen = lazy(() => import('./screens/ReviewPlaygroundScreen').then(module => ({ default: module.ReviewPlaygroundScreen })));
-const ReviewsListScreen = lazy(() => import('./screens/ReviewsListScreen').then(module => ({ default: module.ReviewsListScreen })));
 const CheckScreen = lazy(() => import('./screens/check/CheckScreen').then(module => ({ default: module.CheckScreen })));
 const ProjectConversationScreen = lazy(() => import('./screens/project/ProjectConversationScreen').then(module => ({ default: module.ProjectConversationScreen })));
 const HelpScreen = lazy(() => import('./screens/HelpScreen').then(module => ({ default: module.HelpScreen })));
@@ -83,14 +73,14 @@ function App() {
   const [screen, setScreen] = useState<Screen>(() => (typeof window !== 'undefined' && hashToScreen(window.location.hash)) || { name: 'new-check' });
   const navigate = (next: Screen) => {
     if (next.name === 'projects') return setScreen({ name: 'new-check', initialCreate: next.initialCreate });
-    return setScreen(resolveLegacyProjectRoute(next));
+    return setScreen(resolveAppRoute(next));
   };
   // Keep the page in the URL hash so Back/Forward, reload and shared links work.
   useEffect(() => {
     const hash = screenToHash(screen);
     const currentHash = window.location.hash;
     if (currentHash === hash || (currentHash && !isRouteHash(currentHash))) return;
-    const legacyTarget = /^#\/project-detail(?:\?|$)/.test(currentHash) ? hashToScreen(currentHash) : null;
+    const legacyTarget = hashToScreen(currentHash);
     if (legacyTarget && screenToHash(legacyTarget) === hash) {
       window.history.replaceState(window.history.state, '', hash);
     } else {
@@ -336,7 +326,7 @@ function App() {
 
   setCheckAccount(accountUserId);
   return (
-    <ActiveReviewProvider key={accountUserId ?? 'local'} accountId={accountUserId}>
+    <Fragment key={accountUserId ?? 'local'}>
       <AppShell
         onCreateProject={handleCreateProject}
         onProjectUpdated={updated => setProjects(current => current.map(project => project.id === updated.id ? updated : project))}
@@ -367,7 +357,8 @@ function App() {
         {screen.name === 'check' && <CheckScreen key={screen.checkId} checkId={screen.checkId} projects={projects} onNavigate={navigate} />}
         {screen.name === 'project' && (() => {
           const project = projects.find(item => item.id === screen.projectId);
-          return project ? <ProjectConversationScreen key={project.id} project={project} projects={projects} onNavigate={navigate}
+          return project ? <ProjectConversationScreen key={JSON.stringify([project.id, screen.reviewId])} project={project} projects={projects} onNavigate={navigate}
+            reviewId={screen.reviewId}
             questionFocus={screen.questionFocus}
             pendingQuestionRequest={questionQueue.loaded ? questionQueue.headFor(project.id)?.request ?? null : null}
             questionQueueReady={questionQueue.loaded}
@@ -383,43 +374,6 @@ function App() {
             onDataChanged={loadData}
           />
         )}
-        {(screen.name === 'review-directory' || screen.name === 'dynamic-directory') && (
-          <ActivityDirectoryScreen key={screen.name} kind={screen.name === 'review-directory' ? 'review' : 'dynamic'} projects={projects} onNavigate={navigate} />
-        )}
-        {screen.name === 'dynamic-testing' && <DynamicWorkspaceScreen projects={projects} initialProjectId={screen.projectId} initialRunId={screen.runId} initialMissionId={screen.missionId} initialDraft={screen.draft} listing={screen.listing} onNavigate={navigate} />}
-        {screen.name === 'dynamic-session' && (
-          <DynamicSessionScreen
-            projectId={screen.projectId}
-            sessionId={screen.sessionId}
-            onNavigate={navigate}
-          />
-        )}
-        {(screen.name === 'review-activity' || screen.name === 'review-finding') && (
-          <ReviewActivityScreen
-            key={`${screen.name}:${screen.projectId}:${screen.sessionId}:${screen.name === 'review-finding' ? screen.findingId : screen.initialTab ?? ''}`}
-            accountId={accountUserId}
-            projectId={screen.projectId}
-            sessionId={screen.sessionId}
-            findingId={screen.name === 'review-finding' ? screen.findingId : undefined}
-            initialTab={screen.name === 'review-activity' ? screen.initialTab : undefined}
-            onNavigate={navigate}
-          />
-        )}
-        {screen.name === 'review-entry' && (
-          <ReviewEntryScreen
-            projects={projects}
-            initialProjectId={screen.projectId}
-            comparisonParentReviewId={screen.comparisonParentReviewId}
-            onNavigate={target => navigate(screen.returnToPlayground && target.name === 'review-activity' ? { name: 'review-playground', projectId: target.projectId, sessionId: target.sessionId } : target)}
-            onCreateProject={handleCreateProject}
-          />
-        )}
-        {screen.name === 'evidence-browser' && (
-          <EvidenceBrowser
-            projectId={screen.projectId}
-            onNavigate={navigate}
-          />
-        )}
         {screen.name === 'requirements' && (
           <RequirementsScreen
             projectId={screen.projectId}
@@ -433,28 +387,16 @@ function App() {
             account={<ProfileScreen accountEmail={accountEmail} authProvider={authProvider} embedded />} />
         </>}
         {screen.name === 'help' && <HelpScreen headingId={screen.headingId} onOpenSetupGuide={accountUserId ? () => { restartOnboarding(accountUserId); setScreen({ name: 'dashboard' }); } : undefined} />}
-        {screen.name === 'review-playground' && (
-          <ReviewPlaygroundScreen projects={projects} initialProjectId={screen.projectId} initialSessionId={screen.sessionId} onNavigate={setScreen} />
-        )}
         {screen.name === 'profile' && <ProfileScreen accountEmail={accountEmail} authProvider={authProvider} />}
-        {screen.name === 'reviews' && (
-          <ReviewsListScreen
-            projectId={screen.projectId}
-            projects={projects}
-            initialStatus={screen.status}
-            onNavigate={navigate}
-          />
-        )}
         </Suspense>
       </AppShell>
       {/* Global overlays render outside the shell; this box-less wrapper gives
           them the same light workspace primitives (buttons, dialogs). */}
       <div className="workspace-mode global-overlays">
-        <ReviewToast hidden={screen.name === 'check' || screen.name === 'new-check'} onOpenReview={(projectId, sessionId, reviewName) => navigate({ name: 'review-activity', projectId, sessionId, reviewName })} />
-        {screen.name !== 'review-activity' && <UpdatePrompt />}
+        <UpdatePrompt />
         <GithubConnectionPrompt isOpen={githubConnectionPromptOpen} onClose={() => setGithubConnectionPromptOpen(false)} />
       </div>
-    </ActiveReviewProvider>
+    </Fragment>
   );
 }
 

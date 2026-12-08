@@ -6,7 +6,7 @@ import type { StaticSession } from './types';
  * `progress.coverage = 'partial'` with bounded, safe descriptions of the parts
  * that could not be verified. Those parts never establish a clean result.
  */
-export type ReviewUnverifiedReason = 'response_shape' | 'finding_shape' | 'domain_coverage' | 'source_evidence' | 'semantic_support' | 'uncertain_citation' | 'model_timeout';
+export type ReviewUnverifiedReason = 'response_shape' | 'finding_shape' | 'domain_coverage' | 'source_evidence' | 'semantic_support' | 'uncertain_citation' | 'model_timeout' | 'provider_paused' | 'cancelled';
 export type ReviewUnverifiedPart = { reason: ReviewUnverifiedReason; files: string[]; features: string[]; count?: number };
 export type ReviewCoverageGaps = { parts: ReviewUnverifiedPart[]; total: number };
 
@@ -18,6 +18,8 @@ const REASON_TEXT: Record<ReviewUnverifiedReason, string> = {
   semantic_support: 'the Review could not verify the proposed findings against the supplied code',
   uncertain_citation: 'some issues point to code that could not be matched exactly',
   model_timeout: 'the AI did not answer within the time limit',
+  provider_paused: 'the provider paused before this batch could be verified',
+  cancelled: 'the review stopped before this batch could be verified',
 };
 
 const strings = (value: unknown, max: number) => Array.isArray(value)

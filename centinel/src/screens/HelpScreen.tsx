@@ -52,13 +52,12 @@ export function HelpScreen({ onOpenSetupGuide, headingId }: Props = {}) {
           </div>
         </section>}
         <section className="help-section" aria-labelledby="help-start-heading">
-          <h2 id="help-start-heading">Start a Review</h2>
+          <h2 id="help-start-heading">Start a Code review</h2>
           <ol>
-            <li>Enter a name, choose a project and state what the Review should verify.</li>
-            <li>Choose repositories and supporting documents, requirements or standards. New Reviews start with the first repository and eligible attached materials selected.</li>
-            <li>A retry keeps the saved Review selection. Change it only when you intend to review a different scope.</li>
+            <li>Open New Check, choose a project or repository, and select Code.</li>
+            <li>State what the check should verify and attach supporting documents. You can also request a focused Code review from the project conversation.</li>
+            <li>Open the saved check or the project overview to read the result and available retry options.</li>
           </ol>
-          <p>Entry selects project sources; it does not browse or inspect repository files.</p>
         </section>
 
         <section className="help-section" aria-labelledby="help-activity-heading">
@@ -82,9 +81,9 @@ export function HelpScreen({ onOpenSetupGuide, headingId }: Props = {}) {
         <section className="help-section" aria-labelledby="help-evidence-heading">
           <h2 id="help-evidence-heading">Inspect evidence</h2>
           <ol>
-            <li>Open Findings to read an issue and its evidence; Back returns to the findings list.</li>
-            <li>Use Traceability to review recorded requirement coverage. It does not establish that every product behavior was checked.</li>
-            <li>Open reviewed sources when needed to browse the saved versions. Included sources are not necessarily fully assessed.</li>
+            <li>Open a problem in the saved check to read the evidence attached to it.</li>
+            <li>Use the project overview and exported report to compare recorded requirement coverage against the selected scope.</li>
+            <li>Attach a saved check or problem to a message to ask about its evidence.</li>
           </ol>
         </section>
 
@@ -109,9 +108,9 @@ export function HelpScreen({ onOpenSetupGuide, headingId }: Props = {}) {
         <section className="help-section" aria-labelledby="help-dynamic-heading">
           <h2 id="help-dynamic-heading">Test the running application</h2>
           <ol>
-            <li>In Dynamic Testing, create an environment with the website address. Use Find controls to approve the buttons and fields the test may use; nothing else can be clicked or typed.</li>
-            <li>Write a goal and at least one check, or choose Requirements from a Review so each check is linked to a reviewed requirement. A Review finding's Verify with Dynamic Testing drafts this for you.</li>
-            <li>Save the test, then Run saved test. The verdict comes from independent checks, not from the AI's own claim. Failed checks are recorded as candidate findings for you to confirm or reject.</li>
+            <li>Open New Check or the project conversation and select Browser.</li>
+            <li>Describe the behavior and the expected result, then conduct the check.</li>
+            <li>Open the saved check to compare the expected result with what the browser showed.</li>
           </ol>
         </section>
 
@@ -120,7 +119,7 @@ export function HelpScreen({ onOpenSetupGuide, headingId }: Props = {}) {
           <ol>
             <li>Open the project's Collaborators tab. The owner can add a person by the e-mail of their Centinel account and remove them again.</li>
             <li>Members can open sources, Reviews, tests and shared evidence; removing a member stops their access immediately.</li>
-            <li>Export a project or Review report from the project Action menu or the Review page. Reports keep their versions and limitations.</li>
+            <li>Export the saved result from the check or the project overview. Reports include the recorded scope and limitations.</li>
           </ol>
         </section>
 

@@ -396,6 +396,64 @@ describe('Assessment acceptance boundary', () => {
     const malformed = validateCandidateSupportResponse({ candidates: [{ ...row, references: [{ ...row.references[0], evidence: 'private rejected reference' }] }] }, [candidate], [source]);
     expect(JSON.stringify(malformed.feedback)).not.toContain('private rejected reference');
   });
+
+  it('requires current implementation evidence for an implementation gap and both selected call-path roles', () => {
+    const requirement = { ...artifact, id: 'requirement-artifact', type: 'requirement' as const,
+      fileName: 'requirements.md', filePath: 'docs/requirements.md', contentHash: 'requirements-v1' };
+    const rule = 'Each quantity must be a whole number from 1 to 10.';
+    const corrected = { ...artifact, contentHash: 'corrected-v2' };
+    const currentGuard = 'if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) return;';
+    const sources = [{ artifact: requirement, content: rule, lineStart: 17, lineEnd: 17 },
+      { artifact: corrected, content: currentGuard, lineStart: 65, lineEnd: 65 }];
+    const doc = { artifactId: requirement.id, filePath: requirement.filePath, sourceVersion: requirement.contentHash, lineNumber: 17, evidence: rule };
+    const code = { artifactId: corrected.id, filePath: corrected.filePath, sourceVersion: corrected.contentHash, lineNumber: 65, evidence: currentGuard };
+    const row = { candidateId: 'candidate', disposition: 'supported', trigger: 'The cart is submitted.',
+      consequence: 'An invalid quantity is accepted.', authorityReferences: [], limitation: null };
+    const finding = { ...issue, source: 'model' as const, issueType: 'implementation_gap', ...doc };
+    const check = (support: unknown, anchor = finding) =>
+      validateCandidateSupportResponse({ candidates: [support] }, [{ candidateId: row.candidateId, finding: anchor }], sources);
+    expect(check({ ...row, claimBoundary: 'local_source', references: [{ ...doc, role: 'contract' }] }).feedback)
+      .toEqual([{ candidateIndex: 1, code: 'reference_required' }]);
+    expect(check({ ...row, claimBoundary: 'selected_call_path', references: [{ ...doc, role: 'entry' }, { ...code, role: 'sink' }] }, { ...finding, ...code }).feedback)
+      .toEqual([{ candidateIndex: 1, code: 'selected_path_incomplete' }]);
+    expect(check({ ...row, disposition: 'contradicted', claimBoundary: 'local_source',
+      references: [{ ...code, role: 'guard', sourceVersion: 'original-v1' }] }).feedback)
+      .toEqual([expect.objectContaining({ referenceFailure: 'version_mismatch' })]);
+    expect(check({ ...row, disposition: 'contradicted', claimBoundary: 'local_source', references: [{ ...code, role: 'guard' }] }))
+      .toMatchObject({ complete: true, records: [{ disposition: 'contradicted' }] });
+  });
+  it('distinguishes a guarded caller requirement from a separately declared helper contract', () => {
+    const sources = [
+      { artifact, content: '// The direct API must reject an invalid item.\nexport function store(item) { return save(item); }', lineStart: 1, lineEnd: 2 },
+      { artifact: { ...artifact, id: 'handler', fileName: 'server.js', filePath: 'server.js' },
+        content: 'if (!valid(item)) return reject();\nreturn store(item);\nregister((item) => store(item));', lineStart: 65, lineEnd: 67 },
+      { artifact: { ...artifact, id: 'requirement', type: 'requirement' as const, fileName: 'requirements.md', filePath: 'docs/requirements.md' },
+        content: 'The server must reject an invalid item.', lineStart: 19, lineEnd: 19 },
+    ];
+    const reference = (index: number, lineNumber: number) => {
+      const { artifact, content, lineStart } = sources[index];
+      return { artifactId: artifact.id, filePath: artifact.filePath, sourceVersion: artifact.contentHash,
+        lineNumber, evidence: content.split('\n')[lineNumber - lineStart] };
+    };
+    const sink = { ...reference(0, 2), role: 'sink' };
+    const rule = { ...reference(2, 19), role: 'contract' };
+    const guard = { ...reference(1, 65), role: 'guard' };
+    const candidate = { candidateId: 'candidate', finding: { ...issue, ...reference(0, 2), source: 'model' as const,
+      issueType: 'input_validation_gap', requirementId: null, relatedLocations: [reference(2, 19), reference(1, 65)] } };
+    const local = { candidateId: candidate.candidateId, disposition: 'supported', claimBoundary: 'local_source',
+      trigger: 'The selected caller submits an invalid item.', consequence: 'The missing duplicate helper check violates the rule.',
+      authorityReferences: [], limitation: null };
+    const check = (row: unknown) => validateCandidateSupportResponse({ candidates: [row] }, [candidate], sources);
+    expect(check({ ...local, references: [sink, rule, guard] })).toMatchObject({
+      complete: true, records: [{ claimBoundary: 'selected_call_path', disposition: 'insufficient' }],
+    });
+    expect(check({ ...local, claimBoundary: 'selected_call_path', disposition: 'contradicted', references: [guard] }))
+      .toMatchObject({ complete: true, records: [{ disposition: 'contradicted' }] });
+    expect(check({ ...local, references: [sink, rule, { ...reference(0, 1), role: 'contract' }] }))
+      .toMatchObject({ complete: true, records: [{ claimBoundary: 'local_source', disposition: 'supported' }] });
+    expect(check({ ...local, claimBoundary: 'selected_call_path', references: [sink, rule, { ...reference(1, 67), role: 'entry' }] }))
+      .toMatchObject({ complete: true, records: [{ claimBoundary: 'selected_call_path', disposition: 'supported' }] });
+  });
   it('validates original line offsets in later segments and rejects excerpts crossing segment boundaries', () => {
     const first = { artifact, content: 'first line\nsecond line', lineStart: 1, lineEnd: 2 };
     const later = { artifact, content: 'third line\nfourth line', lineStart: 3, lineEnd: 4 };
@@ -426,7 +484,7 @@ describe('Assessment acceptance boundary', () => {
     const source = { artifact, content, lineStart: 1, lineEnd: content.split('\n').length };
     const ref = { role: 'sink', artifactId: artifact.id, filePath: artifact.filePath, sourceVersion: artifact.contentHash, lineNumber: 1, evidence: content };
     const row = { candidateId: candidate.candidateId, claimBoundary: 'local_source', disposition: 'supported', trigger: 'The local branch runs.',
-      consequence: 'The source behavior violates the confirmed rule.', references: [ref], authorityReferences: [{
+      consequence: 'The source behavior violates the confirmed rule.', references: [ref, { ...ref, role: 'contract' }], authorityReferences: [{
         kind: authority.kind, id: authority.id, version: authority.version, secondaryVersion: authority.secondaryVersion,
         reviewedVersionId: authority.reviewedVersionId, reviewedContentHash: authority.reviewedContentHash,
       }], limitation: null };

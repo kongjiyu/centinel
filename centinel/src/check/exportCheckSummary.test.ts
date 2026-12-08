@@ -1,13 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AutoTestEntry, AutoTestSession, RunTimeline } from '../autotest/types';
 import type { Finding } from '../types';
-import { checkSummaryMarkdown } from './exportCheckSummary';
+import { checkSummaryMarkdown, exportCheckSummary } from './exportCheckSummary';
 import { buildCheckResult } from './result';
 import type { CheckRecord } from './types';
 import type { CheckData } from './useCheckData';
 
-vi.mock('@tauri-apps/api/dialog', () => ({ save: vi.fn() }));
-vi.mock('@tauri-apps/api/fs', () => ({ writeTextFile: vi.fn() }));
+const mocks = vi.hoisted(() => ({ save: vi.fn(), writeTextFile: vi.fn() }));
+vi.mock('@tauri-apps/api/dialog', () => ({ save: mocks.save }));
+vi.mock('@tauri-apps/api/fs', () => ({ writeTextFile: mocks.writeTextFile }));
 
 const check: CheckRecord = {
   id: 'c1', createdAt: '2026-12-06T01:52:02.000Z', updatedAt: '2026-12-06T01:58:22.000Z', finishedAt: '2026-12-06T01:58:22.000Z',
@@ -99,5 +100,25 @@ describe('exported check report', () => {
     expect(report).toContain('   - **Fix:** Let the app use the Firebase Local Emulator Suite');
     expect(report).toContain('   - **So that:** sign-in, lists and saving can be tested on a local copy without a real Firebase project.');
     expect(report).toContain('2. The code reads a setting (`VITE_FIREBASE_API_KEY`)');
+  });
+});
+
+describe('check report export', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.save.mockResolvedValue('C:/tmp/check-report.md');
+    mocks.writeTextFile.mockResolvedValue(undefined);
+    vi.stubGlobal('__TAURI_IPC__', vi.fn());
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('uses the Centinel name in the saved report filename', async () => {
+    const savedCheck = { ...check, id: 'check-123' };
+
+    await expect(exportCheckSummary(savedCheck, data([]))).resolves.toBe(true);
+
+    expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: 'centinel-check-check-123.md' }));
+    expect(mocks.writeTextFile).toHaveBeenCalledOnce();
   });
 });

@@ -34,3 +34,9 @@ The authenticated retry route already requires current project membership and lo
 Live recovery, provider usage, embeddings and cache-publication acceptance remain pending because the user explicitly requested code-only work while quota is unavailable. The ignored runtime configuration retains the global AI hold; do not clear it without the user's resume request.
 
 Final integrated offline run passed **309 backend tests across 15 suites**, including provider pause/retry, Review lifecycle, grounding, packet validation and cache integration. Sidecar TypeScript and `git diff --check` passed. Final frontend coverage remains **83 tests across three suites**, with a successful production build. A final independent GPT-6.1 Sol review of the newest changes was unavailable after its quota failure; lead self-review and supplementary read-only planning diagnostics do not replace that independent verdict.
+
+## Project Overview retry regression, 8 December 2026
+
+The Project Overview retry action now requests the saved-source resume for a provider-paused Review. This uses the original manifest, frozen requirements and standards, and any eligible validated batches. A cancelled Review or a Review blocked during source preparation still requests current sources. For a failed refresh attempt already in history, open the original paused Check and retry it there.
+
+The Project Overview and Review Activity suites passed 67 tests. The orchestrator and batch-cache suites passed 69 tests, including a resume with a missing current file and changed current requirements. The frontend production build and sidecar TypeScript check passed. The affected project's live Review was not rerun.

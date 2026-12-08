@@ -10,13 +10,13 @@ import {
   validateFindingEvidence,
   type CandidateSupportAuthority,
 } from '../../src/review/assessmentValidation.js';
-import { batchRequestIdentity, validateCachedBatch, type BatchCacheBasis } from '../../src/review/batchCacheValidation.js';
+import { batchRequestIdentity, providerPauseBasisFromJournal, validateCachedBatch, type BatchCacheBasis } from '../../src/review/batchCacheValidation.js';
 import { normalizeAndDeduplicateFindings, normalizeModelFindings } from '../../src/review/findings.js';
 import { STATIC_REVIEW_MODEL_POLICY_VERSION } from '../../src/review/orchestrator.js';
 import { withCitationEvidence } from '../../src/review/evidenceCandidates.js';
 import type { EvidenceArtifact } from '../../src/review/evidenceSufficiency.js';
 import type { ValidatedBatchCacheRecord } from '../../src/review/batchCheckpoint.js';
-import type { StaticModelRequest, StaticFindingInput } from '../../src/review/types.js';
+import type { ReviewAuditEvent, StaticModelRequest, StaticFindingInput } from '../../src/review/types.js';
 
 const ownerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const projectId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -78,6 +78,23 @@ function fixture() {
   return { artifact, evidence, baseMap, map, batch, generation, supportRecords, basis, record, options };
 }
 
+function providerPauseProof(sample: ReturnType<typeof fixture>): ReviewAuditEvent[] {
+  const features = sample.batch.features.map(feature => sample.basis.analysisMap.features.find(item => item.id === feature.id)!).filter(Boolean);
+  const batchId = sample.batch.id;
+  return [
+    { reviewId: originReviewId, projectId, event: 'review_analysis_batch_saved', detail: { batchId, features }, createdAt: '2026-10-28T00:00:01.000Z' },
+    { reviewId: originReviewId, projectId, event: 'review_candidate_support_saved', detail: { batchId,
+      validationVersion: ASSESSMENT_VALIDATION_VERSION,
+      candidates: sample.supportRecords.map(item => ({ candidateId: item.candidateId, claimBoundary: item.claimBoundary, disposition: item.disposition,
+        referenceCount: item.references.length, referenceIdentityHash: 'a'.repeat(64) })),
+      supportedCount: sample.supportRecords.length, contradictedCount: 0, insufficientCount: 0,
+    }, createdAt: '2026-10-28T00:00:02.000Z' },
+    { reviewId: originReviewId, projectId, event: 'review_assessment_batch_finished', detail: { batchId, worker: 1, outcome: 'verified' }, createdAt: '2026-10-28T00:00:03.000Z' },
+  ];
+}
+
+const pausedReview = { id: originReviewId, projectId, status: 'blocked', sourceManifestId: 'source-snapshot-1', progress: { stage: 'provider_paused' } };
+
 describe('validated batch cache identity and direct-parent proof', () => {
   it('accepts only when the current validators and direct parent retain the same supported evidence', () => {
     const sample = fixture();
@@ -101,6 +118,49 @@ describe('validated batch cache identity and direct-parent proof', () => {
       sourceLocator: { ...(finding.sourceLocator ?? {}), citationEvidence: { verification: 'needs_verification' } },
     })) };
     expect(() => validateCachedBatch(sample.record, { ...sample.options, basis: uncertainBasis })).toThrow('Cache finding superseded');
+  });
+
+  it('reuses a provider-paused checkpoint only with its exact journaled assessment, candidate set, and verified finish', () => {
+    const sample = fixture();
+    const basis = providerPauseBasisFromJournal(providerPauseProof(sample), pausedReview);
+    expect(basis).toMatchObject({ kind: 'provider_pause', reviewId: originReviewId, projectId });
+    expect(validateCachedBatch(sample.record, { ...sample.options, basis: basis!, allowedOrigins: new Set([originReviewId]) }))
+      .toMatchObject({ originReviewId, supportRecords: [{ candidateId: sample.supportRecords[0]!.candidateId, disposition: 'supported' }] });
+  });
+
+  it('rejects an interrupted, missing, mismatched, or non-paused provider proof as a cache hit', () => {
+    const sample = fixture();
+    const events = providerPauseProof(sample);
+    const missingSupport = providerPauseBasisFromJournal(events.filter(event => event.event !== 'review_candidate_support_saved'), pausedReview)!;
+    expect(() => validateCachedBatch(sample.record, { ...sample.options, basis: missingSupport, allowedOrigins: new Set([originReviewId]) }))
+      .toThrow('Cache provider-pause journal');
+
+    const interrupted = providerPauseProof(sample);
+    interrupted[2] = { ...interrupted[2]!, detail: { ...interrupted[2]!.detail, outcome: 'interrupted' } };
+    const interruptedBasis = providerPauseBasisFromJournal(interrupted, pausedReview)!;
+    expect(() => validateCachedBatch(sample.record, { ...sample.options, basis: interruptedBasis, allowedOrigins: new Set([originReviewId]) }))
+      .toThrow('Cache provider-pause journal');
+
+    const mismatchedCandidate = providerPauseProof(sample);
+    mismatchedCandidate[1] = { ...mismatchedCandidate[1]!, detail: { ...mismatchedCandidate[1]!.detail,
+      candidates: [{ candidateId: 'different-candidate', disposition: 'supported' }], supportedCount: 1 } };
+    const mismatchedBasis = providerPauseBasisFromJournal(mismatchedCandidate, pausedReview)!;
+    expect(() => validateCachedBatch(sample.record, { ...sample.options, basis: mismatchedBasis, allowedOrigins: new Set([originReviewId]) }))
+      .toThrow('Cache finding not journaled');
+    expect(providerPauseBasisFromJournal(events, { ...pausedReview, status: 'failed' })).toBeNull();
+    expect(providerPauseBasisFromJournal(events, { ...pausedReview, sourceManifestId: null })).toBeNull();
+  });
+
+  it('requires an explicit empty candidate proof before reusing a clean batch with no findings', () => {
+    const sample = fixture();
+    const events = providerPauseProof(sample);
+    events[1] = { ...events[1]!, detail: { ...events[1]!.detail, candidates: [], supportedCount: 0 } };
+    const basis = providerPauseBasisFromJournal(events, pausedReview)!;
+    const emptyRecord = { ...sample.record, generation: { ...(sample.record.generation as Record<string, unknown>), findings: [] }, supportRecords: [] };
+    expect(validateCachedBatch(emptyRecord, { ...sample.options, basis, allowedOrigins: new Set([originReviewId]) })).toMatchObject({ supportRecords: [] });
+    const missing = providerPauseBasisFromJournal(events.filter(event => event.event !== 'review_candidate_support_saved'), pausedReview)!;
+    expect(() => validateCachedBatch(emptyRecord, { ...sample.options, basis: missing, allowedOrigins: new Set([originReviewId]) }))
+      .toThrow('Cache provider-pause journal');
   });
 
   it('rejects an invalid source citation or a mutated semantic-support reference', () => {

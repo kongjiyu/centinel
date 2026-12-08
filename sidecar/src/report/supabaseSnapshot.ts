@@ -7,6 +7,7 @@ import type { DynamicRun } from '../dynamic/types.js';
 import type { Requirement, RequirementMapping } from '../staticDomainTypes.js';
 import type { ReviewDecisionRecord } from '../staticDomainTypes.js';
 import type { ReviewSourceManifest, ReviewTraceabilitySnapshot } from '../review/evidenceTypes.js';
+import type { EvidenceSufficiencyAssessment } from '../review/evidenceSufficiency.js';
 import type { ProjectAssessment } from '../staticDomainTypes.js';
 import { deriveRiskLevel, normalizeRiskPriority, RISK_POLICY_VERSION } from '../riskPolicy.js';
 import { calculateProjectRisk } from '../projectRisk.js';
@@ -566,6 +567,14 @@ export class SupabaseReportSnapshotSource implements ReportSnapshotSource {
     const source = await requireSingle(this.client, 'review_traceability_snapshots', query => query.select('*').eq('project_id', projectId).eq('review_session_id', reviewId).maybeSingle());
     if (!source) return null;
     return { sessionId: reviewId, projectId, status: text(source.status, 'unavailable') as ReviewTraceabilitySnapshot['status'], records: json(source.records, []), summary: traceabilitySummaryFromValue(source.summary), capturedAt: text(source.created_at), updatedAt: text(source.created_at) };
+  }
+
+  async getReviewEvidenceSufficiency(projectId: string, reviewId: string): Promise<EvidenceSufficiencyAssessment | null> {
+    await assertMember(this.client, this.userId, projectId);
+    const source = await requireSingle(this.client, 'review_evidence_assessments', query => query.select('assessment')
+      .eq('project_id', projectId).eq('review_session_id', reviewId).maybeSingle());
+    const assessment = json<EvidenceSufficiencyAssessment | null>(source?.assessment, null);
+    return Array.isArray(assessment?.gaps) ? assessment : null;
   }
 
   async getCurrentDecision(projectId: string, reviewId: string): Promise<ReviewDecisionRecord | null> {

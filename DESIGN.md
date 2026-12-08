@@ -57,7 +57,7 @@ Use these words in UI copy, navigation, documentation and accessibility labels.
 
 Rules for wording:
 
-- On the three main screens say **problem**, **code** and **browser**. The names Static, Dynamic, Review and Finding remain on older screens under Details until those screens migrate.
+- On the three main screens say **problem**, **code** and **browser**. Stored records keep their technical names. User-facing check actions use Code and Browser.
 - Never write "could not be tested", "unverified" or "not reproduced" on the main screens. A problem is described by the evidence it has.
 - Use sentence case for labels. The product name is always **Centinel**.
 - Do not use "QA node", "analysis channel", "agent thought", "autonomous validation" or similar internal terms.
@@ -106,18 +106,20 @@ Layout, top to bottom:
 
 1. **Header:** "Checking *project*", then a clock icon and the elapsed time in tabular numbers on the heading's baseline, and **Stop** at the right.
 2. **Stage strip:** Read the project → Start the app → Find and prove problems → Result. Finished stages show a check mark; the current stage is a dark ink pill with a turning loader; later stages are quiet, and Result has a flag.
-3. **Two columns** at 1100 px and wider; stacked below that, code first.
+3. **Full-width sections** in this order: Code review, Found in the code, then Proving in the browser. Show only sections that apply to the check.
 
-**Left column, "Found in the code":**
+**Code review:**
 
-- A line that names the file being read right now, in the technical face.
+- Up to three active Code Review workers. Use plain rows without borders or backgrounds. Put the worker and batch name on the left and the recorded file in the technical face at the right end of the same row. Put a blue dot directly before the file. Paths with more than three directories show `.../parent/file`, with the full path on hover. Allow long names and paths to wrap inside the row. Remove the row when its batch finishes. Show the current file or stage when no worker is active.
+
+**Found in the code:**
 - A list of problems, newest at the bottom, added the moment each one passes validation. A problem never appears before validation and never disappears afterwards.
 - Each problem shows its title, its location (`file:line`) and one status, drawn like an evidence mark (§5) with no filled background:
   - the **Code** mark (grey) once it is found,
   - a small dot and **Proving in browser N…** in that browser's lane colour while a browser works on it, then
   - the **Browser** mark (blue) when the browser test shows it.
 
-**Right column, "Proving in the browser":**
+**Proving in the browser:**
 
 - Up to four live browser tiles on a light, translucent stage (§8). Each tile looks like a real browser window: a bar with three dots, a globe and the address, and "Browser N" at the right; then the live picture with a Centinel-drawn cursor; then a one-line caption, with an icon, of the current action ("Clicking **Sign in**").
 - A tile that is proving a problem has a 2 px ring and a soft shadow in its lane colour, the same colour as that problem's status, so the eye connects the two. Other tiles have a plain border. Colour is never the only link: the status names the browser number and the tile shows the same number.
@@ -127,7 +129,6 @@ Layout, top to bottom:
 Rules:
 
 - Problems appear while the check runs. A long code review must never leave the screen unchanged for minutes; the current file line and elapsed time always move.
-- If only one kind of check runs, its column takes the full width.
 - If browser startup needs an install, Ask first and Auto show a questionnaire with the detected command, declared packages, a recommended answer, and an optional custom note. Bypass uses the detected recipe directly. A missing runtime or package manager can be set up manually and retried. The code review continues while browser startup waits or pauses. If browser startup fails, a combined check and its composer switch to Code only. A browser-only check stays paused with a manual retry action. When a combined check's browser lane is interrupted after startup, Retry browser tests starts a new browser run on the same check and preserves the code review.
 - A pause (for example the AI provider's limit) replaces the stage highlight with **Paused**, one sentence of explanation, and **Resume**. Nothing resumes by itself.
 - Leaving the screen does not stop the check. A compact progress item stays in the sidebar and returns here.
@@ -213,6 +214,8 @@ During active conversation work, the composer Send control becomes Stop Centinel
 
 Show Working for with the current recorded activity in each new agent turn. Each recorded Code Review or Browser Check starts a collapsible branch at its “Started” action. Its work message summarizes the activity recorded so far, followed by the detailed actions and Browser steps when available. A combined run has one branch for each mode. Collapse the timeline to Worked for after completion. Place activity above and outside the detail card, followed by the card and then the agent reply. Reveal icon-only Copy and Quote below Centinel responses and Copy below user messages on hover or keyboard focus, with touch access. Show the local 12-hour message time with AM or PM outside the message. Place user times at the trailing edge and agent times with the reply actions at the leading edge. Show a quote and compact attachment tiles for explicit Checks, Problems, documents, and Library entries above the message in the composer and sent turn. Use uploaded filenames in Library and offer those files in @ suggestions for explanations in any mode. A finished Browser or Code Review request shows its result card followed by a brief account of the saved outcome. Keep the scope prompt while approval is needed. A saved Problem keeps its original evidence component and current status. New execution Check cards open as a compact summary. Show Detail reveals the issue categories for the Check mode. The issue rows are static previews, and View opens their full evidence in the result panel. Use the user's requested perspective and Markdown that fits the answer. Module tables give logical product areas a readable column and keep affected files separate. Browser evidence tables keep status text intact and scroll within their wrapper when needed. Show saved screenshots on demand and use frozen excerpts for cited code.
 
+During a running Code Review, show the real completed/total batch count and one row for each active account worker, up to three, phrased “Worker 2 is reviewing <batch name>.” A batch counts as complete after its terminal batch event, including an unverified or interrupted outcome; this count does not mean the assessment was verified. The live finding preview includes only validated, non-provisional findings. Keep the count and worker rows in the Code Review activity branch.
+
 **Job:** let a person test and change a project by talking to Centinel, instead of filling in forms.
 
 Opening a project shows a conversation with Centinel, not tabs of settings. The user approved this direction on 13 November 2026.
@@ -222,7 +225,7 @@ Layout:
 1. **Header:** the project name, History, and **Run a full check** start inside the conversation card. The borderless, transparent header sticks to the top of the scrolling pane. The project name opens Sources in either position. Sources and the shared history and run toolbar use a blurred surface at 60% opacity. The run label is visible by default. Hover or keyboard focus moves the visible label to the active item. The Sources library lists repository and document groups. Opening a project with retained Google Drive sources and a disconnected Drive integration shows a dismissible attention dialog with a link to Connections. On narrow screens the toolbar can wrap below the project name.
 2. **The conversation**, newest at the bottom. It opens with one sentence about the latest check.
 3. **The message input** at the bottom, styled like the check input on Start, with the permission mode beside it (§4.5).
-4. **A side panel** (no title; accessible name "What Centinel knows"). Collapsed it is a 280 px column with the latest check only: the problem count, how many were proven in the browser, the Browser, Code and Not met numbers, every problem with its risk icon, and Open the full result. A two-corner button at its top right (corners out; corners in to return) expands it over the whole conversation area, titled with the project name, with Download report beside the button, and Retry the code review when the latest review stopped or Run a full check otherwise. Expanded it shows what the Review page shows, plus the browser's proof: the review's own summary (when saved); problems grouped as Proven in the browser, then the Review page's categories (Document, Security, Behavior, Human manual, System); and the latest full check's browser tests. Each problem starts as one title row with its risk; opening it shows its category and behavior, the saved code with the cited lines highlighted in yellow and labelled "Highlighted: where the problem is" (the Review page's source view; the panel does not use its green), the issue overview and what to do, or for browser proof what was expected, what the page showed, the labelled AI explanation and Run it again. Run it again closes the panel and puts the saved test in the message box ("Run “…” again"); the person sends it, or types how to change it. The review state sits beside the project name and four risk counts (Critical, High, Medium, Low) open the panel. A right column shows the review scope, duration, files reviewed and time, then requirements, sources, saved browser tests, how the app is tested and past checks. Requirements come only from the project's documents: requirements the model reads from a document are listed as Found in your documents with Keep and Drop, kept ones can be edited or removed, and with no document the panel says there are none. Sources can be added (documents, which are then read for requirements), synced (folder or GitHub), resumed when source search is paused, and removed after a confirm. A finished review is not held for approval, and problems are not decided by hand: the AI's own source-change comparison resolves them. Expanding grows the panel from its column in 220 ms with the standard easing while the conversation fades out; the expanded content fades in once after 180 ms; reduced motion switches instantly. While expanded the conversation cannot be reached; the button or Esc returns to it. Opening a project with a saved Check focuses its latest result. Closing the result reveals chat at the latest message. Below 960 px the panel sits above the conversation at full width and expands to replace it. Apart from managing sources and requirements, it only reads. To change a test, say it.
+4. **A side panel** (no title; accessible name "What Centinel knows"). Collapsed it is a 280 px column with the latest check only: the problem count, how many were proven in the browser, the Browser, Code and Not met numbers, every problem with its risk icon, and Open the full result. A two-corner button at its top right (corners out; corners in to return) expands it over the whole conversation area, titled with the project name, with Download report beside the button, and Retry the code review when the latest review stopped or Run a full check otherwise. Expanded it shows the saved review summary and Browser evidence. Problems are grouped as Proven in the browser and by Code category (Document, Security, Behavior, Human manual, System); and the latest full check's browser tests. Each problem starts as one title row with its risk; opening it shows its category and behavior, the saved code with the cited lines highlighted in yellow and labelled "Highlighted: where the problem is" (the Review page's source view; the panel does not use its green), the issue overview and what to do, or for browser proof what was expected, what the page showed, the labelled AI explanation and Run it again. Run it again closes the panel and puts the saved test in the message box ("Run “…” again"); the person sends it, or types how to change it. The review state sits beside the project name and four risk counts (Critical, High, Medium, Low) open the panel. A right column shows the review scope, duration, files reviewed and time, then requirements, sources, saved browser tests, how the app is tested and past checks. Requirements come only from the project's documents: requirements the model reads from a document are listed as Found in your documents with Keep and Drop, kept ones can be edited or removed, and with no document the panel says there are none. Sources can be added (documents, which are then read for requirements), synced (folder or GitHub), resumed when source search is paused, and removed after a confirm. A finished review is not held for approval, and problems are not decided by hand: the AI's own source-change comparison resolves them. Expanding grows the panel from its column in 220 ms with the standard easing while the conversation fades out; the expanded content fades in once after 180 ms; reduced motion switches instantly. While expanded the conversation cannot be reached; the button or Esc returns to it. Opening a project with a saved Check focuses its latest result. Closing the result reveals chat at the latest message. Below 960 px the panel sits above the conversation at full width and expands to replace it. Apart from managing sources and requirements, it only reads. To change a test, say it.
 
 Each compact check card shows the name and start time, with the check mode beneath them and the applicable mode and requirement figures below. Browser-only and Code-only checks show their respective mode count, including in the expanded result. Standalone Browser runs with saved tests show the Check card beside their conversation results and replay actions. **Unchecked**, **Export**, and **View** sit at the right of the title row. Their labels expand on hover or keyboard focus. **Unchecked** shows the listed coverage gaps and their count. **Export** saves a Markdown test report of the saved evidence that the developer of the tested app can act on: each problem with where it is, what was expected and what happened, the saved steps of its browser run and any suggested fix, then unclear tests, parts not checked, local set-up suggestions and a table of every test. **View** focuses that check in the expanded project side panel. The expanded panel also offers an action to open the dedicated Check screen.
 
@@ -297,7 +300,7 @@ Marks, the risk word and Live statuses are an icon or a dot plus a word. They ha
 - Use the operating system's window controls.
 - One sidebar, one level. **New Check** opens the check composer and stays fixed above the scrollable **Checks** and **Projects** lists. Search sits beneath New Check. The dialog opens from Search or Ctrl/Cmd+K, puts its input in the header, and shows Checks before Projects. It shares the @ menu’s ranking, shows up to eight items per list, and opens matching Help and Settings sections. The dialog uses a 75% surface with local blur and a light shadow. The page outside the dialog remains clear. Help and Settings sit beside the profile below the scroll area. The profile menu holds Switch account and Log out. Manage account lives in Settings under Account.
 - Checks and Projects use compact rows and each list collapses from its heading. The Projects heading also has an Add project action. Checks show a status icon at the right with an accessible outcome label. Projects show a folder and an ellipsis on the hovered or keyboard-focused row. Long check names, project names, and workspace paths fade at the trailing edge and pan once on hover or keyboard focus. The ellipsis opens project details and editing. Recent projects shows the five most recently updated projects. Show more reveals up to five additional projects.
-- Do not add a second navigation column or an icon rail beside it. Centinel has few destinations; everything else is under Details.
+- Do not add a second navigation column or an icon rail beside it. New Check, saved Checks, projects, Help and Settings cover the app’s primary navigation.
 - Each recent check shows the project name and, 4 px below it, its result in a few words with an icon (a warning triangle and "5 problems" in red; a check and "No problems"). Records are separated by more space than a name and its result.
 - A running check appears at the top of the recent list with a live state and returns to Live.
 - Opening a past check opens its Result.
@@ -306,7 +309,7 @@ Marks, the risk word and Live statuses are an icon or a dot plus a word. They ha
 
 The project row’s ellipsis shows a hover preview of its name, description, workspace, creation date, and source rows with import times. The fixed-height preview fades additional rows. Clicking opens the full information in a dialog. The entire divided footer is the Edit project action in both views. App-managed workspaces show “Workspace is not selected.”
 
-Details is the door to the full record and to the older screens: Requirements and traceability, Activity, Sources, Usage, Reports, approvals, and manual Review or Dynamic testing setup.
+Project and Check are the destinations for saved results, evidence and report exports. New Check and project conversation are the entry points for Code and Browser checks. Bookmarks to retired Review, Dynamic Testing, and their related record pages open the corresponding project or New Check.
 
 - The three main screens never require Details to understand the result.
 - Details opens in the context of the current check or project and offers a clear way back.
@@ -454,7 +457,7 @@ Choose the step by how closely two things are related. The closer the relationsh
 | An icon and its word; a title and its one-line detail | 4 | The Code mark; a project name and "5 problems" under it |
 | Items in the same group | 8 | Mode chips; the three action buttons in an opened problem; stacked problem cards on Live |
 | Parts of one component | 12–16 | Inside the check input; card padding; a row's top and bottom padding |
-| Different components on one screen | 24 | Stage strip to the two columns; number cards to the problem list; one group to the next |
+| Different components on one screen | 24 | Stage strip to the live sections, number cards to the problem list, one group to the next |
 | The edge of a screen's main content | 32–64 | Page gutters; space above the Start headline |
 
 - Inner spacing is never larger than outer spacing. Card padding (16) is smaller than the space between cards and their neighbours (24).
@@ -550,7 +553,7 @@ Motion has two jobs: to explain a change, and to show real work.
 **On Live, motion is evidence.** These are allowed because each one shows something that really happened:
 
 - the cursor gliding to the element the browser is about to use, a click ripple, a target outline and a masked typing caret;
-- a pulse on the one file being read now;
+- a file indicator dot briefly changes from blue to gray and back to blue once when its recorded batch or file starts. With reduced motion it stays blue;
 - a new problem entering the list once (fade and a short slide, 220 ms);
 - a problem's status changing from "Proving in browser N…" to the Browser mark.
 
@@ -580,9 +583,9 @@ Screens use shared primitives, not screen-specific copies.
 
 ## 11. Layout and breakpoints
 
-- **1440 × 900:** Live in two columns, up to two browser tiles per row.
+- **1440 × 900:** Live in stacked full-width sections, up to two browser tiles per row.
 - **1200 × 900:** the same, with narrower gutters.
-- **Below 1100 px:** Live stacks, code column first; one browser tile per row.
+- **Below 1100 px:** Live keeps the same section order with one browser tile per row.
 - **720 px and below:** single column, 16 px gutters, 44 px controls, dialogs become near-full-width sheets.
 
 Start and Result are single-column at every width. Narrow layouts keep every action.
@@ -632,7 +635,7 @@ This document describes the target. Built on 12–13 November 2026 (frontend onl
 | Latest check in the project side panel, with Download report | Built. Collapsed shows the latest check and its problems; expanding covers the conversation with the whole project (§4.4). The report includes the latest full browser check (each test, its checks and what the page showed) |
 | Saved tests in every check | Removed 25 Nov 2026 (user decision). Run again reruns a single test |
 | Conversation steps 2 and 3: settings by message (address, permissions), questions about results, deleting by message | Not built. A question gets a plain reply only when the AI cannot write a browser test for it |
-| Code review page under Details (redesigned 14 November by the team: issues in five categories, coverage table, live issues, per-issue feedback) | Kept under Details on the legacy guide. The Live screen reads the same run events (`review_assessment_batch_started` file and `assessmentPhase`), and Result titles use the same short title (`shortReviewIssueTitle`), so the two pages name the current file and each problem alike |
+| Review and Dynamic Testing pages | Retired. Check Live reads recorded work. Check Result and Project show saved findings and Browser evidence. |
 
 Migration rules:
 
@@ -678,6 +681,8 @@ Before accepting a screen:
 
 Decision log (user-approved unless noted):
 
+- 2026-12-08 (user request): Live Check uses plain worker rows with right-aligned file indicators, shortens paths deeper than three directories, and places confirmed Code problems and Browser tests in separate sections below (§4.2 and §9).
+- 2026-12-01 (user request): Use Centinel as the display name. Retire the legacy Review and Dynamic Testing pages and their entry points. Keep Code and Browser work in New Check, Check Result and project conversation.
 - 2026-11-26 (user decision): Open the latest saved Check on project entry. Show ten initial turns with scroll-to-load history, real progress, message Copy and Quote, and a fixed clarification card. Reuse saved results in chat and apply a light full-app blur to the two source pickers (§4.4).
 - 2026-11-26 (user correction): Show activity above the card, then the card and agent reply. Show inline response errors, 12-hour message times, and attachment tiles. Show uploaded filenames in the Library and @ picker (§4.4).
 - 2026-11-26 (user correction): Use consistent clickable rows in Sources and Library. Open saved files in the file viewer, local folders in the file manager, and connected destinations in the browser. Reveal the trailing open icon on hover and keyboard focus, with a visible affordance on touch (§4.4).
@@ -687,6 +692,7 @@ Decision log (user-approved unless noted):
 - 2026-11-27 (user request): The “Started” action is the disclosure for each Check branch. Show a brief work message grounded in recorded activity inside the branch (§4.4).
 - 2026-11-27 (user request): Use the original Problem card and show saved Check details directly in explanations. Keep stopped-run explanations, mark unchecked coverage, align reply tools at the bottom-left, and reveal full attachment text on hover or focus (§4.4).
 - 2026-11-27 (user request): Use one surface for each saved evidence card, animate the working indicator, and put Stop in the composer. Compare project scope with saved coverage in chat (§4.4).
+- 2026-12-01 (user decision): Run up to three Code Review workers per account. In conversation activity, show each active worker with its batch name, the real completed/total batch count, and only validated findings in the live preview (§4.4).
 
 - 2026-11-25 (user decision): Lead completed execution and explanation turns with their saved cards. Keep brief outcome messages below execution cards and answer the requested perspective below explanation cards (§4.4).
 

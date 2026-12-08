@@ -276,7 +276,7 @@ export function OnboardingWizard({ accountId, projects, aiSettings, onNavigate, 
       const run = await api.startDynamicRun(projectId, revision.id, runKey.current);
       update({ runId: run.id });
     } catch (cause) {
-      throw new Error(`The Review started, but the browser test could not start: ${userFacingError(cause, 'try it from Dynamic Testing.')}`);
+      throw new Error(`The Review started, but the browser test could not start: ${userFacingError(cause, 'try a Browser check from the project.')}`);
     }
   });
 
@@ -396,19 +396,18 @@ export function OnboardingWizard({ accountId, projects, aiSettings, onNavigate, 
           <ReportExportCard result={report} title="Sample Shop report ready" subject="Pre-release review" formatDate={formatDate} headingId="onboarding-report-title" />
           <div className="onboarding-actions">
             <button type="button" className="btn-primary" onClick={finish}>Finish</button>
-            {record.projectId && <button type="button" className="btn-secondary" onClick={() => { finish(); onNavigate({ name: 'project-detail', projectId: record.projectId! }); }}>Open project</button>}
+            {record.projectId && <button type="button" className="btn-secondary" onClick={() => { finish(); onNavigate({ name: 'project', projectId: record.projectId! }); }}>Open project</button>}
           </div>
         </>;
         return <>
           {reviewStopped
-            ? <p className="onboarding-status onboarding-status-warning" role="status">The Review stopped before it finished. Open it to see why and retry.</p>
+            ? <p className="onboarding-status onboarding-status-warning" role="status">The Review stopped before it finished. Open the project to see its status and retry.</p>
             : reviewFinished
               ? <p>The Review finished. Create the report to see what Centinel found, in plain language first and full detail after.</p>
               : <p className="onboarding-status" role="status"><Loader2 size={16} aria-hidden="true" className="onboarding-spinner" /> The Review is running. A project this size takes about four minutes; you can leave this page.</p>}
           <div className="onboarding-actions">
             {reviewFinished && <button type="button" className="btn-primary" disabled={working} onClick={() => void exportReport()}>{busy === 'report' ? 'Creating report…' : 'Create report'}</button>}
-            {record.projectId && record.reviewId && <button type="button" className="btn-secondary" onClick={() => onNavigate({ name: 'review-activity', projectId: record.projectId!, sessionId: record.reviewId!, reviewName: 'Pre-release review' })}>Open Review</button>}
-            {record.projectId && record.runId && <button type="button" className="btn-secondary" onClick={() => onNavigate({ name: 'dynamic-testing', projectId: record.projectId!, runId: record.runId })}>Open browser test</button>}
+            {record.projectId && <button type="button" className="btn-secondary" onClick={() => onNavigate({ name: 'project', projectId: record.projectId! })}>Open project</button>}
           </div>
         </>;
     }

@@ -27,7 +27,6 @@ import {
   type ProjectAction,
 } from '../hooks/useProjectSummaries';
 import type { AiProviderSetting, Project, Screen } from '../types';
-import { dynamicActivityScreen } from '../dynamic/runActivity';
 import './DashboardScreen.css';
 
 type Props = {
@@ -101,15 +100,8 @@ export function DashboardScreen({ projects, aiSettings, onNavigate, accountId, o
   const hasVisionSetting = isWorkflowProviderConfigured(aiSettings, 'vision') && codexUsable('vision');
   const needsInitialSetup = !hasTextSetting || !hasVisionSetting;
 
-  const openProjectFlow = (initialAction: 'static' | 'dynamic') => {
-    if (latestProject) {
-      onNavigate(initialAction === 'static'
-        ? { name: 'review-entry', projectId: latestProject.id }
-        : { name: 'project-detail', projectId: latestProject.id, initialAction });
-    } else {
-      onNavigate({ name: 'projects' });
-    }
-  };
+  const openProjectFlow = (mode: 'code' | 'browser') => onNavigate({ name: 'new-check',
+    draft: { projectId: latestProject?.id, focus: '', mode, documents: [] } });
 
   const recommendations: Recommendation[] = [];
   if (!latestProject) {
@@ -139,20 +131,20 @@ export function DashboardScreen({ projects, aiSettings, onNavigate, accountId, o
       id: 'review',
       title: 'Review current sources',
       summary: `Check consistency and traceability in ${latestProject.name}.`,
-      actionLabel: 'Open Review',
+      actionLabel: 'Open Code check',
       tone: 'static',
       Icon: Code2,
-      onClick: () => openProjectFlow('static'),
+      onClick: () => openProjectFlow('code'),
     });
 
     recommendations.push({
       id: 'dynamic',
       title: 'Verify a live workflow',
-      summary: `Run Dynamic Testing for ${latestProject.name}.`,
-      actionLabel: 'Start test',
+      summary: `Prepare a Browser check for ${latestProject.name}.`,
+      actionLabel: 'Open Browser check',
       tone: 'dynamic',
       Icon: MonitorPlay,
-      onClick: () => openProjectFlow('dynamic'),
+      onClick: () => openProjectFlow('browser'),
     });
 
     recommendations.push({
@@ -162,7 +154,7 @@ export function DashboardScreen({ projects, aiSettings, onNavigate, accountId, o
       actionLabel: 'Open project',
       tone: 'project',
       Icon: FolderOpen,
-      onClick: () => onNavigate({ name: 'project-detail', projectId: latestProject.id }),
+      onClick: () => onNavigate({ name: 'project', projectId: latestProject.id }),
     });
   }
 
@@ -170,17 +162,7 @@ export function DashboardScreen({ projects, aiSettings, onNavigate, accountId, o
     setRecommendationIndex(index => Math.min(index, Math.max(recommendations.length - 1, 0)));
   }, [recommendations.length]);
 
-  const openAction = (action: ProjectAction) => {
-    if (action.module === 'Dynamic Testing' && action.sessionId && action.action === 'Inspect') {
-      onNavigate(dynamicActivityScreen(action.project.id, { id: action.sessionId, runId: action.runId }));
-      return;
-    }
-    if (action.module === 'Review' && action.sessionId) {
-      onNavigate({ name: 'review-activity', projectId: action.project.id, sessionId: action.sessionId, reviewName: action.sessionName });
-      return;
-    }
-    onNavigate({ name: 'project-detail', projectId: action.project.id, initialStaticSessionId: action.sessionId });
-  };
+  const openAction = (action: ProjectAction) => onNavigate({ name: 'project', projectId: action.project.id });
 
   const recommendation = recommendations[recommendationIndex] ?? recommendations[0];
   const RecommendationIcon = recommendation.Icon;
@@ -226,7 +208,7 @@ export function DashboardScreen({ projects, aiSettings, onNavigate, accountId, o
                         <div className="action-required-context">
                           <strong>{action.project.name}</strong>
                           <span className="action-required-meta">
-                            <span>{action.module}</span>
+                          <span>{action.module === 'Dynamic Testing' ? 'Browser test' : 'Code review'}</span>
                             <span aria-hidden="true">·</span>
                             <time dateTime={action.updatedAt}>{formatActivityTime(action.updatedAt)}</time>
                           </span>
@@ -319,13 +301,13 @@ export function DashboardScreen({ projects, aiSettings, onNavigate, accountId, o
             >
               <span>Create project</span>
             </button>
-            <button type="button" className="quick-action quick-action-secondary" onClick={() => openProjectFlow('static')}>
+            <button type="button" className="quick-action quick-action-secondary" onClick={() => openProjectFlow('code')}>
               <FileCheck2 size={18} strokeWidth={1.8} aria-hidden="true" />
-              <span>Review</span>
+              <span>Code check</span>
             </button>
-            <button type="button" className="quick-action quick-action-secondary" onClick={() => openProjectFlow('dynamic')}>
+            <button type="button" className="quick-action quick-action-secondary" onClick={() => openProjectFlow('browser')}>
               <MonitorPlay size={18} strokeWidth={1.8} aria-hidden="true" />
-              <span>Dynamic Testing</span>
+              <span>Browser check</span>
             </button>
           </div>
         </div>

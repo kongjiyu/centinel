@@ -160,6 +160,7 @@ describe('plain-language report summary', () => {
     expect(markdown.slice(technicalAt)).toContain('**Project ID:** `p`');
     const pdf = await renderProjectReportPdf(report);
     expect(pdf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    expect(pdf.toString('latin1')).toContain('Centinel quality report - Demo App');
   });
 });
 

@@ -145,6 +145,56 @@ describe('validated batch cache in the Review orchestrator', () => {
     expect(retriedAttempts.some(attempt => attempt.stage === `model_analysis:${reusedBatchId}`)).toBe(false);
   });
 
+  it('resumes a provider-paused Review on its frozen manifest and opportunistically reuses only same-origin verified batches', async () => {
+    const harness = makeHarness();
+    const { finished: parent } = await runInitial(harness);
+    expect(parent).toMatchObject({ status: 'blocked', progress: { stage: 'provider_paused' } });
+    expect(parent.sourceManifestId).toEqual(expect.any(String));
+    const [saved] = harness.cache.records.values();
+    expect(saved?.originReviewId).toBe(parent.id);
+
+    harness.pauseAtCall.value = null;
+    const retry = await harness.runner.retry({ reviewId: parent.id, resumeProviderPause: true, idempotencyKey: 'resume-provider-pause' });
+    const resumed = await retry.completion;
+
+    expect(resumed).toMatchObject({ status: 'pending_approval', modelStatus: 'succeeded', sourceManifestId: parent.sourceManifestId,
+      lineage: { parentReviewId: parent.id, reusedSourceManifest: true } });
+    expect(harness.provider.analyze).toHaveBeenCalledTimes(5);
+    const reuseEvent = harness.repository.audits.find(event => event.reviewId === resumed.id && event.event === 'review_batch_cache_reused');
+    expect(reuseEvent?.detail).toMatchObject({ originReviewId: parent.id, reuseKind: 'provider_pause_resume' });
+    expect(harness.repository.attempts.filter(attempt => attempt.reviewId === resumed.id)).toHaveLength(2);
+  });
+
+  it('treats a provider-pause cache read failure as a miss and reruns the frozen batch', async () => {
+    const harness = makeHarness();
+    const { finished: parent } = await runInitial(harness);
+    harness.pauseAtCall.value = null;
+    harness.cache.load.mockRejectedValue(new Error('cache unavailable'));
+
+    const retry = await harness.runner.retry({ reviewId: parent.id, resumeProviderPause: true, idempotencyKey: 'resume-cache-unavailable' });
+    const resumed = await retry.completion;
+
+    expect(resumed).toMatchObject({ status: 'pending_approval', modelStatus: 'succeeded' });
+    expect(harness.provider.analyze).toHaveBeenCalledTimes(7);
+    expect(harness.repository.audits.some(event => event.reviewId === resumed.id && event.event === 'review_batch_cache_reused')).toBe(false);
+  });
+
+  it('rejects a provider-pause checkpoint whose cache origin no longer matches the paused Review', async () => {
+    const harness = makeHarness();
+    const { finished: parent } = await runInitial(harness);
+    const [saved] = harness.cache.records.values();
+    if (!saved) throw new Error('The clean first batch was not cached.');
+    saved.originReviewId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    harness.pauseAtCall.value = null;
+
+    const retry = await harness.runner.retry({ reviewId: parent.id, resumeProviderPause: true, idempotencyKey: 'resume-wrong-origin' });
+    const resumed = await retry.completion;
+
+    expect(resumed).toMatchObject({ status: 'pending_approval', modelStatus: 'succeeded' });
+    expect(harness.provider.analyze).toHaveBeenCalledTimes(7);
+    expect(harness.repository.audits.some(event => event.reviewId === resumed.id && event.event === 'review_batch_cache_rejected')).toBe(true);
+  });
+
   it('does not read or consume cache during an ordinary saved-source retry', async () => {
     const harness = makeHarness();
     const { finished: parent } = await runInitial(harness);

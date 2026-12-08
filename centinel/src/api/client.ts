@@ -716,7 +716,8 @@ export const api = {
     request<{ ok: boolean }>(`/projects/${projectId}/static-sessions/${sessionId}/cancel`, {
       method: 'POST',
     }),
-  retryStaticSession: (projectId: string, sessionId: string, data: { refreshSourceManifest?: boolean; idempotencyKey?: string; reuseValidatedBatches?: boolean } = {}) =>
+  retryStaticSession: (projectId: string, sessionId: string, data: { refreshSourceManifest?: boolean; idempotencyKey?: string;
+    reuseValidatedBatches?: boolean; resumeProviderPause?: boolean } = {}) =>
     request<StaticSession>(`/projects/${projectId}/static-sessions/${sessionId}/retry`, {
       method: 'POST',
       body: JSON.stringify(data),

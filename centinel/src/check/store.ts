@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { CheckRecord } from './types';
+import type { StaticSession } from '../types';
 
 /**
  * Device-local list of checks per account. It stores only IDs, names and the
@@ -53,6 +54,15 @@ export function getCheck(id: string): CheckRecord | undefined {
 export function saveCheck(check: CheckRecord) {
   const others = read().filter(item => item.id !== check.id);
   write([check, ...others].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+}
+
+export function rememberRetriedReview(review: StaticSession, projectName: string) {
+  if (read().some(check => check.projectId === review.projectId && check.reviewId === review.id)) return;
+  saveCheck({
+    id: `saved-review-${review.id}`, reviewId: review.id, projectId: review.projectId,
+    projectName, title: review.name, createdAt: review.createdAt, updatedAt: review.updatedAt,
+    mode: 'code', phase: 'running', documents: [], notes: [], focus: '',
+  });
 }
 
 export function updateCheck(id: string, patch: Partial<CheckRecord>) {

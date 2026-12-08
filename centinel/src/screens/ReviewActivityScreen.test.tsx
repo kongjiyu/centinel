@@ -2,12 +2,10 @@ import { save } from '@tauri-apps/api/dialog';
 import { writeTextFile } from '@tauri-apps/api/fs';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
-import { hashToScreen, resolveLegacyProjectRoute } from '../navigation/screenHash';
 import { ReviewActivityScreen } from './ReviewActivityScreen';
-import type { Artifact, Finding, Project, Requirement, ReviewDecisionRecord, ReviewModelUsage, ReviewSourceManifest, ReviewTraceabilitySnapshot, Screen, StaticSession } from '../types';
+import type { Artifact, Finding, Project, Requirement, ReviewDecisionRecord, ReviewModelUsage, ReviewSourceManifest, ReviewTraceabilitySnapshot, StaticSession } from '../types';
 
 vi.mock('@tauri-apps/api/dialog', () => ({ save: vi.fn() }));
 vi.mock('@tauri-apps/api/fs', () => ({ writeTextFile: vi.fn() }));
@@ -198,12 +196,13 @@ describe('ReviewActivityScreen', () => {
     expect(screen.queryByRole('region', { name: 'Review sources' })).not.toBeInTheDocument();
   });
 
-  it('shows a provider pause and an explicit manual resume without approval actions', async () => {
+  it('offers a provider pause resume on the original sources and keeps latest sources separate', async () => {
     const user = userEvent.setup();
     const paused = { ...baseSession, status: 'blocked' as const, modelStatus: 'partial' as const,
       progressJson: JSON.stringify({ stage: 'provider_paused', completedStages: ['freezing_sources', 'indexing_context', 'deterministic_analysis'], pauseCode: 'rate_limited' }),
       failureReason: 'Paused: the Model Provider rejected the request because of a rate limit. Remaining account allowance may still be available. Check provider access, then retry manually. No automatic retry will run.' };
     setup(paused);
+    vi.mocked(api.getReviewSourceManifest).mockResolvedValue(availableManifest(paused.id));
     render(<ReviewActivityScreen projectId={project.id} sessionId={paused.id} onNavigate={vi.fn()} />);
     expect((await screen.findAllByText('Paused', { exact: true })).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Resume review' })).toBeEnabled();
@@ -212,8 +211,32 @@ describe('ReviewActivityScreen', () => {
     expect(screen.queryByText('Completed', { exact: true })).not.toBeInTheDocument();
     expect(api.retryStaticSession).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Resume review' }));
-    expect(await screen.findByRole('dialog', { name: 'Retry review?' })).toHaveTextContent('latest available versions');
+    const dialog = await screen.findByRole('dialog', { name: 'Resume review?' });
+    expect(dialog).toHaveTextContent('Completed work is reused only when its saved evidence is valid');
+    expect(within(dialog).getByRole('button', { name: 'Resume with original sources' })).toBeEnabled();
+    expect(within(dialog).getByRole('button', { name: 'Retry with latest sources' })).toBeEnabled();
     expect(api.retryStaticSession).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Resume with original sources' }));
+    await waitFor(() => expect(api.retryStaticSession).toHaveBeenCalledWith(project.id, paused.id, {
+      refreshSourceManifest: false, resumeProviderPause: true, idempotencyKey: expect.any(String),
+    }));
+  });
+
+  it('keeps a latest-source retry available when the paused Review snapshot cannot be loaded', async () => {
+    const user = userEvent.setup();
+    const paused = { ...baseSession, status: 'blocked' as const, modelStatus: 'partial' as const,
+      progressJson: JSON.stringify({ stage: 'provider_paused', completedStages: ['freezing_sources'] }) };
+    setup(paused);
+    const onNavigate = vi.fn();
+    render(<ReviewActivityScreen projectId={project.id} sessionId={paused.id} onNavigate={onNavigate} />);
+    await user.click(await screen.findByRole('button', { name: 'Resume review' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Resume review?' });
+    expect(within(dialog).getByRole('button', { name: 'Resume with original sources' })).toBeDisabled();
+    await user.click(within(dialog).getByRole('button', { name: 'Retry with latest sources' }));
+    await waitFor(() => expect(api.retryStaticSession).toHaveBeenCalledWith(project.id, paused.id, {
+      refreshSourceManifest: true, resumeProviderPause: true, idempotencyKey: expect.any(String),
+    }));
+    expect(onNavigate).toHaveBeenCalledWith({ name: 'review-activity', projectId: project.id, sessionId: `${paused.id}-retry`, reviewName: paused.name });
   });
 
   it('renders the activity stages without a duplicate information rail while running', async () => {
@@ -572,35 +595,6 @@ describe('ReviewActivityScreen', () => {
     const missing = await screen.findByRole('region', { name: 'Finding detail unavailable' });
     expect(within(missing).getByRole('button', { name: 'Back to findings' })).toBeEnabled();
     expect(navigate).not.toHaveBeenCalled();
-  });
-
-  it('can leave a legacy finding link for Landing, Settings, and Project', async () => {
-    const link = `#/project-detail?projectId=${project.id}&findingsReviewId=${baseSession.id}&findingId=${finding.id}`;
-    const destinations = [
-      { label: 'Landing', route: { name: 'new-check' } },
-      { label: 'Settings', route: { name: 'settings' } },
-      { label: 'Project', route: { name: 'project', projectId: project.id } },
-    ] as const;
-    function Workspace() {
-      const [page, setPage] = useState<Screen>(() => hashToScreen(link)!);
-      return <>
-        {destinations.map(({ label, route }) => <button key={label} onClick={() => setPage(route)}>{label}</button>)}
-        <button onClick={() => setPage(hashToScreen(link)!)}>Reopen finding</button>
-        {page.name === 'review-finding'
-          ? <ReviewActivityScreen projectId={page.projectId} sessionId={page.sessionId} findingId={page.findingId}
-              onNavigate={target => setPage(resolveLegacyProjectRoute(target))} />
-          : <h1>{destinations.find(item => item.route.name === page.name)?.label}</h1>}
-      </>;
-    }
-    const user = userEvent.setup();
-    render(<Workspace />);
-    for (const { label } of destinations) {
-      await screen.findByRole('button', { name: 'Back to findings' });
-      await user.click(screen.getByRole('button', { name: label }));
-      expect(screen.getByRole('heading', { name: label })).toBeVisible();
-      expect(screen.queryByRole('button', { name: 'Back to findings' })).not.toBeInTheDocument();
-      await user.click(screen.getByRole('button', { name: 'Reopen finding' }));
-    }
   });
 
   it('saves a Review export as Markdown in the desktop app and respects save cancellation', async () => {

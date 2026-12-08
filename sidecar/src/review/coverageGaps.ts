@@ -15,7 +15,7 @@ import type { InvalidModelAssessmentError } from './assessmentValidation.js';
  * `modelStatus = 'partial'`, which every resolution and baseline path rejects.
  */
 
-export type ReviewUnverifiedReason = InvalidModelAssessmentError['reason'] | 'uncertain_citation' | 'model_timeout';
+export type ReviewUnverifiedReason = InvalidModelAssessmentError['reason'] | 'uncertain_citation' | 'model_timeout' | 'provider_paused' | 'cancelled';
 
 export type ReviewUnverifiedPart = {
   reason: ReviewUnverifiedReason;
@@ -38,6 +38,7 @@ const MAX_LABEL = 120;
 
 const REASONS = new Set<ReviewUnverifiedReason>([
   'response_shape', 'finding_shape', 'domain_coverage', 'source_evidence', 'semantic_support', 'uncertain_citation', 'model_timeout',
+  'provider_paused', 'cancelled',
 ]);
 
 function clip(value: string): string {
@@ -103,6 +104,8 @@ const REASON_TEXT: Record<ReviewUnverifiedReason, string> = {
   semantic_support: 'the conclusions could not be backed up with evidence from the code',
   uncertain_citation: 'some issues point to code that could not be matched exactly',
   model_timeout: 'the AI did not answer within the time limit',
+  provider_paused: 'the provider paused before this batch could be verified',
+  cancelled: 'the review stopped before this batch could be verified',
 };
 
 /** Plain-language description of one unverified part, e.g. for reports. */

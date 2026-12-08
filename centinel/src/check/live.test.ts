@@ -30,6 +30,62 @@ describe('review live view', () => {
     expect(view.problems).toHaveLength(1);
   });
 
+  it('shows the three active workers and previews only verified live findings', () => {
+    const batches = ['b1', 'b2', 'b3', 'b4'].map(id => ({ id, featureIds: [] }));
+    const view = reviewLiveView(review('running'), trace([
+      { reviewId: 'r1', event: 'review_batches_planned', detail: { batches }, createdAt: '' },
+      { reviewId: 'r1', event: 'review_assessment_batch_started', detail: { batchId: 'b1', worker: 1, batchName: 'Behavior · Orders', batchNumber: 1, batchCount: 4, filePath: 'src/orders.ts' }, createdAt: '' },
+      { reviewId: 'r1', event: 'review_assessment_batch_started', detail: { batchId: 'b2', worker: 2, batchName: 'Documents · Billing', batchNumber: 2, batchCount: 4, filePath: 'docs/billing.md' }, createdAt: '' },
+      { reviewId: 'r1', event: 'review_assessment_batch_started', detail: { batchId: 'b3', worker: 3, batchName: 'Source sweep · Config', batchNumber: 3, batchCount: 4 }, createdAt: '' },
+      { reviewId: 'r1', event: 'review_assessment_batch_started', detail: { batchId: 'b4', worker: 4, batchName: 'Extra worker', batchNumber: 4, batchCount: 4 }, createdAt: '' },
+      { reviewId: 'r1', event: 'review_assessment_batch_finished', detail: { batchId: 'b4', worker: 4, outcome: 'unverified' }, createdAt: '' },
+      { reviewId: 'r1', event: 'review_live_finding_titles', detail: { batchId: 'b1', provisional: true, titles: ['Model draft'] }, createdAt: '' },
+      { reviewId: 'r1', event: 'review_live_finding_titles', detail: { batchId: 'b2', issues: [{ title: 'Validated title', filePath: 'src/orders.ts', lineNumber: 18 }] }, createdAt: '' },
+    ]));
+    expect(view.workers).toEqual([
+      { worker: 1, batchId: 'b1', batchName: 'Behavior · Orders', batchNumber: 1, batchCount: 4, filePath: 'src/orders.ts' },
+      { worker: 2, batchId: 'b2', batchName: 'Documents · Billing', batchNumber: 2, batchCount: 4, filePath: 'docs/billing.md' },
+      { worker: 3, batchId: 'b3', batchName: 'Source sweep · Config', batchNumber: 3, batchCount: 4, filePath: null },
+    ]);
+    expect(view).toMatchObject({ batchesDone: 1, batchesTotal: 4, currentFiles: ['src/orders.ts', 'docs/billing.md'] });
+    expect(view.problems).toEqual([{ key: JSON.stringify(['Validated title', 'src/orders.ts:18']), title: 'Validated title', location: 'src/orders.ts:18' }]);
+  });
+
+  it('keeps a worker active through interim batch saves and handles a tied finish before its start', () => {
+    const events: ReviewHarnessTrace['events'] = [
+      { reviewId: 'r1', event: 'review_batches_planned', detail: { batches: [{ id: 'b1', featureIds: [] }] }, createdAt: '' },
+      { reviewId: 'r1', event: 'review_assessment_batch_started', detail: { batchId: 'b1', worker: 2, batchName: 'Behavior · Cart', batchCount: 1 }, createdAt: '' },
+      { reviewId: 'r1', event: 'review_analysis_batch_saved', detail: { batchId: 'b1', features: [] }, createdAt: '' },
+    ];
+    expect(reviewLiveView(review('running'), trace(events))).toMatchObject({ batchesDone: 0, workers: [{ worker: 2, batchName: 'Behavior · Cart' }] });
+
+    events.push({ reviewId: 'r1', event: 'review_assessment_batch_finished', detail: { batchId: 'b1', worker: 2, outcome: 'verified' }, createdAt: '' });
+    expect(reviewLiveView(review('running'), trace(events))).toMatchObject({ batchesDone: 1, workers: [] });
+
+    const tiedRows = [events[0], events[3], events[1]];
+    expect(reviewLiveView(review('running'), trace(tiedRows))).toMatchObject({ batchesDone: 1, workers: [] });
+  });
+
+  it('retracts conflicted candidate previews whether the conflict sorts before or after them', () => {
+    const conflict: ReviewHarnessTrace['events'][number] = {
+      reviewId: 'r1', event: 'review_candidate_support_conflict',
+      detail: { candidateId: 'candidate-current', priorCandidateId: 'candidate-prior' }, createdAt: '',
+    };
+    const preview: ReviewHarnessTrace['events'][number] = {
+      reviewId: 'r1', event: 'review_live_finding_titles',
+      detail: { issues: [
+        { key: 'candidate-current', title: 'Current claim', filePath: 'src/current.ts', lineNumber: 4 },
+        { key: 'candidate-prior', title: 'Prior claim', filePath: 'src/prior.ts', lineNumber: 8 },
+        { key: 'candidate-supported', title: 'Supported claim', filePath: 'src/supported.ts', lineNumber: 12 },
+      ] }, createdAt: '',
+    };
+    for (const events of [[conflict, preview], [preview, conflict]]) {
+      expect(reviewLiveView(review('running'), trace(events)).problems).toEqual([
+        { key: JSON.stringify(['Supported claim', 'src/supported.ts:12']), title: 'Supported claim', location: 'src/supported.ts:12' },
+      ]);
+    }
+  });
+
   it('shows no current file once the review has stopped running', () => {
     const view = reviewLiveView(review('completed', 'complete'), trace([
       { reviewId: 'r1', event: 'review_batches_planned', detail: { batches: [{ id: 'b1', featureIds: ['f1'] }] }, createdAt: '' },

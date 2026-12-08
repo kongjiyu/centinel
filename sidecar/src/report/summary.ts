@@ -273,7 +273,10 @@ export function summarizeReport(snapshot: ProjectReportSnapshot): ReportSummary 
     seriousIssues,
     riskCounts,
     codeReview,
-    unverifiedParts: (snapshot.latestReview?.session.coverage?.unverifiedParts ?? []).map(describeUnverifiedPart),
+    unverifiedParts: [
+      ...(snapshot.latestReview?.session.coverage?.unverifiedParts ?? []).map(describeUnverifiedPart),
+      ...(snapshot.latestReview?.session.attachmentCoverageWarnings ?? []),
+    ],
     browserTest,
     requirements,
     topIssues,

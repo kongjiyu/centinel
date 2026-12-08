@@ -16,6 +16,7 @@ import { isAssessmentHeld } from './assessmentHold.js';
 import type {
   ModelProviderSettings,
   StaticAnalysisModelProvider,
+  StaticModelRequest,
   StaticModelResult,
 } from './types.js';
 
@@ -151,7 +152,7 @@ export class ConfiguredTextModelProvider implements StaticAnalysisModelProvider 
     return this.resolve();
   }
 
-  async analyze(request: ModelRequest): Promise<StaticModelResult> {
+  async analyze(request: ModelRequest & Pick<StaticModelRequest, 'reviewWorker'>): Promise<StaticModelResult> {
     if (isAssessmentHeld(this.projectId)) {
       throw new ModelProviderError('AI assessment is paused in local configuration. Source imports and static checks can continue.', {
         code: 'assessment_paused', retryable: false,
@@ -167,7 +168,8 @@ export class ConfiguredTextModelProvider implements StaticAnalysisModelProvider 
       if (settings.apiFormat !== 'codex-app-server' || !settings.ownerId || !settings.model) {
         throw new ModelProviderError('Codex requires an authenticated user and selected model.', { code: 'invalid_configuration', retryable: false });
       }
-      const reply = await (this.codexBackend ?? getCodexBackend(settings.ownerId, settings.codexSlot)).generate({
+      const slot = request.reviewWorker === undefined ? settings.codexSlot : `review-worker-${request.reviewWorker}`;
+      const reply = await (this.codexBackend ?? getCodexBackend(settings.ownerId, slot)).generate({
         model: settings.model, systemPrompt: request.systemPrompt,
         prompt: request.repair ? `Return only JSON matching the requested schema and supplied evidence references.\n\n${request.prompt}` : request.prompt,
         imagePaths: request.imagePaths, signal: request.signal, outputSchema: request.outputSchema,
