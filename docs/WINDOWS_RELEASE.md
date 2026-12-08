@@ -1,6 +1,6 @@
 # Building the Windows release
 
-This builds the Windows installer for a Centinel version that is already on GitHub, for example **v0.3.1**. The macOS files for that version are built and published separately.
+This builds the Windows installer for a Centinel version that is already on GitHub, for example **v0.3.2**. The macOS files for that version are built and published separately.
 
 ## 1. One-time setup
 
@@ -18,7 +18,7 @@ Install these on a 64-bit Windows 10 or 11 PC:
 ```powershell
 git clone https://github.com/kongjiyu/centinel.git
 cd centinel
-git checkout v0.3.1
+git checkout v0.3.2
 pnpm install
 ```
 
@@ -34,34 +34,34 @@ pnpm build
 
 The first build takes a while because Rust compiles everything. When it ends, the installers are in:
 
-- `centinel\src-tauri\target\release\bundle\msi\Centinel_0.3.1_x64_en-US.msi`
-- `centinel\src-tauri\target\release\bundle\nsis\Centinel_0.3.1_x64-setup.exe` (if the NSIS bundle is produced)
+- `centinel\src-tauri\target\release\bundle\msi\Centinel_0.3.2_x64_en-US.msi`
+- `centinel\src-tauri\target\release\bundle\nsis\Centinel_0.3.2_x64-setup.exe` (if the NSIS bundle is produced)
 
 The build may end with an error saying a public key was found but no private key (`TAURI_PRIVATE_KEY`). That step only signs in-app updates, and it runs after the installers are written. Check that the files above exist, then carry on. Do not try to work around it with a new key: the app only trusts updates signed with the existing one.
 
-Next to the `.msi` you may also find `Centinel_0.3.1_x64_en-US.msi.zip`. Keep it: it is what installed apps download when they update.
+Next to the `.msi` you may also find `Centinel_0.3.2_x64_en-US.msi.zip`. Keep it: it is what installed apps download when they update.
 
 ## 4. Test before sending
 
 1. Install the `.msi` on your PC.
 2. Open Centinel. Windows shows **Windows protected your PC** because the installer is not code-signed. Click **More info**, then **Run anyway**.
 3. Sign in, open a project and run a check on `examples\sample-shop`.
-4. Confirm that **Settings → App Version** shows 0.3.1.
+4. Confirm that **Settings → App Version** shows 0.3.2.
 
 ## 5. Hand over the files
 
 Send Ji Yu these files from the bundle folder:
 
-- `Centinel_0.3.1_x64_en-US.msi`
-- `Centinel_0.3.1_x64_en-US.msi.zip`, if it was produced
-- `Centinel_0.3.1_x64-setup.exe`, if it was produced
+- `Centinel_0.3.2_x64_en-US.msi`
+- `Centinel_0.3.2_x64_en-US.msi.zip`, if it was produced
+- `Centinel_0.3.2_x64-setup.exe`, if it was produced
 
 Ji Yu signs the update archive on the release Mac, adds the Windows entry to `latest.json` and uploads everything to the GitHub release. The update signing key never leaves that Mac.
 
 If you have write access to the repository, you can upload the installers yourself instead:
 
 ```powershell
-gh release upload v0.3.1 "centinel\src-tauri\target\release\bundle\msi\Centinel_0.3.1_x64_en-US.msi"
+gh release upload v0.3.2 "centinel\src-tauri\target\release\bundle\msi\Centinel_0.3.2_x64_en-US.msi"
 ```
 
 Still send the `.msi.zip` to Ji Yu so that installed Windows apps can update themselves.
