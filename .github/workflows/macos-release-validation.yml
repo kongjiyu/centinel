@@ -1,0 +1,80 @@
+name: macOS release validation
+
+on:
+  push:
+    branches: [codex/macos-release-validation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            arch: x86_64
+            target: x86_64-apple-darwin
+    env:
+      SUPABASE_URL: https://placeholder.supabase.co
+      SUPABASE_ANON_KEY: placeholder-publishable-key
+      VITE_SUPABASE_URL: https://placeholder.supabase.co
+      VITE_SUPABASE_ANON_KEY: placeholder-publishable-key
+      VITE_SUPABASE_AUTH_REDIRECT_URL: centinel://auth/callback
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: centinel/src-tauri
+
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/bundle-sidecar.mjs --target ${{ matrix.target }}
+
+      - name: Build the validation app
+        working-directory: centinel
+        run: pnpm tauri build --bundles app --config '{"tauri":{"updater":{"active":false}}}'
+
+      - name: Verify the disk image, native app, and bundled service
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          mount="$(mktemp -d)"
+          app=centinel/src-tauri/target/release/bundle/macos/Centinel.app
+          output="$RUNNER_TEMP/Centinel-validation-${{ matrix.arch }}.dmg"
+          ditto "$app" "$stage/Centinel.app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname Centinel -srcfolder "$stage" -format UDZO "$output"
+          hdiutil verify "$output"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$output"
+          mounted_app="$mount/Centinel.app"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$mounted_app/Contents/Info.plist")
+          for binary in "$exe" centinel-node codex; do
+            test "$(lipo -archs "$mounted_app/Contents/MacOS/$binary")" = "${{ matrix.arch }}"
+          done
+          "$mounted_app/Contents/MacOS/codex" --version
+          open -n "$mounted_app"
+          for attempt in $(seq 1 60); do
+            if curl -fsS --max-time 2 http://localhost:37701/health; then
+              pgrep -f "^$mounted_app/Contents/MacOS/$exe$"
+              lsof -a -c centinel -iTCP:37701 -sTCP:LISTEN
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::The app did not start its bundled service."
+          exit 1
