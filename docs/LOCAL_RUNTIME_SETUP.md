@@ -1,7 +1,7 @@
 # Local Centinel runtime setup
 
-Verified: 13 October 2026. This worktree is connected to the existing **Centinel**
-Supabase project `xqktjoeuwyzgebsthxeh` in Singapore. No project was recreated.
+Verified: 13 October 2026 against the earlier hosted project `xqktjoeuwyzgebsthxeh`. Since release 0.3.3
+(8 December 2026) release builds use the hosted **Centinel** project `kdogirdkbwjnloafogdp` in Singapore.
 
 ## Local configuration
 

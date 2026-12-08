@@ -129,7 +129,7 @@ export async function startManagedServer(input: {
         PATH: [input.runtimeBinDirectory, process.env.PATH].filter(Boolean).join(path.delimiter),
         HOME: input.home, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG ?? 'en_US.UTF-8',
         CI: '1', BROWSER: 'none', NODE_ENV: 'development', FORCE_COLOR: '0',
-        COREPACK_ENABLE_NETWORK: '0', COREPACK_ENABLE_AUTO_PIN: '0', COREPACK_ENABLE_PROJECT_SPEC: '0',
+        COREPACK_ENABLE_NETWORK: '0', COREPACK_ENABLE_AUTO_PIN: '0', COREPACK_ENABLE_PROJECT_SPEC: '0', YARN_ENABLE_TELEMETRY: '0',
         npm_config_manage_package_manager_versions: 'false', npm_config_update_notifier: 'false',
         ...(!input.preservePortConfiguration ? { PORT: String(input.port) } : {}), HOST: '127.0.0.1',
         ...variables,

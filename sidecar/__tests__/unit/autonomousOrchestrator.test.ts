@@ -8,7 +8,7 @@ import { newAutoTestSession, presetFromEntry, runAutoTest, scanPaths, type AutoT
 import { handleAutoTestRoute, AutoTestRuntime } from '../../src/dynamic/autonomous/routes.js';
 import { MemoryAutoTestStore } from '../../src/dynamic/autonomous/store.js';
 import { vitestScript, type UnitSummary } from '../../src/dynamic/autonomous/unitTests.js';
-import { autoRepeatable, exploratoryTests } from '../../src/dynamic/autonomous/suite.js';
+import { autoRepeatable, exploratoryTests, memberPageBasis } from '../../src/dynamic/autonomous/suite.js';
 import type { RepoDigest } from '../../src/dynamic/autonomous/repoDigest.js';
 import { ModelProviderError } from '../../src/review/retry.js';
 
@@ -68,6 +68,143 @@ describe('Auto test planner validation', () => {
     expect(plan.dropped[0]?.reason).toMatch(/control or action was unavailable/);
   });
 
+  it('adds a discovered control that the steps name but the plan left out (DEF-12)', () => {
+    const named = validatePlan({ tests: [signInTest({ goal: 'Type WELCOME10 into the discount field (id "discount-code"), then click Sign in.' })] }, ctx);
+    expect(named.tests[0].controls).toContainEqual({ selector: '#discount-code', actions: ['type', 'click'] });
+    const literal = validatePlan({ tests: [signInTest({ goal: 'Type WELCOME10 into #discount-code.' })] }, ctx);
+    expect(literal.tests[0].controls.map(control => control.selector)).toContain('#discount-code');
+    const unnamed = validatePlan({ tests: [signInTest({ goal: 'Type a discount code.' })] }, ctx);
+    expect(unnamed.tests[0].controls.map(control => control.selector)).not.toContain('#discount-code');
+  });
+
+  it('adds a control the steps name by its unique visible label, and reads true on a checkbox as its checked state (DEF-12, DEF-14)', () => {
+    const withBoxes: DiscoveryResult = { ...discovery, controls: [...discovery.controls,
+      { selector: '#username', label: 'Username', actions: ['type'], kind: 'input', page: '/signup' },
+      { selector: 'input[name="remember"]', label: 'Remember me', actions: ['set_checked'], kind: 'checkbox', page: '/' },
+      { selector: '#a', label: 'Next', actions: ['click'], kind: 'button', page: '/' }, { selector: '#b', label: 'Next', actions: ['click'], kind: 'button', page: '/' }] };
+    const plan = validatePlan({ tests: [signInTest({
+      goal: 'Type testuser01 into the Username field, check the Remember me checkbox, then click the Next button.',
+      checks: [{ kind: 'field_value', description: 'Remembered', expected: 'true', selector: 'input[name="remember"]' }],
+    })] }, { ...ctx, discovery: withBoxes });
+    expect(plan.dropped).toEqual([]);
+    const selectors = plan.tests[0].controls.map(control => control.selector);
+    expect(selectors).toEqual(expect.arrayContaining(['#username', 'input[name="remember"]']));
+    expect(selectors).not.toContain('#a'); // "Next" names two controls, so neither is added
+    expect(plan.tests[0].mission.checks[0]).toMatchObject({ kind: 'field_checked', selector: 'input[name="remember"]', expected: true });
+  });
+
+  it('drops a test whose only check is that its start page opened, but keeps a url check after moving (alpha A-8)', () => {
+    const plan = validatePlan({ tests: [
+      signInTest({ name: 'Tournaments page', goal: 'Open the tournaments page.', startPath: '/tournaments', controls: [], checks: [{ kind: 'url', description: 'On tournaments', expected: '/tournaments/', selector: null }] }),
+      signInTest({ name: 'Sign in moves on', checks: [{ kind: 'url', description: 'Dashboard', expected: '/dashboard', selector: null }] }),
+      signInTest({ name: 'Start page with text', goal: 'Open the tournaments page.', startPath: '/tournaments', controls: [], checks: [
+        { kind: 'url', description: 'On tournaments', expected: '/tournaments', selector: null },
+        { kind: 'visible_text', description: 'Heading', expected: 'Tournaments', selector: null }] }),
+    ] }, { ...ctx, digest: digest({ routes: [...digest().routes, { path: '/tournaments', kind: 'page', file: 'src/routes.tsx', line: 3 }, { path: '/dashboard', kind: 'page', file: 'src/routes.tsx', line: 4 }] }) });
+    expect(plan.tests.map(test => test.name)).toEqual(['Sign in moves on', 'Start page with text']);
+    expect(plan.dropped).toContainEqual({ name: 'Tournaments page', reason: 'Its only check is that the start page opened, which says nothing about what the page shows.' });
+    expect(buildPlanPrompt({ appUrl: 'http://localhost:5000', digest: digest(), discovery })).toContain('the start page alone proves nothing');
+    expect(buildPlanPrompt({ appUrl: 'http://localhost:5000', digest: digest(), discovery })).toContain('check what the steps change');
+  });
+
+  it('marks controls hidden at load and drops a visibility check on one in a test that presses nothing', () => {
+    const withMenu: DiscoveryResult = { ...discovery, controls: [...discovery.controls, { selector: '#mobile-menu', label: 'Menu', actions: ['click'], kind: 'button', page: '/', hidden: true }] };
+    const plan = validatePlan({ tests: [
+      signInTest({ name: 'Menu button shows', goal: 'Open the home page.', controls: [], checks: [{ kind: 'element_visible', description: 'Menu', expected: '', selector: '#mobile-menu' }] }),
+      signInTest({ name: 'Menu opens', controls: [{ selector: '#mobile-menu', actions: ['click'] }], checks: [{ kind: 'element_visible', description: 'Menu', expected: '', selector: '#mobile-menu' }] }),
+    ] }, { ...ctx, discovery: withMenu });
+    expect(plan.tests.map(test => test.name)).toEqual([]);
+    expect(plan.dropped).toContainEqual({ name: 'Menu button shows', reason: 'No usable independent check.' });
+    expect(plan.dropped).toContainEqual({ name: 'Menu opens', reason: 'It needs a control that is not shown when the page loads, and nothing it may press first would show it.' });
+    const withLinks: DiscoveryResult = { ...withMenu, controls: [...withMenu.controls, { selector: '#brand', label: 'Brand', actions: ['click'], kind: 'Link', page: '/' }, { selector: '#more', label: 'More', actions: ['click'], kind: 'Button', page: '/' }] };
+    const visibleCheck = [{ kind: 'element_visible', description: 'Menu', expected: '', selector: '#mobile-menu' }, { kind: 'element_visible', description: 'Brand', expected: '', selector: '#brand' }];
+    const followed = validatePlan({ tests: [
+      signInTest({ name: 'After the brand link', controls: [{ selector: '#brand', actions: ['click'] }], checks: visibleCheck }),
+      signInTest({ name: 'After the More button', controls: [{ selector: '#more', actions: ['click'] }], checks: visibleCheck }),
+      signInTest({ name: 'Menu after the brand link', controls: [{ selector: '#mobile-menu', actions: ['click'] }, { selector: '#brand', actions: ['click'] }], checks: visibleCheck }),
+      signInTest({ name: 'Menu after More', controls: [{ selector: '#more', actions: ['click'] }, { selector: '#mobile-menu', actions: ['click'] }], checks: visibleCheck }),
+    ] }, { ...ctx, discovery: withLinks });
+    expect(followed.tests.map(test => test.mission.checks.map(check => check.selector))).toEqual([['#mobile-menu', '#brand'], ['#mobile-menu', '#brand']]);
+    expect(followed.tests.map(test => test.name)).toEqual(['After the More button', 'Menu after More']);
+    // Only the brand link is left to check, and it is visible from the start: that proves nothing about the steps.
+    expect(followed.dropped).toEqual([
+      { name: 'After the brand link', reason: 'Its checks already hold when the start page opens, so they say nothing about what its steps did.' },
+      { name: 'Menu after the brand link', reason: 'It needs a control that is not shown when the page loads, and nothing it may press first would show it.' },
+    ]);
+    expect(buildPlanPrompt({ appUrl: 'http://localhost:5000', digest: digest(), discovery: withMenu })).toContain('#mobile-menu: click — Menu (on /) [hidden]');
+    // A menu item opens another page, and a button seen only elsewhere cannot reveal it (alpha, 6 Dec 2026: three false
+    // problems expected a filter button hidden at desktop width after pressing the Tournaments menu item).
+    const withNav: DiscoveryResult = { ...withMenu, controls: [...withMenu.controls,
+      { selector: '#nav-tournaments', label: 'Tournaments', actions: ['click'], kind: 'Menu item', page: '/', pages: ['/'] },
+      { selector: '#other-page-button', label: 'Other', actions: ['click'], kind: 'Button', page: '/records', pages: ['/records'] }] };
+    const viaNav = validatePlan({ tests: [
+      signInTest({ name: 'Filter after menu item', controls: [{ selector: '#nav-tournaments', actions: ['click'] }], checks: visibleCheck }),
+      signInTest({ name: 'Filter after button elsewhere', controls: [{ selector: '#other-page-button', actions: ['click'] }], checks: visibleCheck }),
+    ] }, { ...ctx, discovery: withNav });
+    expect(viaNav.tests.flatMap(test => test.mission.checks.map(check => check.selector))).not.toContain('#mobile-menu');
+  });
+
+  it('removes an expected address the app does not have (alpha, 6 Dec 2026: /login on an app whose sign-in is a dialog)', () => {
+    const routes = [...digest().routes, { path: '/users/:id', kind: 'page' as const, file: 'src/routes.tsx', line: 5 }];
+    const plan = validatePlan({ tests: [
+      signInTest({ name: 'Login page opens', checks: [{ kind: 'url', description: 'Login page', expected: '/login', selector: null }] }),
+      signInTest({ name: 'Profile opens', checks: [{ kind: 'url', description: 'Profile', expected: '/users/42', selector: null }] }),
+      signInTest({ name: 'Orders with text', checks: [{ kind: 'url', description: 'Login page', expected: '/login', selector: null }, { kind: 'visible_text', description: 'Error', expected: 'Email or password is incorrect.', selector: null }] }),
+    ] }, { ...ctx, digest: digest({ routes }) });
+    expect(plan.tests.map(test => [test.name, test.mission.checks.map(check => check.kind)])).toEqual([['Profile opens', ['url']], ['Orders with text', ['visible_text']]]);
+    expect(plan.dropped).toContainEqual({ name: 'Login page opens', reason: 'No usable independent check.' });
+    const idle = validatePlan({ tests: [signInTest({ name: 'Click with nothing to click', controls: [] })] }, ctx);
+    expect(idle.dropped).toContainEqual({ name: 'Click with nothing to click', reason: 'It needs to press or type into controls, but none it may use were named.' });
+    // Without known routes every address is accepted.
+    const open = validatePlan({ tests: [signInTest({ name: 'Login page opens', checks: [{ kind: 'url', description: 'Login page', expected: '/login', selector: null }] })] }, { ...ctx, digest: digest({ routes: [] }), discovery: { ...discovery, pages: [] } });
+    expect(open.tests).toHaveLength(1);
+  });
+
+  it('starts a test where its controls were seen and tells the AI those pages (alpha, 6 Dec 2026)', () => {
+    const scanned: DiscoveryResult = {
+      controls: [
+        { selector: '#name_input', label: 'Name', actions: ['type'], kind: 'Text field', page: '/tournaments/create', pages: ['/tournaments/create'] },
+        { selector: '#brand', label: 'Brand', actions: ['click'], kind: 'Link', page: '/', pages: ['/', '/tournaments', '/tournaments/create'] },
+      ],
+      pages: ['/', '/tournaments', '/tournaments/create'].map(path => ({ url: `http://localhost:5000${path}`, finalUrl: `http://localhost:5000${path}`, controls: 1, redirected: false })),
+    };
+    const routes = [...digest().routes, { path: '/tournaments', kind: 'page' as const, file: 'src/routes.tsx', line: 2 }, { path: '/tournaments/create', kind: 'page' as const, file: 'src/routes.tsx', line: 3 }];
+    const plan = validatePlan({ tests: [
+      signInTest({ name: 'Filter by name', startPath: '/tournaments', controls: [{ selector: '#name_input', actions: ['type'] }], checks: [{ kind: 'field_value', description: 'Typed', expected: 'Cup', selector: '#name_input' }] }),
+      signInTest({ name: 'Brand from tournaments', startPath: '/tournaments', controls: [{ selector: '#brand', actions: ['click'] }], checks: [{ kind: 'url', description: 'Home', expected: '/', selector: null }] }),
+    ] }, { ...ctx, digest: digest({ routes }), discovery: scanned });
+    expect(plan.tests.map(test => test.startPath)).toEqual(['/tournaments/create', '/tournaments']);
+    const misplaced = validatePlan({ tests: [signInTest({ name: 'Tournaments list', startPath: '/', controls: [{ selector: '#brand', actions: ['click'] }], checks: [
+      { kind: 'url', description: 'List', expected: '/tournaments', selector: null }, { kind: 'element_visible', description: 'Filter', expected: '', selector: '#name_input' }] })] }, { ...ctx, digest: digest({ routes }), discovery: scanned });
+    expect(misplaced.tests[0].mission.checks.map(check => check.kind)).toEqual(['url']);
+    expect(buildPlanPrompt({ appUrl: 'http://localhost:5000', digest: digest(), discovery: scanned })).toContain('#brand: click — Brand (on /, /tournaments, /tournaments/create)');
+  });
+
+  it('checks that a button is visible instead of expecting its label as page text (DEF-16)', () => {
+    const withButton: DiscoveryResult = { ...discovery, controls: [...discovery.controls, { selector: 'button[data-test="signin-submit"]', label: 'Sign In', actions: ['click'], kind: 'button', page: '/signin' }] };
+    const plan = validatePlan({ tests: [signInTest({ checks: [
+      { kind: 'visible_text', description: 'Still on sign in', expected: 'Sign In', selector: null },
+      { kind: 'visible_text', description: 'Error', expected: 'Username or password is invalid', selector: null },
+    ] })] }, { ...ctx, discovery: withButton });
+    expect(plan.tests[0].mission.checks.map(check => check.kind)).toEqual(['element_visible', 'visible_text']);
+    expect(plan.tests[0].mission.checks[0]).toMatchObject({ selector: 'button[data-test="signin-submit"]' });
+    expect(buildPlanPrompt({ appUrl: 'http://localhost:5000', digest: digest(), discovery })).toContain('Check only what is on the page after the last step');
+    const focused = buildPlanPrompt({ appUrl: 'http://localhost:5000', digest: digest(), discovery, focus: 'Browse tournaments.' });
+    expect(focused).toContain('focus on, in their own words: """Browse tournaments."""');
+    expect(focused).toContain('Plan up to');
+    expect(buildPlanPrompt({ appUrl: 'http://localhost:5000', digest: digest(), discovery })).not.toContain('focus on');
+  });
+
+  it('drops a test that compares two moments, because checks see only the final page (DEF-18)', () => {
+    const plan = validatePlan({ tests: [
+      signInTest({ name: 'Compare errors', goal: '1. Type a wrong email. 2. Click Sign in. 3. Record the error message. 4. Type a wrong password. 5. Compare the error message with the one from step 3.' }),
+      signInTest({ name: 'One outcome', goal: 'Type nobody@example.com and wrong-password, then click Sign in.' }),
+    ] }, ctx);
+    expect(plan.tests.map(test => test.name)).toEqual(['One outcome']);
+    expect(plan.dropped).toEqual([{ name: 'Compare errors', reason: expect.stringMatching(/only the final page/) }]);
+    expect(buildPlanPrompt({ appUrl: 'http://localhost:5000', digest: digest(), discovery })).toContain('Never write a test that compares two moments');
+  });
+
   it('turns relative URL checks into app URLs and never trusts missing plans', () => {
     const plan = validatePlan({ tests: [signInTest({ checks: [{ kind: 'url', description: 'Lands on orders', expected: '/orders', selector: null }] })] }, ctx);
     expect(plan.tests[0].mission.checks[0]).toMatchObject({ kind: 'url', expected: 'http://localhost:5000/orders' });
@@ -125,6 +262,59 @@ describe('Auto test orchestrator', () => {
     expect(result.tests.map(test => test.state)).toEqual(['blocked', 'not_tested']);
     expect(result.tests[0].firstAttempt).toBeUndefined();
     expect(fake.runs.size).toBe(1);
+  });
+  it('allows the started app\'s other local ports, such as its API, as localhost origins', async () => {
+    const fake = fakes({ tests: 1, verdicts: ['passed'] });
+    const origins: string[][] = [];
+    const save = fake.deps.saveEnvironment;
+    fake.deps.saveEnvironment = async (value, id) => { origins.push(value.allowedOrigins); return save(value, id); };
+    fake.deps.appPorts = async app => [app.server.port, 7101];
+    const result = await runAutoTest(newAutoTestSession({ id: 'a'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), fake.deps, new AbortController().signal);
+    expect(result.stage).toBe('completed');
+    expect(origins[0]).toEqual(['http://localhost:6000', 'http://localhost:7101', 'http://127.0.0.1:7101']);
+  });
+  it('keeps allowing a port the app opened earlier after a restart, before its API listens again', async () => {
+    const fake = fakes({ tests: 2, verdicts: ['passed'] });
+    const origins: string[][] = [];
+    const save = fake.deps.saveEnvironment;
+    fake.deps.saveEnvironment = async (value, id) => { origins.push(value.allowedOrigins); return save(value, id); };
+    let calls = 0;
+    fake.deps.appPorts = async app => (++calls === 1 ? [app.server.port, 7101] : [app.server.port]);
+    await runAutoTest(newAutoTestSession({ id: 'a'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), fake.deps, new AbortController().signal);
+    expect(origins).toHaveLength(2);
+    expect(origins[1]).toContain('http://localhost:7101');
+  });
+  it('asks the model once more after an empty plan answer, and stops after a second one', async () => {
+    const fake = fakes({ tests: 1, verdicts: ['passed'] });
+    const generate = fake.deps.generate;
+    let calls = 0;
+    const empty = () => new ModelProviderError('Model returned an empty structured response', { code: 'malformed_response', malformed: true, retryable: true });
+    fake.deps.generate = async input => { calls++; if (calls === 1) throw empty(); return generate(input); };
+    const ok = await runAutoTest(newAutoTestSession({ id: 'a'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), fake.deps, new AbortController().signal);
+    expect(calls).toBe(2);
+    expect(ok.stage).toBe('completed');
+    const again = fakes({ tests: 1, verdicts: ['passed'] });
+    let tries = 0;
+    again.deps.generate = async () => { tries++; throw empty(); };
+    const failed = await runAutoTest(newAutoTestSession({ id: 'b'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), again.deps, new AbortController().signal);
+    expect(tries).toBe(2);
+    expect(failed.stage).toBe('failed');
+  });
+  it('does not ask again after a capacity stop while planning', async () => {
+    const fake = fakes({ tests: 1, verdicts: ['passed'] });
+    let tries = 0;
+    fake.deps.generate = async () => { tries++; throw new ModelProviderError('Capacity unavailable', { code: 'quota_exhausted', retryable: false }); };
+    await runAutoTest(newAutoTestSession({ id: 'c'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), fake.deps, new AbortController().signal);
+    expect(tries).toBe(1);
+  });
+  it('keeps only the app\'s own origin when its ports cannot be read', async () => {
+    const fake = fakes({ tests: 1, verdicts: ['passed'] });
+    const origins: string[][] = [];
+    const save = fake.deps.saveEnvironment;
+    fake.deps.saveEnvironment = async (value, id) => { origins.push(value.allowedOrigins); return save(value, id); };
+    fake.deps.appPorts = async () => { throw new Error('lsof unavailable'); };
+    await runAutoTest(newAutoTestSession({ id: 'a'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), fake.deps, new AbortController().signal);
+    expect(origins[0]).toEqual(['http://localhost:6000']);
   });
   it('bounds cancellation recovery and admits no later tests when a child cannot confirm stopping', async () => {
     const fake = fakes({ persistence: true });
@@ -253,6 +443,42 @@ describe('Auto test routes', () => {
       expect(await route('POST', `${url}/startup-answer`, { questionId: question.id, choice: 'install' }, deps)).toMatchObject({ status: 409 });
       await vi.waitFor(() => expect(installed).toHaveBeenCalledOnce());
     } finally { await runtime.stopAll(); }
+  });
+
+  it('lets a newer check by the same person replace one still waiting for the install answer, but not another member (alpha A-5)', async () => {
+    const store = new MemoryAutoTestStore();
+    const runtime = new AutoTestRuntime();
+    const fake = fakes({ tests: 1 });
+    fake.deps.launch = async input => { await input.approveInstall?.({ command: 'npm ci', packages: ['vite'], packageCount: 1 }); throw new LaunchError('install_declined', 'Installation paused'); };
+    const root = `/projects/${PROJECT}/dynamic/autonomous`;
+    const deps = { store, runtime, createDeps: async () => ({ ...fake.deps, save: (session: AutoTestSession) => store.save(session) }) };
+    try {
+      const first = await route('POST', root, { startupPermission: 'ask', lanes: 1 }, deps) as { body: AutoTestSession };
+      await vi.waitFor(async () => expect((await route('GET', `${root}/${first.body.id}`, {}, deps) as { body: AutoTestSession }).body.startupQuestion).toBeTruthy());
+      expect(await route('POST', root, { startupPermission: 'ask', lanes: 1 }, { ...deps, ownerId: 'other' })).toMatchObject({ status: 409 });
+      expect(await route('POST', root, { focus: '   ' }, deps)).toMatchObject({ status: 400 });
+      expect(runtime.isActive(first.body.id)).toBe(true);
+      const second = await route('POST', root, { startupPermission: 'ask', lanes: 1 }, deps) as { status: number; body: AutoTestSession };
+      expect(second.status).toBe(202);
+      expect(runtime.isActive(first.body.id)).toBe(false);
+      await vi.waitFor(async () => expect((await route('GET', `${root}/${second.body.id}`, {}, deps) as { body: AutoTestSession }).body.startupQuestion).toBeTruthy());
+    } finally { await runtime.stopAll(); }
+  });
+
+  it('keeps the fixed tests for a full check with a test focus, but not for a typed request (6 Dec 2026)', async () => {
+    const root = `/projects/${PROJECT}/dynamic/autonomous`;
+    const runtime = new AutoTestRuntime();
+    try {
+      const focused = await route('POST', root, { focus: ' Browse tournaments and sign in. ', lanes: 1 }, { runtime }) as { body: AutoTestSession };
+      expect(focused.body).toMatchObject({ focus: 'Browse tournaments and sign in.', suite: { smoke: true, exploratory: true, usability: true } });
+      expect(focused.body.request).toBeUndefined();
+      await runtime.stopAll();
+      const typed = await route('POST', root, { request: 'Check sign-in.', lanes: 1 }, { runtime }) as { body: AutoTestSession };
+      expect(typed.body.suite).toBeUndefined();
+      expect(typed.body.focus).toBeUndefined();
+    } finally { await runtime.stopAll(); }
+    expect(await route('POST', root, { focus: 'a', request: 'b' })).toMatchObject({ status: 400 });
+    expect(await route('POST', root, { focus: '   ' })).toMatchObject({ status: 400 });
   });
 
   it('rejects non-members before anything else, including the live stream', async () => {
@@ -479,6 +705,38 @@ describe('Full check fixed tests (smoke, exploratory, usability)', () => {
     expect(session.summary?.limitations.join(' ')).toMatch(/Exploration is bounded/);
   });
 
+  it('adds a signed-out access test that fails a member page showing a form without a sign-in message', async () => {
+    const result = scanned();
+    result.pages = [
+      { url: 'http://localhost:6000/', finalUrl: 'http://localhost:6000/', controls: 4, redirected: false, health: healthy, access: { fields: 0, fieldNames: [], signInPrompt: false } },
+      { url: 'http://localhost:6000/tournaments/create', finalUrl: 'http://localhost:6000/tournaments/create', controls: 3, redirected: false, health: healthy, access: { fields: 3, fieldNames: ['Name', 'Venue', 'Fee'], signInPrompt: false } },
+      { url: 'http://localhost:6000/notifications', finalUrl: 'http://localhost:6000/notifications', controls: 0, redirected: false, health: healthy, access: { fields: 0, fieldNames: [], signInPrompt: true } },
+      { url: 'http://localhost:6000/admin/users', finalUrl: 'http://localhost:6000/', controls: 0, redirected: true, health: healthy, access: { fields: 0, fieldNames: [], signInPrompt: false } },
+    ];
+    const { fake } = withSuite(result);
+    const session = await runAutoTest(newAutoTestSession({ id: '6'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1 }), fake.deps, new AbortController().signal);
+    const access = session.tests.find(test => test.kind === 'access')!;
+    expect(session.tests.slice(0, 2).map(test => test.kind)).toEqual(['smoke', 'access']);
+    expect(access).toMatchObject({ name: 'Signed-out visitors cannot open member pages', state: 'failed', reason: '1 of 3 pages showed a form to a signed-out visitor.' });
+    expect(access.access?.pages.map(page => [page.path, page.outcome, page.ok])).toEqual([
+      ['/tournaments/create', 'form_shown', false], ['/notifications', 'sign_in_prompt', true], ['/admin/users', 'redirected', true],
+    ]);
+    expect(access.access?.pages[0]).toMatchObject({ basis: 'the address contains “create”', fieldNames: ['Name', 'Venue', 'Fee'] });
+    expect(access.runId).toBeUndefined();
+    expect(presetFromEntry(access)).toBeNull();
+    expect(session.summary?.limitations.join(' ')).toMatch(/judges which pages are for signed-in users from their address only/);
+  });
+
+  it('adds no access test when no scanned address looks like a page for signed-in users', async () => {
+    const result = scanned();
+    result.pages = [{ url: 'http://localhost:6000/', finalUrl: 'http://localhost:6000/', controls: 4, redirected: false, health: healthy, access: { fields: 2, fieldNames: ['Email'], signInPrompt: false } }];
+    const { fake } = withSuite(result);
+    const session = await runAutoTest(newAutoTestSession({ id: '7'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1 }), fake.deps, new AbortController().signal);
+    expect(session.tests.some(test => test.kind === 'access')).toBe(false);
+    expect(['/', '/register', '/records', '/tournaments', '/forgot-password'].map(memberPageBasis)).toEqual([null, null, null, null, null]);
+    expect(['/admin/carousel', '/admin/developer-setting', '/my-profile', '/account', '/tournaments/42/edit'].map(path => !!memberPageBasis(path))).toEqual([true, true, true, true, true]);
+  });
+
   it('lets the exploration click only safe controls', async () => {
     const { fake } = withSuite(scanned());
     const policies: unknown[] = [];
@@ -579,11 +837,24 @@ describe('Covering more of the app (19 Nov 2026)', () => {
     expect(twice.runs.size).toBe(2);
   });
 
+  it('starts exploration where most of its controls are, preferring the home page on a tie', () => {
+    const controls = [
+      { selector: '#brand', label: 'Brand', actions: ['click'], kind: 'Link', page: '/', pages: ['/', '/admin/create'] },
+      { selector: '#records', label: 'Records', actions: ['click'], kind: 'Link', page: '/', pages: ['/', '/admin/create'] },
+      { selector: '#pick-date', label: 'Pick date', actions: ['click'], kind: 'Button', page: '/admin/create', pages: ['/admin/create'] },
+    ] as DiscoveryResult['controls'];
+    expect(exploratoryTests({ appUrl: 'http://localhost:5000', projectId: PROJECT, discovery: { controls, pages: [] } })[0].startPath).toBe('/admin/create');
+    const tie = controls.map(control => control.selector === '#pick-date' ? { ...control, pages: ['/admin/create', '/'] } : control);
+    expect(exploratoryTests({ appUrl: 'http://localhost:5000', projectId: PROJECT, discovery: { controls: tie, pages: [] } })[0].startPath).toBe('/');
+  });
+
   it('splits the buttons across up to three explorations that share the navigation links', () => {
     const controls = [
       { selector: 'a[href="/orders"]', label: 'Orders', actions: ['click'], kind: 'Link', page: '/' },
       ...Array.from({ length: 9 }, (_, index) => ({ selector: `#b${index}`, label: `Add ${index}`, actions: ['click'], kind: 'Button', page: '/' })),
       { selector: '#checkout', label: 'Place order', actions: ['click'], kind: 'Button', page: '/' },
+      { selector: '#google', label: 'Continue with Google', actions: ['click'], kind: 'Button', page: '/' },
+      { selector: '#mobile-menu', label: 'Open navigation', actions: ['click'], kind: 'Button', page: '/', hidden: true },
     ] as DiscoveryResult['controls'];
     const runs = exploratoryTests({ appUrl: 'http://localhost:5000', projectId: PROJECT, discovery: { controls, pages: [] } });
     expect(runs.map(run => run.name)).toEqual(['Explore the app (1 of 3)', 'Explore the app (2 of 3)', 'Explore the app (3 of 3)']);
@@ -591,7 +862,29 @@ describe('Covering more of the app (19 Nov 2026)', () => {
     expect(buttons).toEqual([['#b0', '#b1', '#b2'], ['#b3', '#b4', '#b5'], ['#b6', '#b7', '#b8']]);
     expect(runs.every(run => run.controls.some(control => control.selector === 'a[href="/orders"]'))).toBe(true);
     expect(JSON.stringify(runs)).not.toContain('#checkout');
+    expect(JSON.stringify(runs)).not.toContain('#mobile-menu');
+    expect(JSON.stringify(runs)).not.toContain('#google');
     expect(runs.every(run => run.mission.mode === 'exploratory' && !run.goal.includes('Add 0'))).toBe(true);
+  });
+
+  it('counts a confirmed failure on expected text the repository never contains as unclear (alpha, 6 Dec 2026)', async () => {
+    const run = async (grounded: boolean) => {
+      const fake = fakes({ verdicts: ['failed'], tests: 1 });
+      let checkId = 'c';
+      const save = fake.deps.save;
+      fake.deps.save = async session => { checkId = session.tests[0]?.checks[0]?.id ?? checkId; await save(session); };
+      const getRun = fake.deps.getRun;
+      fake.deps.getRun = async id => { const result = await getRun(id); return { ...result, checks: (result.checks ?? []).map(check => ({ ...check, checkId })) }; };
+      const asked: string[][] = [];
+      fake.deps.groundText = async (_folder, texts) => { asked.push(texts); return texts.map(() => grounded); };
+      const session = await runAutoTest(newAutoTestSession({ id: (grounded ? 'c1' : 'c2').repeat(18), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), fake.deps, new AbortController().signal);
+      return { test: session.tests[0], asked };
+    };
+    const invented = await run(false);
+    expect(invented.test.state).toBe('uncertain');
+    expect(invented.test.reason).toContain('does not appear in the app\'s code or requirements');
+    expect(invented.asked[0]).toEqual(['Email or password is incorrect.']);
+    expect((await run(true)).test.state).toBe('failed');
   });
 
   it('confirms a failure with a second run; one failure and one pass is unclear, not a problem', async () => {
@@ -607,6 +900,18 @@ describe('Covering more of the app (19 Nov 2026)', () => {
     const lost = fakes({ verdicts: ['failed', 'blocked'], tests: 1 });
     const kept = await runAutoTest(newAutoTestSession({ id: 'b3'.repeat(18), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), lost.deps, new AbortController().signal);
     expect(kept.tests[0]).toMatchObject({ state: 'failed', runId: 'run-1' });
+  });
+
+  it('confirms a failure that followed a run that could not finish (DEF-6)', async () => {
+    const fake = fakes({ verdicts: ['blocked', 'failed', 'passed'], tests: 1 });
+    const session = await runAutoTest(newAutoTestSession({ id: 'b4'.repeat(18), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), fake.deps, new AbortController().signal);
+    const [entry] = session.tests;
+    expect(entry).toMatchObject({ state: 'uncertain', runId: 'run-3', blockedAttempt: { state: 'blocked', runId: 'run-1' }, firstAttempt: { state: 'failed', runId: 'run-2' } });
+    expect([...fake.runs.values()].map(run => run.idempotencyKey)).toEqual([`autotest:b4b4b4b4:${entry.id}`, `autotest:b4b4b4b4:${entry.id}:retry`, `autotest:b4b4b4b4:${entry.id}:confirm`]);
+    const real = fakes({ verdicts: ['blocked', 'failed', 'failed'], tests: 1 });
+    const confirmed = await runAutoTest(newAutoTestSession({ id: 'b5'.repeat(18), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), real.deps, new AbortController().signal);
+    expect(confirmed.tests[0]).toMatchObject({ state: 'failed', runId: 'run-3' });
+    expect(real.runs.size).toBe(3);
   });
 
   it('asks the plan for text the page can show and exact click counts', () => {

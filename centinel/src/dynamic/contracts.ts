@@ -362,9 +362,12 @@ export type DiscoveredControl = {
   actions: InteractionAction[];
   kind: string;
   page?: string;
+  pages?: string[];
+  hidden?: boolean;
 };
-export type PageHealth = { status: number | null; pageErrors: number; consoleErrors: number; serverErrors: number; messages: string[] };
-export type DiscoveryPage = { url: string; finalUrl: string; controls: number; redirected: boolean; health?: PageHealth };
+export type PageHealth = { status: number | null; pageErrors: number; consoleErrors: number; serverErrors: number; messages: string[]; blockedRemote?: number; blockedNetworkErrors?: number };
+export type PageAccess = { fields: number; fieldNames: string[]; signInPrompt: boolean };
+export type DiscoveryPage = { url: string; finalUrl: string; controls: number; redirected: boolean; health?: PageHealth; access?: PageAccess };
 export type DiscoveryResult = { controls: DiscoveredControl[]; pages: DiscoveryPage[] };
 
 // sidecar riskPolicy.ts

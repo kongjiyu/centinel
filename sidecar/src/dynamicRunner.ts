@@ -1,4 +1,18 @@
 import {collectUsabilitySuggestions} from './dynamic/usability/suggestions.js';
+/** Resource types a page can miss without changing what the test checks; see DEF-10. */
+/** Waits up to 2.5 s for the page to load and its network to go quiet. */
+export async function settlePage(page: { waitForLoadState(state: 'load' | 'networkidle', options: { timeout: number }): Promise<unknown> }, signal?: AbortSignal, timeoutMs = 2500): Promise<void> {
+  if (signal?.aborted || typeof page?.waitForLoadState !== 'function') return;
+  const started = Date.now();
+  try {
+    await page.waitForLoadState('load', { timeout: timeoutMs }).catch(() => undefined);
+    const left = timeoutMs - (Date.now() - started);
+    if (left > 0 && !signal?.aborted) await page.waitForLoadState('networkidle', { timeout: left }).catch(() => undefined);
+  } catch { /* settling is best-effort */ }
+}
+// Blocked outside the allowed origins without stopping the run; the request is never sent. API calls were added
+// on 6 Dec 2026 (alpha test: a Firebase app called its hosted backend on every page, so no Run could start).
+export const PASSIVE_RESOURCE_TYPES: ReadonlySet<string> = new Set(['image', 'font', 'media', 'stylesheet', 'fetch', 'xhr', 'ping', 'eventsource']);
 import type {UsabilityAssessment,UsabilitySuggestions} from './dynamic/usability/types.js';
 import {PERSONAS,type UsabilityConfig} from './dynamic/usability/types.js';
 import {ApprovedDownloads} from './dynamic/browser/downloads.js';
@@ -6,7 +20,7 @@ import {ExplorationJournal,type ExplorationSnapshot} from './dynamic/browser/exp
 import {NetworkDiagnostics} from './dynamic/browser/networkDiagnostics.js';
 import {ActionLedger} from './dynamic/browser/actionLedger.js';
 import {rescrubRunText} from './dynamic/browser/retainedPrivacy.js';
-import {BrowserPolicyBlocked,type BrowserActionPolicy} from './dynamic/browser/actionPolicy.js';
+import {BrowserPolicyBlocked,BrowserPolicyTargetMissing,BrowserPolicyUnapprovedTarget,type BrowserActionPolicy} from './dynamic/browser/actionPolicy.js';
 import {buildPrompt,parseActionFromText} from './dynamic/browser/planner.js';
 export {isValidAgentAction} from './dynamic/browser/planner.js';
 import {executeBrowserAction,BrowserActionUncertain,BrowserActionUnavailable,type ElementBinding,type AgentAction} from './dynamic/browser/actions.js';
@@ -51,6 +65,14 @@ type VisionResult = {
   usage?: TokenUsage;
 };
 
+const MAX_REFUSED_PICKS = 2;
+/** Name of an observed control by element reference or exact selector (public labels only). */
+function observedName(context: { controls?: unknown }, ref?: unknown, selector?: unknown): string | undefined {
+  const controls = Array.isArray(context.controls) ? context.controls as Array<{ ref?: string; name?: string; selector?: string; role?: string }> : [];
+  const found = controls.find(item => (typeof ref === 'string' && item.ref === ref) || (typeof selector === 'string' && !!selector && item.selector === selector));
+  const name = found?.name?.trim();
+  return name ? `${name}${found?.role && ['button', 'link', 'checkbox', 'textbox'].includes(found.role) ? ` ${found.role === 'textbox' ? 'field' : found.role}` : ''}`.slice(0, 120) : undefined;
+}
 type ActionTraceEntry = {
   step: number;
   attempt: number;
@@ -62,12 +84,13 @@ type ActionTraceEntry = {
   /** Live runs only: protected pre-action screenshot used to replay the highlight. */
   replayScreenshotPath?:string;
   targetDescription?: string;
+  targetName?: string;
   selector?: string;
   x?: number;
   y?: number;
   text?: string;
   reasoning: string;
-  result: 'success' | 'failure' | 'blocked';
+  result: 'success' | 'failure' | 'blocked' | 'refused';
   error?: string;
   beforeUrl: string;
   afterUrl?: string;
@@ -258,7 +281,7 @@ export async function runDynamicSession(
   const maximumSteps=Math.min(session.maxSteps,limits.maxSteps);
   const maximumRuntime=Math.min(providers.runtimeMs??MAX_RUNTIME_MS,limits.runtimeMs);
   if(!Number.isInteger(maximumRuntime)||maximumRuntime<1000||maximumRuntime>MAX_RUNTIME_MS)throw Error('Browser runtime budget must be 1–300 seconds.');
-  let policyViolated=false;let transportFailed=false;let targetStarted=false;let deniedStartupRequests=0;let deniedOrigin='';const observedOrigins=new Set<string>();const policyTimers=new Set<ReturnType<typeof setTimeout>>();
+  let policyViolated=false;let transportFailed=false;let targetStarted=false;let deniedStartupRequests=0;let deniedOrigin='';const observedOrigins=new Set<string>();const passiveOrigins=new Set<string>();const skippedPassiveOrigins=new Set<string>();const policyTimers=new Set<ReturnType<typeof setTimeout>>();
   const secrets=[...(providers.sensitiveValues??[])];
   const sanitize=(text:string)=>redactObservation(text,secrets);
   const safeUpdate=(id:string,status:DynamicSessionStatus,summary?:string,reason?:string)=>updateDynamicSessionStatus(id,status,summary===undefined?undefined:sanitize(summary),reason===undefined?undefined:sanitize(reason));
@@ -315,7 +338,7 @@ export async function runDynamicSession(
   let browserDisconnected = false; let closingBrowser = false;
   let browser: Browser | null = null;let downloads:ApprovedDownloads|undefined;let stopLiveScreencast:(()=>Promise<void>)|undefined;
   let proxy:Awaited<ReturnType<typeof createRunNetworkProxy>>|undefined;
-  const actionTrace: ActionTraceEntry[] = [];const actionLedger=new ActionLedger();const exploration=providers.exploratoryChecks?new ExplorationJournal(providers.exploratoryChecks,secrets):undefined;let explorationStateId:string|undefined;
+  const actionTrace: ActionTraceEntry[] = [];let refusedPicks=0;const refusedTargets=new Set<string>();const actionLedger=new ActionLedger();const exploration=providers.exploratoryChecks?new ExplorationJournal(providers.exploratoryChecks,secrets):undefined;let explorationStateId:string|undefined;
   const consoleLogs: string[] = [];const networkDiagnostics=new NetworkDiagnostics(secrets);
   let privacyObservationComplete=providers.observationMode!=='dom_first';
   const retainedConsole=()=>privacyObservationComplete?redactObservationRecord(consoleLogs,secrets):[{withheldEntries:consoleLogs.length,reason:'Console text withheld because a complete sanitized page observation was unavailable.'}];
@@ -344,7 +367,7 @@ export async function runDynamicSession(
   try {
     debugLog.log('info', 'navigation', 'Launching browser');
     const origins=providers.allowedOrigins??[targetOrigin];
-    proxy=await createRunNetworkProxy(origins,(origin)=>{if(!targetStarted){deniedStartupRequests++;return;}const timer=setTimeout(()=>{policyTimers.delete(timer);if(observedOrigins.has(origin)){deniedOrigin=origin;policyViolated=true;controller.abort();}else deniedStartupRequests++;},50);policyTimers.add(timer);},()=>{if(targetStarted){transportFailed=true;controller.abort();}},()=>!signal.aborted&&(providers.canForward?.()??true));
+    proxy=await createRunNetworkProxy(origins,(origin)=>{if(!targetStarted){deniedStartupRequests++;return;}const timer=setTimeout(()=>{policyTimers.delete(timer);if(observedOrigins.has(origin)){deniedOrigin=origin;policyViolated=true;controller.abort();}else if(passiveOrigins.has(origin))skippedPassiveOrigins.add(origin);else deniedStartupRequests++;},50);policyTimers.add(timer);},()=>{if(targetStarted){transportFailed=true;controller.abort();}},()=>!signal.aborted&&(providers.canForward?.()??true));
     browser = await chromium.launch({ headless: providers.live?.headless===true,proxy:{server:proxy.server},args:['--proxy-bypass-list=<-loopback>','--disable-quic','--disable-http2','--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] });
     browser.on('disconnected', () => {
       if (!closingBrowser && !signal.aborted) { browserDisconnected = true; controller.abort(); }
@@ -356,8 +379,12 @@ export async function runDynamicSession(
     if(providers.live){try{stopLiveScreencast=await startLiveScreencast(page,providers.live.sink);}catch{debugLog.log('warn','navigation','Live view frames are unavailable for this lane.');}}
 
     if(providers.actionPolicy?.downloads?.length&&providers.retainDownload){downloads=new ApprovedDownloads({signal,canForward:providers.canForward,secrets,onPrivateValue:value=>discoverPrivateValues([value]),onViolation:reason=>{filePolicyReason=reason;controller.abort();},retain:providers.retainDownload});await downloads.attach(page);}
-    const observe=(url:string)=>{try{observedOrigins.add(new URL(url.replace(/^ws:/,'http:').replace(/^wss:/,'https:')).origin);}catch{}};
-    page.context().on('request',request=>{observe(request.url());if(targetStarted&&!signal.aborted)networkDiagnostics.request(request);});
+    const originOf=(url:string)=>{try{return new URL(url.replace(/^ws:/,'http:').replace(/^wss:/,'https:')).origin;}catch{return null;}};
+    const observe=(url:string)=>{const origin=originOf(url);if(origin)observedOrigins.add(origin);};
+    // DEF-10 (26 Nov 2026, user decision): a blocked remote image, font, media file or stylesheet is skipped without
+    // stopping the run; since 6 Dec 2026 remote API calls (fetch, XHR, beacons, event streams) are skipped the same way.
+    // Remote pages, scripts and sockets still stop it. An origin used for both stays active.
+    page.context().on('request',request=>{if(PASSIVE_RESOURCE_TYPES.has(request.resourceType())){const origin=originOf(request.url());if(origin&&!observedOrigins.has(origin))passiveOrigins.add(origin);}else observe(request.url());if(targetStarted&&!signal.aborted)networkDiagnostics.request(request);});
     page.context().on('response',response=>{if(targetStarted&&!signal.aborted)networkDiagnostics.response(response);});
     page.context().on('requestfailed',request=>{if(targetStarted&&!signal.aborted)networkDiagnostics.failed(request);});
     const watchSocket=(target:Page)=>{target.on('websocket',socket=>observe(socket.url()));if(providers.actionPolicy){target.on('download',download=>{if(downloads){downloads.nativeDownload(target,download);return;}filePolicyReason='Download blocked by the frozen browser action policy.';void download.cancel().catch(()=>{});controller.abort();});target.on('filechooser',()=>{filePolicyReason='File selection blocked by the frozen browser action policy.';controller.abort();});}};watchSocket(page);page.context().on('page',target=>{watchSocket(target);if(downloads)void downloads.attach(target).catch(()=>{filePolicyReason='Popup download capture unavailable.';controller.abort();});});
@@ -402,6 +429,9 @@ export async function runDynamicSession(
       }
 
       budget.startStep();
+      // DEF-9 (26 Nov 2026): let a freshly loaded or changing page finish loading its scripts before it is
+      // observed and acted on. A page that stays busy only delays the step; the wait never fails it.
+      await settlePage(page, signal);
       debugLog.log('info', 'context_extract', providers.observationMode==='dom_first'?'Observing DOM before planning':'Taking protected screenshot before planning', step);
       const screenshotPath = path.join(screenshotsDir, `step-${String(step).padStart(3, '0')}.png`);
       let visualFallbackReason:string|undefined;
@@ -409,7 +439,7 @@ export async function runDynamicSession(
       if(hasScreenshot)await captureProtectedPage(page,screenshotPath,{secrets,sensitiveSelectors:providers.sensitiveSelectors,signal});
       debugLog.log('info', 'context_extract', 'Extracting page context', step);
       let bindings:ReadonlyMap<string,ElementBinding>|undefined;
-      let context: {url:string;title:string;visibleText:string;elements:string[]};
+      let context: {url:string;title:string;visibleText:string;elements:string[];controls?:unknown};
       if(providers.observationMode==='dom_first'){
         privacyObservationComplete=false;
         const observed=await observeBrowserPage(page,{secrets,sensitiveSelectors:providers.sensitiveSelectors,signal});bindings=observed.bindings;
@@ -492,6 +522,8 @@ export async function runDynamicSession(
         action: action.action,
         beforeObservationPath,elementRef:'elementRef' in action?action.elementRef:undefined,visualFallbackReason,
         targetDescription: 'targetDescription' in action ? action.targetDescription : undefined,
+        // The observed accessible name of the chosen control, so the step timeline does not depend on the model's own words.
+        targetName: observedName(context, 'elementRef' in action ? action.elementRef : undefined, 'selector' in action ? action.selector : undefined),
         selector: 'selector' in action ? action.selector : undefined,
         x: 'x' in action ? action.x : undefined,
         y: 'y' in action ? action.y : undefined,
@@ -516,6 +548,8 @@ export async function runDynamicSession(
         if (providers.verifyOutcome && (action.action === 'finish_success' || action.action === 'finish_failure')) {
           const verificationPrivacy={sensitiveValues:secrets,sensitiveSelectors:providers.sensitiveSelectors,downloads:downloads?.receipts,...(exploration?{exploration:exploration.snapshot()}: {})};
           const budgetControl={...(providers.includeUsabilitySuggestions?{suggestUsability}:{}),reserveKeyboardAction:()=>{try{budget.startStep();return true;}catch(error){if(error instanceof ExecutionBudgetExceeded)return false;throw error;}}};
+          // Checks read the page once it has settled, like every step (30 Nov 2026).
+          await settlePage(page, signal);
           const verifiedOutcome = await (providers.usabilityConfig?providers.verifyOutcome(page,signal,verificationPrivacy,budgetControl):providers.verifyOutcome(page,signal,verificationPrivacy));
           const verdict=typeof verifiedOutcome==='string'?verifiedOutcome:verifiedOutcome.verdict;
           if(exploration&&typeof verifiedOutcome!=='string')exploration.setIndependentResults(verifiedOutcome.checks);
@@ -586,7 +620,17 @@ export async function runDynamicSession(
         consecutiveFailures = 0;
         debugLog.log('info', 'action_execute', `Action ${action.action} succeeded`, step);
       } catch (err) {
-        if(exploration&&explorationBeforeStateId&&!explorationActionRecorded)exploration.action({step,action:action.action,beforeStateId:explorationBeforeStateId,targetRef:'elementRef' in action?action.elementRef:undefined,status:err instanceof BrowserActionUncertain?'uncertain':err instanceof BrowserActionUnavailable?'unavailable':'blocked'});
+        if(exploration&&explorationBeforeStateId&&!explorationActionRecorded)exploration.action({step,action:action.action,beforeStateId:explorationBeforeStateId,targetRef:'elementRef' in action?action.elementRef:undefined,status:err instanceof BrowserActionUncertain?'uncertain':err instanceof BrowserActionUnavailable||err instanceof BrowserPolicyTargetMissing?'unavailable':'blocked'});
+        // A refused pick of an unapproved control pressed nothing; the model may choose again, at most twice per run.
+        // Proposing the same refused control again stops the run, as before.
+        const refusedKey=`${action.action}:${'elementRef' in action&&action.elementRef?action.elementRef:''}:${'selector' in action&&action.selector?action.selector:''}`;
+        if(err instanceof BrowserPolicyUnapprovedTarget&&refusedPicks<MAX_REFUSED_PICKS&&!refusedTargets.has(refusedKey)&&step+1<maximumSteps&&!signal.aborted){
+          refusedTargets.add(refusedKey);
+          refusedPicks++;const ref='elementRef' in action&&typeof action.elementRef==='string'?action.elementRef:undefined;const chosen=ref?context.elements.find(item=>item.startsWith(`[${ref}] `))?.replace(/ (state|selector)=.*$/,'').replace(/^\[[^\]]+\] /,''):undefined;
+          trace.result='refused';trace.error=sanitize(`${err.message}${chosen?` ${ref} is the ${chosen.slice(0,80)}, not the control you described.`:''} Choose the reference of an approved control whose name matches what you intend to use.`);trace.afterUrl=page.url();
+          debugLog.log('warn','action_execute','Unapproved control refused; the model may choose again',step,{refusedPicks});
+          actionTrace.push(trace);saveActionTrace(logsDir,actionTrace,secrets);step++;continue;
+        }
         if(err instanceof BrowserActionUncertain||err instanceof BrowserPolicyBlocked||err instanceof ExecutionBudgetExceeded||signal.aborted){trace.result='blocked';trace.error=sanitize(err instanceof Error?err.message:'Execution stopped');actionTrace.push(trace);saveActionTrace(logsDir,actionTrace,secrets);controller.abort();throw err;}
         trace.result = 'failure';
         trace.error = String(err);
@@ -628,6 +672,7 @@ export async function runDynamicSession(
     fs.writeFileSync(path.join(logsDir, 'console.json'), JSON.stringify(retainedConsole(), null, 2));
 
     // Build and save summary
+    if(skippedPassiveOrigins.size)debugLog.log('info','navigation','Remote images, fonts, stylesheets or API calls outside the allowed origins were not sent.',undefined,{origins:[...skippedPassiveOrigins].slice(0,10)});
     const finalSummary = terminalSummary(status, terminalReason, step, session.maxSteps, failureCategory);
     const summaryMd = buildSummaryMd(session, actionTrace, status, finalSummary, failureCategory);
     fs.writeFileSync(path.join(sessionDir, 'summary.md'), sanitize(summaryMd));

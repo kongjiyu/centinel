@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { installedPackageManager, packageManagerCommand } from '../workspace/packageManager.js';
+import { berryYarnSpec, cachedBerryYarn, corepackCli, installedPackageManager, packageManagerCommand, type BerryYarnSpec } from '../workspace/packageManager.js';
 import { runBoundedProcess, type ProcessResult } from '../workspace/process.js';
 import { findFreePort, ManagedServerError, startManagedServer, type ManagedServer } from '../workspace/managedServer.js';
-import { detectLaunchRecipes, type LaunchRecipe, type NodePackageManager, type RecipeDetection } from './recipes.js';
+import { detectLaunchRecipes, lockfilePackageManager, type LaunchRecipe, type NodePackageManager, type RecipeDetection } from './recipes.js';
 import { startStaticServer } from './staticServer.js';
 
 export type LaunchCommand = { executable: string; args: string[]; runtimeBinDirectory?: string };
@@ -26,6 +26,9 @@ export type LaunchedApp = { recipe: LaunchRecipe; detection: RecipeDetection; se
 type Resolvers = {
   packageManager(program: NodePackageManager, folder?: string): string;
   python(folder: string): string | null;
+  /** Yarn 2+ support: the Corepack CLI and the verified cached release in the private home. */
+  corepack?(): string;
+  berryYarn?(home: string, spec: BerryYarnSpec): string | undefined;
 };
 
 /** Prefer the project's virtual environment, then the system interpreter. */
@@ -54,10 +57,13 @@ export function pythonInterpreter(folder: string): string | null {
   }
 }
 
-const defaultResolvers: Resolvers = { packageManager: installedPackageManager, python: pythonInterpreter };
+const defaultResolvers: Resolvers = { packageManager: installedPackageManager, python: pythonInterpreter, corepack: corepackCli, berryYarn: cachedBerryYarn };
+
+/** A Yarn 2+ project: pinned by `packageManager`, run through its own Yarn release. */
+const berryFor = (recipe: LaunchRecipe, folder: string) => (recipe.packageManager ?? lockfilePackageManager(folder)) === 'yarn' ? berryYarnSpec(folder) : undefined;
 
 /** The fixed argv for a recipe. Nothing here comes from a model. */
-export function buildLaunchCommand(recipe: LaunchRecipe, folder: string, port: number, resolvers: Resolvers = defaultResolvers): LaunchCommand {
+export function buildLaunchCommand(recipe: LaunchRecipe, folder: string, port: number, resolvers: Resolvers = defaultResolvers, home?: string): LaunchCommand {
   const portText = String(port);
   switch (recipe.kind) {
     case 'node_entry': {
@@ -66,8 +72,15 @@ export function buildLaunchCommand(recipe: LaunchRecipe, folder: string, port: n
     }
     case 'node_script': {
       if (!recipe.script || !recipe.packageManager) throw new LaunchError('unknown_recipe', 'Recipe has no script.');
-      const executable = resolvers.packageManager(recipe.packageManager, folder);
       const extra = recipe.portStrategy === 'args' ? ['--port', portText, '--strictPort', '--host', '127.0.0.1'] : [];
+      const berry = recipe.packageManager === 'yarn' ? berryYarnSpec(folder) : undefined;
+      if (berry) {
+        // The verified cached release only: starting never downloads or goes through Corepack.
+        const yarn = home && resolvers.berryYarn?.(home, berry);
+        if (!yarn) throw new LaunchError('tool_missing', `Yarn ${berry.version} is not installed for this app yet. Install dependencies to start it.`);
+        return { executable: process.execPath, args: [yarn, 'run', recipe.script, ...extra], runtimeBinDirectory: path.dirname(process.execPath) };
+      }
+      const executable = resolvers.packageManager(recipe.packageManager, folder);
       // npm needs "--" before script arguments; pnpm and yarn pass them through.
       const args = recipe.packageManager === 'npm'
         ? ['run', recipe.script, ...(extra.length ? ['--', ...extra] : [])]
@@ -89,7 +102,15 @@ export function buildLaunchCommand(recipe: LaunchRecipe, folder: string, port: n
 }
 
 /** Dependency install for Node recipes, using the lockfile's package manager. */
-export function buildInstallCommand(recipe: LaunchRecipe, folder: string, resolvers: Resolvers = defaultResolvers): LaunchCommand | null {
+export function buildInstallCommand(recipe: LaunchRecipe, folder: string, resolvers: Resolvers = defaultResolvers, home?: string): LaunchCommand | null {
+  const berry = berryFor(recipe, folder);
+  if (berry) {
+    // Also install when the packages are present but this app's Yarn release is not cached yet.
+    if (!recipe.needsInstall && home && resolvers.berryYarn?.(home, berry)) return null;
+    if (!resolvers.corepack) throw new LaunchError('tool_missing', 'Corepack is needed to install Yarn for this project.');
+    // Corepack downloads the pinned release (checking its hash) during the approved install step.
+    return { executable: process.execPath, args: [resolvers.corepack(), berry.spec, 'install', '--immutable'], runtimeBinDirectory: path.dirname(process.execPath) };
+  }
   if (!recipe.needsInstall) return null;
   const manager: NodePackageManager = recipe.packageManager
     ?? (fs.existsSync(path.join(folder, 'pnpm-lock.yaml')) ? 'pnpm' : fs.existsSync(path.join(folder, 'yarn.lock')) ? 'yarn' : 'npm');
@@ -177,13 +198,15 @@ async function launchRecipe(input: LaunchRepositoryInput, detection: RecipeDetec
   let install: ProcessResult | undefined;
   const commands = () => {
     try {
-      return { installCommand: buildInstallCommand(recipe, folder, resolvers), command: buildLaunchCommand(recipe, folder, port, resolvers) };
+      const installCommand = buildInstallCommand(recipe, folder, resolvers, input.home);
+      // A Yarn 2+ release is cached by the install step, so its start command is built afterwards.
+      return { installCommand, command: installCommand && berryFor(recipe, folder) ? null : buildLaunchCommand(recipe, folder, port, resolvers, input.home) };
     } catch (error) {
       if (error instanceof LaunchError) throw error;
       throw new LaunchError('tool_missing', error instanceof Error ? error.message : 'A required tool is missing.', '', detection);
     }
   };
-  const { installCommand, command } = await Promise.resolve().then(commands).catch(async error => {
+  const { installCommand, command: planned } = await Promise.resolve().then(commands).catch(async error => {
     if (!(error instanceof LaunchError) || error.reason !== 'tool_missing' || !input.approveInstall) throw error;
     if (!await input.approveInstall({ command: recipe.label, packages: [], packageCount: 0, manualSetup: error.message })) throw error;
     input.signal?.throwIfAborted();
@@ -208,6 +231,13 @@ async function launchRecipe(input: LaunchRepositoryInput, detection: RecipeDetec
     });
     if (install.outcome === 'cancelled') throw new LaunchError('cancelled', 'Cancelled while installing dependencies.', install.output);
     if (install.outcome !== 'passed') throw new LaunchError('install_failed', `Installing dependencies failed (${install.outcome}).`, install.output.slice(-8000), detection);
+  }
+  let command = planned;
+  if (!command) {
+    try { command = buildLaunchCommand(recipe, folder, port, resolvers, input.home); } catch (error) {
+      if (error instanceof LaunchError) throw new LaunchError(error.reason, error.message, error.logs, detection);
+      throw new LaunchError('tool_missing', error instanceof Error ? error.message : 'A required tool is missing.', '', detection);
+    }
   }
   const label = describe(command);
   input.onEvent?.({ stage: 'starting', command: label, port });

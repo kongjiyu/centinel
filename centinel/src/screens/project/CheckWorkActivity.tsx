@@ -19,9 +19,11 @@ export function WorkRow({ icon: glyph = FileSearch, children }: { icon?: typeof 
   return <li className="pc-work-row"><Icon icon={glyph} /><div>{children}</div></li>;
 }
 
+const ACCESS_OUTCOME = { redirected: 'sent to another page', sign_in_prompt: 'asked to sign in', no_form: 'no form shown', form_shown: 'a form was shown' } as const;
+
 function BrowserTestActivity({ test, projectId }: { test: AutoTestEntry; projectId: string }) {
   const [open, setOpen] = useState(false);
-  const started = !!(test.startedAt || test.runId || test.smoke?.pages.length);
+  const started = !!(test.startedAt || test.runId || test.smoke?.pages.length || test.access?.pages.length);
   const verdict = test.state === 'passed' ? 'passed' : test.state === 'failed' ? 'failed' : test.state === 'uncertain' ? 'unclear' : undefined;
   return <details className="pc-check-branch" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><Icon icon={MonitorCheck} /><span>{started ? 'Started' : 'Recorded'} {test.name}</span><Icon icon={ChevronRight} /></summary>
@@ -30,6 +32,7 @@ function BrowserTestActivity({ test, projectId }: { test: AutoTestEntry; project
       {test.runId && <RunTimeline projectId={projectId} runId={test.runId} activity />}
       <ul className="pc-activity-list" role="list" aria-label="Recorded assertions and verdict">
         {test.smoke?.pages.map(page => <WorkRow key={page.path} icon={Globe}>Checked <code>{page.path}</code>{page.status != null && ` · HTTP ${page.status}`}</WorkRow>)}
+        {test.access?.pages.map(page => <WorkRow key={page.path} icon={Globe}>Opened <code>{page.path}</code> without signing in · {ACCESS_OUTCOME[page.outcome]}</WorkRow>)}
         {test.checkResults?.filter(result => result.verdict !== 'not_tested').map((result, index) => <WorkRow key={`${result.checkId}:${index}`} icon={ListChecks}>
           Checked {test.checks.find(check => check.id === result.checkId)?.description ?? 'a saved assertion'}
           {result.observed && <div className="pc-work-detail">Observed {result.observed}</div>}
@@ -51,7 +54,7 @@ function BrowserAttempt({ projectId, runId }: { projectId: string; runId: string
 function BrowserWorkActivity({ session }: { session: AutoTestSession }) {
   const { repository, launch, exploration, tests, dropped, summary } = session;
   const planned = tests.filter(test => !test.kind || session.planning === false);
-  const recorded = tests.filter(test => test.startedAt || test.runId || test.checkResults?.length || test.smoke?.pages.length
+  const recorded = tests.filter(test => test.startedAt || test.runId || test.checkResults?.length || test.smoke?.pages.length || test.access?.pages.length
     || ['running', 'passed', 'failed', 'uncertain'].includes(test.state));
   const pages = exploration?.pages.length ?? 0;
   const work = [

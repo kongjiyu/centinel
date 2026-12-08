@@ -16,7 +16,7 @@ import type { AutoTest, AutoTestControl } from './planner.js';
  *   keyboard reach, focus). Persona simulation is not a user study.
  * None of these asks the model for a verdict.
  */
-export type AutoTestKind = 'smoke' | 'exploratory' | 'usability' | 'unit';
+export type AutoTestKind = 'smoke' | 'access' | 'exploratory' | 'usability' | 'unit';
 export type AutoTestSuite = { smoke: boolean; exploratory: boolean; usability: boolean; unit?: boolean };
 export const FULL_SUITE: AutoTestSuite = { smoke: true, exploratory: true, usability: true, unit: true };
 
@@ -30,8 +30,9 @@ export type UsabilitySummary = { sampled: number; failures: UsabilityFailure[]; 
 export const EXPLORATORY_MAX_STEPS = 25;
 export const USABILITY_MAX_STEPS = 3;
 const MAX_POLICY_CONTROLS = 20;
-/** Controls an unattended exploration must not press: they end the session, delete, pay or send. */
-const RISKY_LABEL = /\b(log ?out|sign ?out|delete|remove|destroy|clear|reset|pay|payment|purchase|buy|checkout|place (?:an )?order|order now|book|reserve|send|transfer|submit|confirm|save|publish|post|unsubscribe|deactivate|cancel (?:my )?(?:account|subscription))\b/i;
+/** Controls an unattended exploration must not press: they end the session, delete, pay or send, or leave the app for a
+ * third-party sign-in page ("Continue with Google", 6 Dec 2026). */
+const RISKY_LABEL = /\b(log ?out|sign ?out|delete|remove|destroy|clear|reset|pay|payment|purchase|buy|checkout|place (?:an )?order|order now|book|reserve|send|transfer|submit|confirm|save|publish|post|unsubscribe|deactivate|cancel (?:my )?(?:account|subscription)|(?:continue|sign ?in|log ?in|sign ?up) with)\b/i;
 
 /**
  * Repeat clicks in Auto test (19 Nov 2026, user decision). Every test runs on a fresh copy of the app
@@ -65,6 +66,47 @@ export function smokeResult(discovery: DiscoveryResult): SmokeResult {
   };
 }
 
+/**
+ * Signed-out access (6 Dec 2026, user request after the Sport-Stacking alpha run). Every Auto test starts a
+ * fresh app with nobody signed in, so the page scan already shows what a signed-out visitor sees. An address
+ * that names an admin, account or editing page should send that visitor to sign in, say that sign-in is
+ * needed, or at least not show a form. Deterministic and read from the scan, like the smoke test; no AI.
+ * A page fails only when it was not redirected, showed no sign-in wording and showed editable fields.
+ */
+export type AccessPage = { path: string; ok: boolean; basis: string; fields: number; fieldNames: string[]; outcome: 'redirected' | 'sign_in_prompt' | 'no_form' | 'form_shown' };
+export type AccessResult = { pages: AccessPage[] };
+
+const MEMBER_SEGMENT = /^(?:admins?|administrator|dashboard|settings?|preferences|account|accounts|profile|me|my|create|new|add|edit|update|manage|management|notifications?|inbox|messages|billing|checkout|orders?|users?|members?|developer-settings?|verify-requests?)$|^(?:my|admin|manage|edit|create|new)-|-(?:settings?|admin|create|edit|new|management)$/i;
+
+export function memberPageBasis(path: string): string | null {
+  const segments = path.split('/').filter(Boolean).map(segment => { try { return decodeURIComponent(segment); } catch { return segment; } });
+  // Dynamic segments such as :id or [id] are not real addresses and were not opened.
+  const hit = segments.find(segment => MEMBER_SEGMENT.test(segment));
+  return hit ? `the address contains “${hit}”` : null;
+}
+
+export function accessResult(discovery: DiscoveryResult): AccessResult {
+  const pages: AccessPage[] = [];
+  for (const page of discovery.pages) {
+    if (!page.access) continue;
+    const path = safePath(page.url);
+    const basis = memberPageBasis(path);
+    if (!basis || pages.some(item => item.path === path)) continue;
+    const outcome: AccessPage['outcome'] = page.redirected ? 'redirected' : page.access.signInPrompt ? 'sign_in_prompt' : page.access.fields > 0 ? 'form_shown' : 'no_form';
+    pages.push({ path, ok: outcome !== 'form_shown', basis, fields: page.access.fields, fieldNames: page.access.fieldNames, outcome });
+  }
+  return { pages };
+}
+
+/** The Expected/Observed text for one page, shared by the session reason and the Result. */
+export function accessObserved(page: AccessPage): string {
+  if (page.outcome === 'redirected') return 'The visitor was sent to another page.';
+  if (page.outcome === 'sign_in_prompt') return 'The page asked the visitor to sign in.';
+  if (page.outcome === 'no_form') return 'The page opened without a sign-in message, but showed no form.';
+  const names = page.fieldNames.length ? ` (${page.fieldNames.join(', ')})` : '';
+  return `A signed-out visitor saw a form with ${page.fields} field${page.fields === 1 ? '' : 's'}${names} and no sign-in message.`;
+}
+
 /** True when the first page itself is broken, so the other browser tests cannot tell anything useful. */
 export function smokeBlocksTesting(smoke: SmokeResult): boolean {
   const first = smoke.pages[0];
@@ -90,9 +132,10 @@ const SHARED_LINKS = 8;
 export function exploratoryTests(input: { appUrl: string; projectId: string; discovery: DiscoveryResult }): AutoTest[] {
   const seen = new Set<string>();
   const usable = input.discovery.controls
-    .filter(control => control.actions.includes('click') && !RISKY_LABEL.test(control.label) && !seen.has(control.selector) && seen.add(control.selector));
+    // Controls not shown when the page loads (a mobile-only menu button) only made the run fail three times in a row (6 Dec 2026).
+    .filter(control => control.actions.includes('click') && !control.hidden && !RISKY_LABEL.test(control.label) && !seen.has(control.selector) && seen.add(control.selector));
   if (!usable.length) return [];
-  const links = usable.filter(control => control.kind === 'Link').slice(0, SHARED_LINKS);
+  const links = usable.filter(control => control.kind === 'Link' || control.kind === 'Menu item').slice(0, SHARED_LINKS);
   const others = usable.filter(control => !links.includes(control));
   const room = MAX_POLICY_CONTROLS - links.length;
   const groups: typeof usable[] = [];
@@ -107,7 +150,12 @@ export function exploratoryTests(input: { appUrl: string; projectId: string; dis
   return groups.flatMap((group, part) => {
     const allowed = [...links, ...group];
     if (!allowed.length) return [];
-    const startPage = group[0]?.page ?? allowed[0].page ?? '/';
+    // Start where most of this run's controls are; the home page wins a tie (6 Dec 2026, alpha: both runs started on an
+    // admin form because one of its buttons came first).
+    const counts = new Map<string, number>();
+    for (const control of allowed) for (const page of control.pages ?? (control.page ? [control.page] : [])) counts.set(page, (counts.get(page) ?? 0) + 1);
+    const ranked = [...counts].sort((a, b) => b[1] - a[1] || Number(b[0] === '/') - Number(a[0] === '/'));
+    const startPage = ranked[0]?.[0] ?? group[0]?.page ?? allowed[0].page ?? '/';
     const startPath = startPage.startsWith('/') ? startPage : '/';
     const name = total > 1 ? `Explore the app (${part + 1} of ${total})` : 'Explore the app';
     const id = crypto.randomUUID();

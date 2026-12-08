@@ -7,8 +7,8 @@
     "withGlobalTauri": false
   },
   "package": {
-    "productName": "ORIN",
-    "version": "0.2.4"
+    "productName": "Centinel",
+    "version": "0.3.4"
   },
   "tauri": {
     "allowlist": {

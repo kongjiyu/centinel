@@ -485,9 +485,10 @@ it('opens coverage gaps and exports the exact browser-only card as a saved Markd
     await waitFor(() => expect(writeTextFile).toHaveBeenCalledOnce());
     const [destination, markdown] = vi.mocked(writeTextFile).mock.calls[0];
     expect(destination).toBe('C:/reports/catalog.md');
-    expect(markdown).toContain('# Catalog Filters');
+    expect(markdown).toContain('- **Check:** Catalog Filters');
     expect(markdown).toContain('## Not checked');
-    expect(markdown).toContain('Filter by size: blocked');
+    expect(markdown).toContain('| Filter by size | Could not run |');
+    expect(markdown).toContain('- **Browser tests:** 0 of 1 test passed, 0 failed, 1 unclear or could not run');
     expect(markdown).not.toContain('Order ownership check is missing');
   } finally {
     vi.unstubAllGlobals();

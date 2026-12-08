@@ -50,6 +50,7 @@ export type CheckDocument = { name: string; base64: string; saved?: { projectId:
 export type StartCheckInput = {
   startupPermission?: import('./projectPrefs').PermissionMode;
   sourceArtifactIds?: string[];
+  /** The test focus for the browser tests; it steers planning and never removes the fixed tests. */
   browserRequest?: string;
   referenceCheckIds?: string[];
   projectId?: string;

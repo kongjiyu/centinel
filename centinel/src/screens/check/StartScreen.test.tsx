@@ -132,6 +132,18 @@ describe('Start screen', () => {
     expect(onNavigate).not.toHaveBeenCalled();
   });
 
+  it('does not start the check on the Enter that confirms a pasted path, but the next Enter does (alpha A-2)', async () => {
+    const user = userEvent.setup();
+    renderStart();
+    await user.click(screen.getByLabelText('Project folder path or GitHub link'));
+    await user.paste('/Users/me/work/shop');
+    await user.keyboard('{Enter}');
+    expect(startCheck).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Remove shop' })).toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(startCheck).toHaveBeenCalledWith(expect.objectContaining({ folder: '/Users/me/work/shop' }));
+  });
+
   it('turns a pasted folder path into the project chip and starts a check in the chosen mode', async () => {
     const user = userEvent.setup();
     const { onNavigate } = renderStart();

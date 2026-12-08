@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { cachedProjectMember, forgetProjectMembership, rememberProjectMember } from './auth/verificationCache.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { SupabaseCentinelStore } from './store/supabase.js';
 import type {
@@ -142,11 +143,13 @@ export class CentinelApplicationRepository {
   }
 
   async requireProjectMember(projectId: string, signal?: AbortSignal): Promise<void> {
+    if (cachedProjectMember(this.userId, projectId)) return;
     let query = this.client.from('projects').select('id').eq('id', projectId);
     if (signal) query = query.abortSignal(signal);
     const result = await query.maybeSingle();
     if (result.error) throw new ApplicationRepositoryError(`Project authorization failed: ${result.error.message}`, 'authorization_unavailable', 503);
     if (!result.data) throw new ApplicationRepositoryAuthorizationError(projectId);
+    rememberProjectMember(this.userId, projectId);
   }
 
   private async requireProjectOwner(projectId: string): Promise<void> {
@@ -260,6 +263,7 @@ export class CentinelApplicationRepository {
     const queued = await this.client.rpc('queue_storage_deletion', { p_scope: 'project', p_target_id: projectId, p_project_id: projectId });
     if (queued.error) throw new ApplicationRepositoryError(`Project deletion failed: ${queued.error.message}`, 'project_delete_commit_failed', 502);
     if (queued.data !== true) return false;
+    forgetProjectMembership(projectId);
     try { await this.cleanupStorageDeletionJob('project', projectId); }
     catch { /* Metadata is already deleted; later project-list requests retry. */ }
     return true;

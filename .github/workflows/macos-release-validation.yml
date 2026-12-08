@@ -1,0 +1,65 @@
+name: macOS release validation
+
+on:
+  push:
+    branches: [codex/macos-release-validation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Verify published v0.3.1 on macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            asset_arch: aarch64
+            sha256: c82f9836e6a4615f025dc1a64c4694500b3aa2fb940a56760a65490e31b34a5b
+          - runner: macos-15-intel
+            arch: x86_64
+            asset_arch: x64
+            sha256: 00e28169d1402c83277e24cad9f9fc9e544ae308a8d2c747a910bcc15ecbaa65
+    steps:
+      - name: Verify the disk image, native app, and bundled service
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount="$(mktemp -d)"
+          asset="Centinel_0.3.1_${{ matrix.asset_arch }}.dmg"
+          output="$RUNNER_TEMP/$asset"
+          curl --fail --silent --show-error --location --retry 3 --output "$output" "https://github.com/kongjiyu/centinel/releases/download/v0.3.1/$asset"
+          printf '%s  %s\n' '${{ matrix.sha256 }}' "$output" | shasum -a 256 -c -
+          hdiutil verify "$output"
+          xcrun stapler validate "$output"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$output"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$output"
+          mounted_app="$mount/Centinel.app"
+          codesign --verify --deep --strict --verbose=2 "$mounted_app"
+          spctl --assess --type execute --verbose=2 "$mounted_app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$mounted_app/Contents/Info.plist")" = "0.3.1"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$mounted_app/Contents/Info.plist")
+          for binary in "$exe" centinel-node codex; do
+            test "$(lipo -archs "$mounted_app/Contents/MacOS/$binary")" = "${{ matrix.arch }}"
+          done
+          "$mounted_app/Contents/MacOS/codex" --version
+          open -n "$mounted_app"
+          for attempt in $(seq 1 60); do
+            if curl -fsS --max-time 2 http://localhost:37701/health; then
+              echo
+              sidecar_pid=$(lsof -a -t -c centinel-node -iTCP:37701 -sTCP:LISTEN)
+              app_pid=$(ps -p "$sidecar_pid" -o ppid= | tr -d ' ')
+              app_command=$(ps -p "$app_pid" -o comm=)
+              test "${app_command##*/}" = "$exe"
+              echo "Centinel launched its bundled sidecar (PID $sidecar_pid)."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::The app did not start its bundled service."
+          exit 1

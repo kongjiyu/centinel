@@ -360,7 +360,7 @@ function App() {
           return project ? <ProjectConversationScreen key={JSON.stringify([project.id, screen.reviewId])} project={project} projects={projects} onNavigate={navigate}
             reviewId={screen.reviewId}
             questionFocus={screen.questionFocus}
-            pendingQuestionRequest={questionQueue.loaded && questionQueue.head?.request.projectId === project.id ? questionQueue.head.request : null}
+            pendingQuestionRequest={questionQueue.loaded ? questionQueue.headFor(project.id)?.request ?? null : null}
             questionQueueReady={questionQueue.loaded}
             questionDeadlineAt={questionQueue.countdown?.projectId === project.id ? questionQueue.countdown.deadlineAt : undefined}
             onQuestionAnswered={questionQueue.acceptUpdatedRequest} /> : <ScreenLoading />;

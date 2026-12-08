@@ -49,7 +49,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
   const [message, setMessage] = useState<string | null>(null);
   const { result, review } = latest;
   const problems = result ? [...result.proven, ...result.foundInCode] : [];
-  const problemSummary = result ? checkProblemSummary(result) : {};
+  const problemSummary: Partial<ReturnType<typeof checkProblemSummary>> = result ? checkProblemSummary(result) : {};
   const running = !!result && !result.finished;
   const reviewDone = !!review && result?.codeState === 'done';
   const tally = result?.requirements ?? null;
@@ -106,7 +106,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
     : <>
       <p className={`pc-latest-verdict${!running && problems.length ? ` problem-count-tone is-${problemCountTone(problemSummary)}` : ''}`}>
         {running ? <Icon icon={LoaderCircle} className="ci-spin" /> : <ProblemCountIcon summary={problemSummary} />}
-        <span>{running ? 'A check is running' : problems.length ? `${problems.length} problem${problems.length === 1 ? '' : 's'}` : 'No problems found'}{open && !running && result.proven.length > 0 ? `. ${result.proven.length} proven in the browser.` : ''}</span>
+        <span>{running ? 'A check is running' : problems.length ? `${problems.length} problem${problems.length === 1 ? '' : 's'}` : problemSummary.coverageIncomplete ? 'Check incomplete' : 'No problems found'}{open && !running && result.proven.length > 0 ? `. ${result.proven.length} proven in the browser.` : ''}</span>
       </p>
       {!open && !running && result.proven.length > 0 && <p className="pc-latest-sub">{result.proven.length} proven in the browser</p>}
       {!running && (

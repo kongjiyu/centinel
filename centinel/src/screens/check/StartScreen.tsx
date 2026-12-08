@@ -335,10 +335,13 @@ export function StartScreen({ projects, aiSettings, initialCreate = false, initi
     return true;
   };
 
+  // A path or link typed into the box becomes an attachment at once. The Enter a person presses to confirm it must not
+  // start the check before they can add a focus or choose the mode (alpha A-2, 6 Dec 2026, user approved).
+  const pathJustAttached = useRef(false);
   const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const text = event.clipboardData.getData('text');
-    if (!attached && githubRepositoryName(text)) { event.preventDefault(); attachLink(text); return; }
-    if (!attached && looksLikeFolder(text)) { event.preventDefault(); setAttached({ kind: 'folder', path: text.trim() }); setMessage(null); }
+    if (!attached && githubRepositoryName(text)) { event.preventDefault(); pathJustAttached.current = true; attachLink(text); return; }
+    if (!attached && looksLikeFolder(text)) { event.preventDefault(); pathJustAttached.current = true; setAttached({ kind: 'folder', path: text.trim() }); setMessage(null); }
   };
 
   const dragging = usePageDocumentDrop(composerRef, !starting, addDocuments);
@@ -379,7 +382,7 @@ export function StartScreen({ projects, aiSettings, initialCreate = false, initi
         : attached.kind === 'folder' ? { folder: attached.path } : { githubUrl: attached.url }),
       documents, focus, mode,
       ...(mode !== 'code' ? { startupPermission: attached.kind === 'project' ? projectPrefs.mode : draftPermission ?? 'auto' } : {}),
-      ...(mode === 'browser' && focus.trim() ? { browserRequest: focus.trim() } : {}),
+      ...(mode !== 'code' && focus.trim() ? { browserRequest: focus.trim() } : {}),
       ...(references.length ? { referenceCheckIds: references.map(check => check.id) } : {}),
       ...(sources.length ? { sourceArtifactIds: sources.map(source => source.id) } : {}),
     }, { api, projects: () => projects, onProjectCreated: project => {
@@ -469,13 +472,16 @@ export function StartScreen({ projects, aiSettings, initialCreate = false, initi
             onChange={event => {
               const value = event.target.value;
               if (!attached && (githubRepositoryName(value) || looksLikeFolder(value)) && !value.includes(' ')) {
+                pathJustAttached.current = true;
                 if (githubRepositoryName(value)) attachLink(value); else setAttached({ kind: 'folder', path: value.trim() });
                 setFocus('');
                 return;
               }
+              pathJustAttached.current = false;
               changeFocus(value, event.target.selectionStart);
             }}
             onKeyDown={event => {
+              if (event.key === 'Enter' && pathJustAttached.current && !focus.trim()) { event.preventDefault(); pathJustAttached.current = false; return; }
               if (!selectMention(event)) handleComposerEnter(event, expanded, start, changeFocus);
             }}
           />

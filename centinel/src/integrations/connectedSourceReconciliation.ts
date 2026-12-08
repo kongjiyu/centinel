@@ -1,6 +1,9 @@
 import type { ConnectedSource, IntegrationProvider } from '../types';
+import { isPageVisible } from '../hooks/usePageVisible';
 
-export const CONNECTED_SOURCE_RECONCILIATION_INTERVAL_MS = 60_000;
+// Supabase egress (7 Dec 2026): each pass lists sources for up to six projects, and each listing reads full file
+// lists. Run every five minutes, plus on window focus, and skip passes while the window is hidden.
+export const CONNECTED_SOURCE_RECONCILIATION_INTERVAL_MS = 5 * 60_000;
 export const CONNECTED_SOURCE_RECONCILIATION_START_DELAY_MS = 5_000;
 const MAX_PROJECTS_PER_PASS = 10;
 const MAX_SOURCES_PER_PASS = 10;
@@ -132,7 +135,7 @@ export function startConnectedSourceReconciliation(api: ConnectedSourceReconcili
     }
   };
   const firstPass = window.setTimeout(() => { void reconcile(); }, CONNECTED_SOURCE_RECONCILIATION_START_DELAY_MS);
-  const timer = window.setInterval(() => { void reconcile(); }, CONNECTED_SOURCE_RECONCILIATION_INTERVAL_MS);
+  const timer = window.setInterval(() => { if (isPageVisible()) void reconcile(); }, CONNECTED_SOURCE_RECONCILIATION_INTERVAL_MS);
   window.addEventListener('focus', reconcile);
   return () => {
     active = false;

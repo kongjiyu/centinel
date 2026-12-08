@@ -38,6 +38,17 @@ describe('browser test steps', () => {
     expect(screen.queryByText('Stopped here')).not.toBeInTheDocument();
   });
 
+  it('shows a failed check after the AI finished its steps, not a stop at the finish step', async () => {
+    vi.mocked(api.dynamicRunSteps).mockResolvedValue(timeline({ verdict: 'failed', steps: [
+      { step: 1, action: 'click', target: 'Sign in', page: '/', result: 'success', error: null, typedLength: null, screenshot: false },
+      { step: 2, action: 'finish_success', target: null, page: '/', result: 'failure', error: null, typedLength: null, screenshot: false },
+    ] }));
+    render(<RunTimeline projectId="p" runId="r" checkFailed />);
+    expect(await screen.findByText('Failed here')).toBeInTheDocument();
+    expect(screen.queryByText('Stopped here')).not.toBeInTheDocument();
+    expect(screen.getByText('Finished the steps', { exact: false })).toBeInTheDocument();
+  });
+
   it('describes actions in plain words without typed values', () => {
     expect(stepSentence({ step: 1, action: 'type_secret', target: 'Password', page: null, result: 'success', error: null, typedLength: null, screenshot: false })).toBe('Filled a saved secret into Password');
     expect(stepSentence({ step: 1, action: 'navigate', target: null, page: '/orders', result: 'success', error: null, typedLength: null, screenshot: false })).toBe('Opened a page');

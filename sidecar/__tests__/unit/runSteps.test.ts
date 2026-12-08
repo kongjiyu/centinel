@@ -38,6 +38,11 @@ describe('browser run step timeline', () => {
     expect(runStepScreenshot(root, run, 'final').toString()).toBe('final-png');
   });
 
+  it('names a step by the observed control name before the model\'s own description', () => {
+    const { root } = workspace([{ step: 1, action: 'type', targetName: 'Email field', targetDescription: 'Fill field', selector: '#email', text: 'x', result: 'success' }]);
+    expect(runTimeline(root, run).steps[0].target).toBe('Email field');
+  });
+
   it('never serves a screenshot outside the run folder', () => {
     const { root } = workspace([{ step: 1, action: 'click', result: 'success', replayScreenshotPath: '/etc/passwd.png' }]);
     expect(() => runStepScreenshot(root, run, 1)).toThrow('no saved screenshot');

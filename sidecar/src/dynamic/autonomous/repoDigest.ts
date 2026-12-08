@@ -24,8 +24,14 @@ export type RepoDigestFormField = { tag: 'input' | 'select' | 'textarea' | 'butt
 export type RepoDigestForm = { file: string; line: number; endLine: number; id?: string; action?: string; method?: string; fields: RepoDigestFormField[] };
 export type RepoDigestFixture = { path: string; reason: 'seed_or_fixture_file' | 'demo_accounts_mentioned' };
 export type PersistenceHint = { kind: 'database_url' | 'dependency' | 'database_file' | 'schema_file'; detail: string; file: string };
+/**
+ * Local set-up facts (6 Dec 2026): what a developer would need to make the app run and be tested locally. Only
+ * names are kept: setting names the code reads, never values; hosted services from manifest dependencies.
+ */
+export type RepoSetup = { envExample: boolean; envNames: string[]; hostedServices: string[]; seededAccounts: number; demoAccountsDocumented: boolean };
 export type RepoDigest = {
   entries: RepoDigestEntry[];
+  setup?: RepoSetup;
   routes: DetectedRoute[];
   forms: RepoDigestForm[];
   fixtures: RepoDigestFixture[];
@@ -86,7 +92,7 @@ const depth = (relativePath: string) => relativePath.split('/').length;
 
 type SourceFile = { path: string; text: string; hash: string };
 
-function readContained(root: string, relativePath: string): string | null {
+export function readContained(root: string, relativePath: string): string | null {
   try {
     const resolved = containedFile(root, relativePath);
     const bytes = fs.readFileSync(resolved);
@@ -189,6 +195,78 @@ function persistenceHints(files: SourceFile[], allPaths: string[]): PersistenceH
   return hints.filter(hint => { const key = `${hint.kind}\u0000${hint.detail}\u0000${hint.file}`; if (seen.has(key)) return false; seen.add(key); return true; });
 }
 
+/** Hosted back-end services an app may need, read from manifest dependencies. */
+export const HOSTED_SERVICES: Array<{ name: string; dependency: RegExp }> = [
+  { name: 'Firebase', dependency: /^(?:firebase|@firebase\/[a-z-]+|reactfire|react-firebase-hooks)$/ },
+  { name: 'Supabase', dependency: /^@supabase\/(?:supabase-js|auth-helpers-[a-z-]+|ssr)$/ },
+  { name: 'AWS Amplify', dependency: /^(?:aws-amplify|@aws-amplify\/[a-z-]+)$/ },
+  { name: 'Appwrite', dependency: /^appwrite$/ },
+  { name: 'Clerk', dependency: /^@clerk\/[a-z-]+$/ },
+  { name: 'Auth0', dependency: /^(?:@auth0\/[a-z-]+|auth0-js)$/ },
+  { name: 'PocketBase', dependency: /^pocketbase$/ },
+  { name: 'Convex', dependency: /^convex$/ },
+];
+const BUILT_IN_ENV = new Set(['NODE_ENV', 'MODE', 'DEV', 'PROD', 'SSR', 'BASE_URL', 'PORT', 'HOST', 'CI', 'PUBLIC_URL']);
+/** Names a hosting platform sets by itself (Google Cloud, Firebase, Vercel, Netlify, AWS Lambda): nobody writes these in an env file. */
+const PLATFORM_ENV = /^(?:K_(?:REVISION|SERVICE|CONFIGURATION)|GCLOUD_PROJECT|GOOGLE_CLOUD_PROJECT|GCP_PROJECT|FIREBASE_CONFIG|FUNCTIONS_EMULATOR|FUNCTION_(?:TARGET|NAME|REGION|SIGNATURE_TYPE)|[A-Z]+_EMULATOR_HOST|VERCEL(?:_[A-Z0-9_]+)?|NETLIFY(?:_[A-Z0-9_]+)?|AWS_(?:REGION|LAMBDA_[A-Z0-9_]+|EXECUTION_ENV)|HOME|PATH|PWD|USER|TZ|LANG)$/;
+const CLIENT_PREFIX = /^(?:VITE|NEXT_PUBLIC|REACT_APP|PUBLIC|NUXT_PUBLIC|EXPO_PUBLIC)_/;
+const MAX_ENV_NAMES = 24;
+
+/** Setting names, hosted services and demo-account facts for the local set-up suggestions. */
+export function repoSetup(files: Array<{ path: string; text: string }>, allPaths: string[], seededAccounts: number, demoAccountsDocumented: boolean): RepoSetup {
+  const envExample = allPaths.some(relativePath => ENV_EXAMPLE.test(path.posix.basename(relativePath)));
+  const client = new Set<string>();
+  const server = new Set<string>();
+  const services = new Set<string>();
+  for (const file of files) {
+    if (path.posix.basename(file.path) === 'package.json' && !/(?:^|\/)node_modules\//.test(file.path)) {
+      try {
+        const manifest = JSON.parse(file.text) as Record<string, unknown>;
+        const names = ['dependencies', 'devDependencies'].flatMap(key => Object.keys((manifest[key] ?? {}) as Record<string, unknown>));
+        for (const service of HOSTED_SERVICES) if (names.some(name => service.dependency.test(name))) services.add(service.name);
+      } catch { /* not a readable manifest */ }
+      continue;
+    }
+    if (!/\.(?:[cm]?[jt]sx?|vue|svelte)$/i.test(file.path) || /(?:^|\/)(?:__tests__|tests?|e2e|cypress)\//i.test(file.path)) continue;
+    for (const match of file.text.matchAll(/\b(import\.meta\.env|process\.env)\.([A-Z][A-Z0-9_]{1,63})\b/g)) {
+      const name = match[2];
+      if (BUILT_IN_ENV.has(name) || PLATFORM_ENV.test(name)) continue;
+      (match[1] === 'import.meta.env' || CLIENT_PREFIX.test(name) ? client : server).add(name);
+    }
+  }
+  // Settings the browser app reads come first: those are what a fresh local copy needs to open at all.
+  const envNames = [...client, ...[...server].filter(name => !client.has(name))].slice(0, MAX_ENV_NAMES);
+  return { envExample, envNames, hostedServices: [...services], seededAccounts, demoAccountsDocumented };
+}
+
+const SEED_DATA_PATH = /(?:^|\/)(?:data|db|seeds?|fixtures?)\/[^/]+\.json$|(?:seed|database|users|accounts)[^/]*\.json$/i;
+const MAX_SEEDED_ACCOUNTS = 8;
+
+/** A short list of seeded account identifiers from a JSON seed file, with the lines they are on. */
+export function seededAccountsEntry(file: SourceFile): RepoDigestEntry[] {
+  if (!SEED_DATA_PATH.test(file.path) || isSecretLikePath(file.path)) return [];
+  let data: unknown;
+  try { data = JSON.parse(file.text); } catch { return []; }
+  const lists = Array.isArray(data) ? [data] : data && typeof data === 'object'
+    ? ['users', 'accounts', 'customers', 'members'].map(key => (data as Record<string, unknown>)[key]).filter(Array.isArray) : [];
+  const names: string[] = [];
+  for (const list of lists as unknown[][]) {
+    for (const row of list) {
+      if (names.length >= MAX_SEEDED_ACCOUNTS || !row || typeof row !== 'object') break;
+      const value = ['username', 'email', 'login'].map(key => (row as Record<string, unknown>)[key]).find(item => typeof item === 'string' && item.length > 0 && item.length <= 80);
+      if (typeof value === 'string' && !names.includes(value)) names.push(value);
+    }
+  }
+  if (!names.length) return [];
+  const all = lines(file.text);
+  const found = names.map(name => ({ name, line: all.findIndex(line => line.includes(JSON.stringify(name))) + 1 })).filter(item => item.line > 0);
+  if (!found.length) return [];
+  const startLine = Math.min(...found.map(item => item.line));
+  const endLine = Math.max(...found.map(item => item.line));
+  return [{ path: file.path, kind: 'fixture', startLine, endLine,
+    text: `Seeded accounts in ${file.path} (identifiers only; use these to sign in): ${found.map(item => `${item.name} (line ${item.line})`).join(', ')}` }];
+}
+
 export async function buildRepoDigest(folder: string, options: { maxChars?: number } = {}): Promise<RepoDigest> {
   const maxChars = Math.max(1_000, Math.floor(options.maxChars ?? DEFAULT_MAX_CHARS));
   if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('Choose an absolute local repository folder.');
@@ -227,12 +305,17 @@ export async function buildRepoDigest(folder: string, options: { maxChars?: numb
     else if (isDocPath(file.path) && DEMO_ACCOUNT_TEXT.test(file.text)) fixtures.push({ path: file.path, reason: 'demo_accounts_mentioned' });
   }
 
+  // Seeded accounts (26 Nov 2026, DEF-11): the identifiers of accounts in seed data, so tests sign in with users
+  // that exist. Only usernames or emails are read, never passwords or hashes.
+  const seededAccounts = files.flatMap(seededAccountsEntry).slice(0, 2);
+
   // Candidate entries in priority order.
   const candidates: RepoDigestEntry[] = [];
   const whole = (file: SourceFile, kind: RepoDigestEntryKind): RepoDigestEntry => {
     const all = lines(file.text);
     return { path: file.path, kind, startLine: 1, endLine: all.length, text: file.text };
   };
+  candidates.push(...seededAccounts);
   for (const file of docs) candidates.push(whole(file, 'doc'));
   for (const file of files) {
     const name = path.posix.basename(file.path);
@@ -292,6 +375,8 @@ export async function buildRepoDigest(folder: string, options: { maxChars?: numb
   const fingerprint = crypto.createHash('sha256').update(JSON.stringify({ maxChars, files: files.map(file => [file.path, file.hash]),
     paths: allPaths })).digest('hex');
   const requirementsText = requirementsFile ? requirementsFile.text.slice(0, MAX_REQUIREMENTS_CHARS) : undefined;
-  return { entries, routes, forms, fixtures, ...(requirementsText ? { requirementsText } : {}), persistenceHints: hints,
+  const accountCount = seededAccounts.reduce((total, entry) => total + (entry.text.match(/\(line \d+\)/g)?.length ?? 0), 0);
+  const setup = repoSetup(files, allPaths, accountCount, fixtures.some(fixture => fixture.reason === 'demo_accounts_mentioned'));
+  return { entries, setup, routes, forms, fixtures, ...(requirementsText ? { requirementsText } : {}), persistenceHints: hints,
     truncated, omittedCount, fingerprint };
 }

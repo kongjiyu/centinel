@@ -183,9 +183,11 @@ async function prepare(checkId: string, input: StartCheckInput, deps: RunnerDeps
       } else {
         updateCheck(checkId, { prepStep: 'browser' });
         try {
-          const request = input.browserRequest?.trim();
+          // A check is always a full check: its focus steers the written tests, and the fixed smoke,
+          // exploratory, usability and unit tests still run (6 Dec 2026, user decision).
+          const focus = input.browserRequest?.trim();
           const session = await api.startAutoTest(project.id, { folder: input.folder, startupPermission: input.startupPermission ?? readPrefs(project.id).mode,
-            ...(request ? { request } : {}) });
+            ...(focus ? { focus } : {}) });
           updateCheck(checkId, { autoTestId: session.id });
         } catch (cause) {
           note(`Browser tests did not start: ${userFacingError(cause, 'the browser test service was not available.')}`);

@@ -8,7 +8,8 @@ import path from 'node:path';
 import { detectLaunchRecipes } from '../../src/dynamic/autonomous/recipes.js';
 import { buildInstallCommand, buildLaunchCommand, launchRepository, LaunchError } from '../../src/dynamic/autonomous/launcher.js';
 import { findFreePort, ManagedServerError, startManagedServer, type ManagedServer } from '../../src/dynamic/workspace/managedServer.js';
-import { installedPackageManager } from '../../src/dynamic/workspace/packageManager.js';
+import { berryYarnSpec, cachedBerryYarn, installedPackageManager } from '../../src/dynamic/workspace/packageManager.js';
+import { createHash } from 'node:crypto';
 
 const temp: string[] = [];
 const servers: ManagedServer[] = [];
@@ -218,6 +219,78 @@ describe('managed app server', () => {
   it('refuses reserved environment names', async () => {
     const dir = tempDir();
     await expect(startManagedServer({ executable: process.execPath, args: [], cwd: dir, home: path.join(dir, 'h'), port: 1234, variables: { NODE_OPTIONS: '--inspect' } })).rejects.toMatchObject({ reason: 'launch_failed' });
+  });
+});
+
+describe('Yarn 2+ projects', () => {
+  const YARN = 'console.log("fake yarn")';
+  const hash = `sha224.${createHash('sha224').update(YARN).digest('hex')}`;
+  const berryProject = (packageManager: string, extra: Record<string, string> = {}) => project({
+    'package.json': pkg({ packageManager, scripts: { dev: 'vite' }, devDependencies: { vite: '^5' } }), 'yarn.lock': '__metadata:\n  version: 8\n', '.yarnrc.yml': 'nodeLinker: node-modules\n', ...extra });
+  const cacheYarn = (home: string, version: string, body = YARN, markerHash = hash) => {
+    const dir = path.join(home, 'corepack', 'v1', 'yarn', version);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'yarn.js'), body);
+    fs.writeFileSync(path.join(dir, '.corepack'), JSON.stringify({ locator: { name: 'yarn', reference: `${version}+${markerHash}` }, hash: markerHash }));
+    return path.join(dir, 'yarn.js');
+  };
+  const berryResolvers = { ...resolvers, corepack: () => '/opt/corepack/dist/corepack.js', berryYarn: cachedBerryYarn };
+
+  it('reads only Yarn 2 and later from packageManager', () => {
+    expect(berryYarnSpec(berryProject(`yarn@4.6.0+${hash}`))).toEqual({ version: '4.6.0', hash, spec: `yarn@4.6.0+${hash}` });
+    expect(berryYarnSpec(berryProject('yarn@3.8.1'))).toEqual({ version: '3.8.1', hash: undefined, spec: 'yarn@3.8.1' });
+    expect(berryYarnSpec(berryProject('yarn@1.22.22'))).toBeUndefined();
+    expect(berryYarnSpec(berryProject('pnpm@9.0.0'))).toBeUndefined();
+    expect(berryYarnSpec(berryProject('yarn@4.6.0 && rm -rf /'))).toBeUndefined();
+  });
+
+  it('installs the pinned Yarn through Corepack, then starts only the verified cached release', () => {
+    const dir = berryProject(`yarn@4.6.0+${hash}`);
+    const home = tempDir();
+    const [recipe] = detectLaunchRecipes(dir).recipes;
+    expect(buildInstallCommand(recipe, dir, berryResolvers, home)).toMatchObject({ executable: process.execPath, args: ['/opt/corepack/dist/corepack.js', `yarn@4.6.0+${hash}`, 'install', '--immutable'] });
+    expect(() => buildLaunchCommand(recipe, dir, 5173, berryResolvers, home)).toThrow(/Yarn 4\.6\.0 is not installed/);
+    const yarn = cacheYarn(home, '4.6.0');
+    expect(buildLaunchCommand(recipe, dir, 5173, berryResolvers, home)).toMatchObject({ executable: process.execPath, args: [fs.realpathSync(yarn), 'run', 'dev', '--port', '5173', '--strictPort', '--host', '127.0.0.1'] });
+  });
+
+  it('rejects a cached Yarn whose bytes or marker do not match the pinned hash', () => {
+    const dir = berryProject(`yarn@4.6.0+${hash}`);
+    const [recipe] = detectLaunchRecipes(dir).recipes;
+    const tampered = tempDir();
+    cacheYarn(tampered, '4.6.0', 'console.log("changed")');
+    expect(() => buildLaunchCommand(recipe, dir, 5173, berryResolvers, tampered)).toThrow(/not installed/);
+    const wrongMarker = tempDir();
+    cacheYarn(wrongMarker, '4.6.0', YARN, 'sha224.' + '0'.repeat(56));
+    expect(() => buildLaunchCommand(recipe, dir, 5173, berryResolvers, wrongMarker)).toThrow(/not installed/);
+  });
+
+  it('still installs when packages exist but the Yarn release is not cached, and skips it once cached', () => {
+    const dir = berryProject(`yarn@4.6.0+${hash}`, { 'node_modules/vite/package.json': '{}' });
+    const home = tempDir();
+    const [recipe] = detectLaunchRecipes(dir).recipes;
+    expect(recipe.needsInstall).toBe(false);
+    expect(buildInstallCommand(recipe, dir, berryResolvers, home)?.args).toContain('--immutable');
+    cacheYarn(home, '4.6.0');
+    expect(buildInstallCommand(recipe, dir, berryResolvers, home)).toBeNull();
+  });
+
+  it('starts the app after the approved install caches Yarn in the private home', async () => {
+    const server = SERVER(`http.createServer((q,s)=>s.end('berry '+process.argv.slice(2).join(' '))).listen(Number(process.argv[process.argv.indexOf('--port')+1]),'127.0.0.1');`);
+    const corepack = path.join(tempDir(), 'corepack.js');
+    // A stand-in for Corepack: records its arguments and caches a Yarn release that runs a server.
+    fs.writeFileSync(corepack, `const fs=require('fs'),path=require('path');const dir=path.join(process.env.COREPACK_HOME,'v1','yarn','4.6.0');fs.mkdirSync(dir,{recursive:true});
+fs.writeFileSync(path.join(dir,'yarn.js'),${JSON.stringify(server)});fs.writeFileSync(path.join(dir,'.corepack'),JSON.stringify({locator:{name:'yarn',reference:'4.6.0'}}));
+fs.writeFileSync(path.join(process.env.COREPACK_HOME,'args.json'),JSON.stringify({args:process.argv.slice(2),network:process.env.COREPACK_ENABLE_NETWORK}));`);
+    const dir = berryProject('yarn@4.6.0');
+    const home = path.join(tempDir(), 'home');
+    fs.mkdirSync(home);
+    const approveInstall = vi.fn(async () => true);
+    const app = await launchRepository({ folder: dir, home, approveInstall, resolvers: { ...berryResolvers, corepack: () => corepack } });
+    servers.push(app.server);
+    expect(approveInstall).toHaveBeenCalledWith(expect.objectContaining({ command: 'node corepack.js yarn@4.6.0 install --immutable' }));
+    expect(JSON.parse(fs.readFileSync(path.join(home, 'corepack', 'args.json'), 'utf8'))).toEqual({ args: ['yarn@4.6.0', 'install', '--immutable'], network: '1' });
+    expect(await get(app.server.url)).toMatch(/^berry run dev --port \d+ --strictPort --host 127\.0\.0\.1$/);
   });
 });
 

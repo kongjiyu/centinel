@@ -1264,6 +1264,15 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
               }
             },
           });
+          const liveIssue = (finding: StaticFindingInput) => ({
+            key: candidateSupportId(batch.id, finding),
+            title: finding.title.replace(/\s+/g, ' ').trim().slice(0, 160),
+            category: finding.category.slice(0, 80),
+            domain: finding.domain,
+            issueType: finding.issueType?.slice(0, 80),
+            filePath: finding.filePath.slice(0, 500),
+            lineNumber: finding.lineNumber,
+          });
           try {
           checkCancelled(signal);
           const operation = batches.length === 1 ? 'model_analysis' : `model_analysis:${batch.id}`;
@@ -1460,15 +1469,6 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
           if (evidence.rejectedCount) throw new InvalidModelAssessmentError('source_evidence', evidence.rejectedCount);
           if (candidates.rejectedCount) throw new InvalidModelAssessmentError('finding_shape', candidates.rejectedCount);
           const batchCandidates = normalizeAndDeduplicateFindings([], evidence.findings).model;
-          const liveIssue = (finding: StaticFindingInput) => ({
-            key: candidateSupportId(batch.id, finding),
-            title: finding.title.replace(/\s+/g, ' ').trim().slice(0, 160),
-            category: finding.category.slice(0, 80),
-            domain: finding.domain,
-            issueType: finding.issueType?.slice(0, 80),
-            filePath: finding.filePath.slice(0, 500),
-            lineNumber: finding.lineNumber,
-          });
           const previewIssues = batchCandidates.map(liveIssue);
           if (!parallel && previewIssues.length) {
             await this.audit({ reviewId: review.id, projectId: review.projectId, event: 'review_live_finding_titles',
@@ -1896,14 +1896,6 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
               }
             }
           }
-          const recentIssues = localFindings.slice(findingsBeforeBatch)
-            .filter(finding => !needsCitationVerification(finding))
-            .map(liveIssue);
-          if (previewIssues.length || recentIssues.length) {
-            await this.audit({ reviewId: review.id, projectId: review.projectId, event: 'review_live_finding_titles',
-              stage: 'model_analysis', detail: { issues: recentIssues, batchId: batch.id } })
-              .catch(() => { /* Activity preview delivery must not interrupt saved findings. */ });
-          }
           if (!supportCandidates.length && !uncertain.length && !missingImplementation) {
             await this.audit({ reviewId: review.id, projectId: review.projectId, event: 'review_candidate_support_saved', stage: 'model_analysis',
               detail: { batchId: batch.id, validationVersion: ASSESSMENT_VALIDATION_VERSION, candidates: [], supportedCount: 0, contradictedCount: 0, insufficientCount: 0 } });
@@ -1940,6 +1932,16 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
               detail: { batchId: batch.id, reason: error.reason, policyVersion: STATIC_REVIEW_MODEL_POLICY_VERSION } });
             // Other independent packets and full-source sweeps must still run.
           } finally {
+            if (!signal.aborted) {
+              const issues = localFindings.slice(findingsBeforeBatch)
+                .filter(finding => !needsCitationVerification(finding))
+                .map(liveIssue);
+              if (issues.length) {
+                await this.audit({ reviewId: review.id, projectId: review.projectId, event: 'review_live_finding_titles',
+                  stage: 'model_analysis', detail: { issues, batchId: batch.id } })
+                  .catch(() => { /* Live delivery must not interrupt finding retention. */ });
+              }
+            }
             const commitBatch = () => {
               if (parallel) {
                 model.push(...localFindings);

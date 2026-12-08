@@ -115,6 +115,14 @@ describe('check runner', () => {
     expect(getCheck(check.id)).toMatchObject({ projectId: 'p-new', reviewId: 'review-1', autoTestId: 'auto-1', phase: 'running' });
   });
 
+  it('sends the test focus as a full-check focus, never as a typed request that drops the fixed tests', async () => {
+    const api = fakeApi();
+    const check = startCheck({ folder: '/work/shop', documents: [], focus: 'sign-in', mode: 'browser', browserRequest: ' sign-in ' }, { api, projects: () => [] });
+    await until(() => getCheck(check.id)?.phase === 'running');
+    expect(api.startAutoTest).toHaveBeenCalledWith('p-new', { folder: '/work/shop', startupPermission: 'auto', focus: 'sign-in' });
+    expect(vi.mocked(api.startAutoTest).mock.calls[0][1]).not.toHaveProperty('request');
+  });
+
   it('reuses the project for the same folder and refreshes its files', async () => {
     const api = fakeApi();
     const existing = { id: 'p-old', name: 'shop', description: '', workspacePath: '/work/shop/', createdAt: '', updatedAt: '' };

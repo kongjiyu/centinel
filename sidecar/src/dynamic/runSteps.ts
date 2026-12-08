@@ -25,7 +25,7 @@ export type RunStep = {
 export type RunTimeline = { runId: string; state: DynamicRun['state']; verdict: DynamicRun['verdict']; reason: string | null; steps: RunStep[]; truncated: boolean; finalScreenshot: boolean };
 
 type TraceRow = {
-  step?: unknown; action?: unknown; targetDescription?: unknown; selector?: unknown; text?: unknown; result?: unknown;
+  step?: unknown; action?: unknown; targetName?: unknown; targetDescription?: unknown; selector?: unknown; text?: unknown; result?: unknown;
   error?: unknown; beforeUrl?: unknown; afterUrl?: unknown; replayScreenshotPath?: unknown; screenshotPath?: unknown;
 };
 const MAX_STEPS = 60;
@@ -69,9 +69,9 @@ export function runTimeline(workspace: string, run: DynamicRun, secrets: readonl
   const steps: RunStep[] = rows.slice(0, MAX_STEPS).map((row, index) => ({
     step: Number.isInteger(row.step) ? row.step as number : index + 1,
     action: typeof row.action === 'string' ? row.action.slice(0, 40) : 'unknown',
-    target: label(row.targetDescription, secrets) ?? label(row.selector, secrets),
+    target: label(row.targetName, secrets) ?? label(row.targetDescription, secrets) ?? label(row.selector, secrets),
     page: pagePath(row.beforeUrl),
-    result: row.result === 'failure' || row.result === 'blocked' ? row.result : 'success',
+    result: row.result === 'refused' ? 'failure' : row.result === 'failure' || row.result === 'blocked' ? row.result : 'success',
     error: short(row.error, 300, secrets),
     typedLength: typeof row.text === 'string' ? row.text.length : null,
     screenshot: !!screenshotName(row),

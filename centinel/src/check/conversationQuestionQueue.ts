@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { readPrefs } from './projectPrefs';
+import { setVisibleTimeout } from '../hooks/usePageVisible';
 import type { ConversationQuestion, ConversationRequest } from './conversationTypes';
 import type { Project, Screen } from '../types';
 
@@ -9,6 +10,13 @@ type TimerState = { key: string; initialDeadline: number; countdownDeadline?: nu
 type Countdown = { projectId: string; deadlineAt: number; progress: number };
 const TIMER_STORAGE_PREFIX = 'centinel:conversation-question-timers:';
 const MAX_TIMER_RECORDS = 100;
+// Supabase egress (7 Dec 2026): check every 15 s, never while hidden. A conversation that receives a question
+// dispatches QUESTIONS_CHANGED_EVENT so the card still appears at once.
+const QUEUE_REFRESH_MS = 15_000;
+export const QUESTIONS_CHANGED_EVENT = 'centinel:conversation-questions-changed';
+export function announceConversationQuestions() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(QUESTIONS_CHANGED_EVENT));
+}
 
 function questionFor(request: ConversationRequest): ConversationQuestion | undefined {
   if (!request.pendingQuestionId) return undefined;
@@ -87,8 +95,8 @@ export function useConversationQuestionQueue(projects: Project[], screen: Screen
     }
     let active = true;
     let running = false;
-    let timer: ReturnType<typeof setTimeout>;
-    let delay = 2500;
+    let cancelTimer: () => void = () => undefined;
+    let delay = QUEUE_REFRESH_MS;
     const refresh = async () => {
       if (running) return;
       running = true;
@@ -112,19 +120,21 @@ export function useConversationQuestionQueue(projects: Project[], screen: Screen
           return question ? [timerKey({ request: record, question }, accountId)] : [];
         }));
         pruneTimerStates(accountId, activeKeys);
-        delay = 2500;
+        delay = QUEUE_REFRESH_MS;
         setLoaded(true);
       } catch {
-        delay = Math.min(delay * 2, 30_000);
+        delay = Math.min(delay * 2, 60_000);
         setLoaded(true);
       } finally {
         running = false;
-        if (active) timer = setTimeout(refresh, delay);
+        if (active) cancelTimer = setVisibleTimeout(() => { void refresh(); }, delay);
       }
     };
+    const refreshNow = () => { if (!running) { cancelTimer(); void refresh(); } };
+    window.addEventListener(QUESTIONS_CHANGED_EVENT, refreshNow);
     setLoaded(false);
     void refresh();
-    return () => { active = false; clearTimeout(timer); };
+    return () => { active = false; cancelTimer(); window.removeEventListener(QUESTIONS_CHANGED_EVENT, refreshNow); };
   }, [accountId, enabled, projectIds]);
 
   const queue = useMemo(() => records.filter(request => !!accountId && request.ownerId === accountId).flatMap(request => {
@@ -218,10 +228,14 @@ export function useConversationQuestionQueue(projects: Project[], screen: Screen
   }, [accountId, enabled, acceptUpdatedRequest]);
 
   const pendingProjects = useMemo(() => new Set(queue.map(item => item.request.projectId)), [queue]);
+  // DESIGN.md §4.5: a project shows its own oldest pending question. An older question in another project must not
+  // hide it (alpha finding, 6 Dec 2026). The first-choice countdown still follows the global head only.
+  const headFor = useCallback((projectId: string) => queue.find(item => item.request.projectId === projectId), [queue]);
   const activeCountdown = countdown && head && countdown.projectId === head.request.projectId ? countdown : undefined;
   return {
     loaded,
     head,
+    headFor,
     pendingProjects,
     countdown: activeCountdown,
     secondsRemaining: activeCountdown ? Math.max(0, Math.ceil((activeCountdown.deadlineAt - now) / 1000)) : undefined,

@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
+import { ModelProviderError } from '../../review/retry.js';
+import { appPortOrigins, MAX_EXTRA_PORTS } from '../workspace/listeningPorts.js';
 import type { DiscoveryResult } from '../environment/controlDiscovery.js';
 import type { EnvironmentInput, EnvironmentProfile } from '../environment/types.js';
 import type { CheckDefinition, CheckResult, DynamicRun, MissionInput } from '../types.js';
 import type { InstallPlan, LaunchedApp, LaunchEvent } from './launcher.js';
 import { LaunchError } from './launcher.js';
 import { AUTO_TEST_PLAN_SCHEMA, AUTO_TEST_SYSTEM_PROMPT, buildPlanPrompt, MAX_REQUEST_TESTS, planReply, presetToTest, validatePlan, type AutoTest, type AutoTestControl, type AutoTestPreset, type AutoTestRequest, type DroppedTest } from './planner.js';
-import type { RepoDigest } from './repoDigest.js';
+import type { RepoDigest, RepoSetup } from './repoDigest.js';
 import { PROVIDER_PAUSE_MESSAGES, reviewProviderPause } from '../../review/providerPause.js';
 import { unitState, type UnitSummary } from './unitTests.js';
 import { autoRepeatable } from './suite.js';
-import { explorationSummary, exploratoryTests, FULL_SUITE, smokeBlocksTesting, smokeResult, usabilitySummary, usabilityTest, type AutoTestKind, type AutoTestSuite, type ExplorationSummary, type SmokeResult, type UsabilitySummary } from './suite.js';
+import { accessResult, explorationSummary, exploratoryTests, FULL_SUITE, smokeBlocksTesting, smokeResult, type AccessResult, usabilitySummary, usabilityTest, type AutoTestKind, type AutoTestSuite, type ExplorationSummary, type SmokeResult, type UsabilitySummary } from './suite.js';
 
 /**
  * Autonomous Dynamic testing: read a folder, start its app, plan tests, run them in
@@ -30,18 +32,21 @@ export type AutoTestEntry = {
   /** Fixed full-check tests (18 Nov 2026); absent for tests the AI wrote. */
   kind?: AutoTestKind;
   smoke?: SmokeResult;
+  access?: AccessResult;
   exploration?: ExplorationSummary;
   usability?: UsabilitySummary;
   unit?: UnitSummary;
   /** The first attempt of a test that was run again: after it could not run, or to confirm a failure (19 Nov 2026). */
   firstAttempt?: { runId: string | null; reason: string | null; state?: AutoTestState; checkResults?: CheckResult[]; explanation?: string | null };
+  /** A run that could not finish before the first failure; the failure then gets its own confirming run (DEF-6, 30 Nov 2026). */
+  blockedAttempt?: { runId: string | null; reason: string | null; state?: AutoTestState; checkResults?: CheckResult[]; explanation?: string | null };
 };
 export type AutoTestLane = { id: string; url: string | null; environmentId: string | null; state: 'starting' | 'idle' | 'running' | 'stopped' | 'failed'; currentTestId: string | null };
 export type AutoTestSession = {
   schemaVersion: 1; id: string; projectId: string; ownerId: string; folder: string;
   createdAt: string; updatedAt: string; stage: AutoTestStage;
   error: { reason: string; message: string; log?: string } | null;
-  repository: { fingerprint: string; files: number; routes: number; forms: number; requirements: boolean; truncated: boolean; persistence: string[] } | null;
+  repository: { fingerprint: string; files: number; routes: number; forms: number; requirements: boolean; truncated: boolean; persistence: string[]; setup?: RepoSetup } | null;
   launch: { recipeId: string; label: string; framework: string; url: string | null; portHonored: boolean | null; installing: boolean; installStarted?: boolean; log: string } | null;
   exploration: { pages: Array<{ path: string; controls: number }>; controls: number } | null;
   lanes: AutoTestLane[]; laneLimit: number; laneNote: string | null;
@@ -49,6 +54,8 @@ export type AutoTestSession = {
   summary: { passed: number; failed: number; uncertain: number; blocked: number; notTested: number; limitations: string[] } | null;
   /** Project conversation (additive): the person's request, the model's plain reply, and saved tests to run. */
   request?: AutoTestRequest | null;
+  /** A full check's optional test focus (6 Dec 2026): steers which tests are written; the fixed tests still run. */
+  focus?: string;
   reply?: string | null;
   presets?: AutoTestPreset[];
   /** False when only saved tests run, without writing new ones. */
@@ -59,6 +66,11 @@ export type AutoTestSession = {
   suite?: AutoTestSuite;
 };
 
+/** An empty or unparsable structured answer the provider itself marks as safe to request again. */
+export function isMalformedProviderAnswer(error: unknown): boolean {
+  return error instanceof ModelProviderError && error.malformed === true && error.retryable === true;
+}
+
 export type AutoTestDeps = {
   digest(folder: string): Promise<RepoDigest>;
   launch(input: { folder: string; recipeId?: string; port?: number; signal: AbortSignal; onEvent?(event: LaunchEvent): void; approveInstall?(plan: InstallPlan): Promise<boolean> }): Promise<LaunchedApp>;
@@ -68,7 +80,11 @@ export type AutoTestDeps = {
   /** The project's own unit tests (plain Vitest only). Absent: the full check skips them. */
   runUnitTests?(input: { folder: string; signal: AbortSignal }): Promise<UnitSummary>;
   explainFailure?(input: { test: AutoTestEntry; run: DynamicRun; excerpts: string; signal: AbortSignal }): Promise<string | null>;
+  /** For each expected text: whether the repository's code or requirements contain it (see textGrounding.ts). */
+  groundText?(folder: string, texts: string[]): Promise<boolean[]>;
   saveEnvironment(input: EnvironmentInput, id?: string): Promise<EnvironmentProfile>;
+  /** Other local ports the started app listens on (its API, for example); they become allowed localhost origins. */
+  appPorts?(app: LaunchedApp): Promise<number[]>;
   recordData(environmentId: string, kind: 'preparation' | 'cleanup', note: string): Promise<void>;
   saveMission(input: MissionInput): Promise<{ missionId: string; revisionId: string }>;
   startRun(input: { revisionId: string; environmentId: string; idempotencyKey: string; laneId: string }): Promise<string>;
@@ -87,7 +103,7 @@ const TERMINAL_RUN = new Set(['completed', 'blocked', 'cancelled', 'interrupted'
 const RUN_POLL_MS = 1000;
 const RUN_WAIT_LIMIT_MS = 6 * 60_000;
 
-export function newAutoTestSession(input: { id: string; projectId: string; ownerId: string; folder: string; lanes?: number; now?: Date; request?: AutoTestRequest | null; presets?: AutoTestPreset[]; planning?: boolean; startupPermission?: StartupPermission; suite?: AutoTestSuite }): AutoTestSession {
+export function newAutoTestSession(input: { id: string; projectId: string; ownerId: string; folder: string; lanes?: number; now?: Date; request?: AutoTestRequest | null; focus?: string; presets?: AutoTestPreset[]; planning?: boolean; startupPermission?: StartupPermission; suite?: AutoTestSuite }): AutoTestSession {
   const at = (input.now ?? new Date()).toISOString();
   return {
     schemaVersion: 1, id: input.id, projectId: input.projectId, ownerId: input.ownerId, folder: input.folder,
@@ -95,10 +111,12 @@ export function newAutoTestSession(input: { id: string; projectId: string; owner
     lanes: [], laneLimit: Math.min(MAX_LANES, Math.max(1, Math.floor(input.lanes ?? DEFAULT_LANES))), laneNote: null,
     tests: [], dropped: [], summary: null,
     ...(input.request ? { request: input.request } : {}),
+    ...(input.focus && !input.request ? { focus: input.focus } : {}),
     ...(input.presets?.length ? { presets: input.presets } : {}),
     ...(input.planning === false ? { planning: false } : {}),
     ...(input.startupPermission ? { startupPermission: input.startupPermission } : {}),
-    // A full check (no typed request, new tests planned) also runs the fixed smoke, exploratory and usability tests.
+    // A full check (no typed request, new tests planned) also runs the fixed smoke, exploratory and usability tests,
+    // with or without a test focus.
     ...(input.suite ? { suite: input.suite } : !input.request && input.planning !== false ? { suite: { ...FULL_SUITE } } : {}),
   };
 }
@@ -133,6 +151,7 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
   const now = () => (deps.now?.() ?? new Date()).toISOString();
   const sleep = deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   const servers = new Map<string, LaunchedApp>();
+  const extraPortsByLane = new Map<string, Set<number>>();
   let saving = Promise.resolve();
   let persistenceError: unknown;
   let admissionError: unknown;
@@ -169,6 +188,7 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
       fingerprint: digest.fingerprint, files: new Set(digest.entries.map(entry => entry.path)).size, routes: digest.routes.length,
       forms: digest.forms.length, requirements: !!digest.requirementsText, truncated: digest.truncated,
       persistence: digest.persistenceHints.map(hint => hint.detail).slice(0, 10),
+      ...(digest.setup ? { setup: digest.setup } : {}),
     };
     checkCancelled();
 
@@ -203,6 +223,7 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
     const controlLabels = new Map<string, string>();
     const kinds = new Map<string, AutoTestKind>();
     let smokeEntry: AutoTestEntry | null = null;
+    let accessEntry: AutoTestEntry | null = null;
     for (const preset of session.presets ?? []) {
       const test = presetToTest(preset, { appUrl: first.server.url, projectId: session.projectId });
       if (test) planned.push(test); else session.dropped.push({ name: preset.name, reason: 'This saved test could not be rebuilt for the running app.' });
@@ -223,13 +244,25 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
           requirementRef: null, sourceRefs: [], checks: [], startPath: '/',
           reason: failed ? `${failed} of ${smoke.pages.length} pages showed an error.` : null, startedAt: now(), finishedAt: now(),
         };
+        // Signed-out access, read from the same scan; added only when an address looks like a page for signed-in users.
+        const access = accessResult(discovery);
+        if (access.pages.length) {
+          const open = access.pages.filter(page => !page.ok).length;
+          accessEntry = {
+            id: randomUUID(), kind: 'access', name: 'Signed-out visitors cannot open member pages', state: open ? 'failed' : 'passed', access,
+            goal: `Open ${access.pages.length} page${access.pages.length === 1 ? '' : 's'} whose address suggests ${access.pages.length === 1 ? 'it is' : 'they are'} for signed-in users, without signing in.`,
+            rationale: 'Access test: Centinel opens each page with nobody signed in and reads whether it was sent to sign in, was told to sign in, or was shown a form. Which pages are for signed-in users is judged from the address only. No AI is involved.',
+            requirementRef: null, sourceRefs: [], checks: [], startPath: access.pages[0].path,
+            reason: open ? `${open} of ${access.pages.length} pages showed a form to a signed-out visitor.` : null, startedAt: now(), finishedAt: now(),
+          };
+        }
         // Shown while tests are written, and kept if a later step fails.
-        session.tests = [smokeEntry];
+        session.tests = [smokeEntry, ...(accessEntry ? [accessEntry] : [])];
         await persist();
         if (smokeBlocksTesting(smoke)) {
           session.laneNote = 'The first page of the app answers with a server error, so the other browser tests did not run.';
           await stage('summarizing');
-          session.summary = { passed: 0, failed: 1, uncertain: 0, blocked: 0, notTested: 0, limitations: [session.laneNote] };
+          session.summary = { passed: accessEntry?.state === 'passed' ? 1 : 0, failed: 1 + (accessEntry?.state === 'failed' ? 1 : 0), uncertain: 0, blocked: 0, notTested: 0, limitations: [session.laneNote] };
           session.stage = 'completed';
           return session;
         }
@@ -238,7 +271,15 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
 
       await stage('planning');
       const request = session.request ?? null;
-      const raw = await deps.generate({ systemPrompt: AUTO_TEST_SYSTEM_PROMPT, prompt: buildPlanPrompt({ appUrl: first.server.url, digest, discovery, request }), outputSchema: AUTO_TEST_PLAN_SCHEMA, signal });
+      const planInput = { systemPrompt: AUTO_TEST_SYSTEM_PROMPT, prompt: buildPlanPrompt({ appUrl: first.server.url, digest, discovery, request, focus: request ? null : session.focus ?? null }), outputSchema: AUTO_TEST_PLAN_SCHEMA, signal };
+      // One empty or unreadable answer from the provider gets one more request (26 Nov 2026, DEF-7).
+      // Capacity, quota and billing stops, cancellation and every other error still end planning at once.
+      const raw = await deps.generate(planInput).catch(async error => {
+        if (signal.aborted || reviewProviderPause(error) || !isMalformedProviderAnswer(error)) throw error;
+        return deps.generate(planInput);
+      });
+      // Counts only, never test content: helps tell a short plan from tests dropped by validation.
+      console.info(`[autotest] plan returned ${Array.isArray((raw as { tests?: unknown })?.tests) ? (raw as { tests: unknown[] }).tests.length : 0} tests`);
       const plan = validatePlan(raw, { appUrl: first.server.url, projectId: session.projectId, digest, discovery, ...(request ? { maxTests: request.base ? 1 : MAX_REQUEST_TESTS } : {}) });
       session.dropped.push(...plan.dropped);
       if (request) session.reply = planReply(raw);
@@ -254,6 +295,7 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
     await deps.validatePlanned?.(planned);
     session.tests = [
       ...(smokeEntry ? [smokeEntry] : []),
+      ...(accessEntry ? [accessEntry] : []),
       ...planned.map((test): AutoTestEntry => {
         const kind = kinds.get(test.id);
         return {
@@ -336,10 +378,18 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
             servers.set(lane.id, app);
           }
           const origin = new URL(app.server.url).origin;
+          // The app's own extra ports (26 Nov 2026, user decision): only ports of the process group Centinel started.
+          // A restarted copy is ready once its page loads, which can be before its API listens again, so the
+          // ports this lane's app opened earlier stay allowed.
+          const lanePorts = extraPortsByLane.get(lane.id) ?? new Set<number>();
+          for (const port of await deps.appPorts?.(app).catch(() => []) ?? []) lanePorts.add(port);
+          extraPortsByLane.set(lane.id, lanePorts);
+          console.info(`[autotest] ${lane.id}: ${Math.max(0, [...lanePorts].filter(port => port !== app.server.port).length)} extra local port(s) allowed`);
+          const extraOrigins = appPortOrigins([...lanePorts].slice(0, MAX_EXTRA_PORTS), app.server.port);
           const mission: MissionInput = { ...test.mission, targetUrl: new URL(new URL(test.mission.targetUrl).pathname + new URL(test.mission.targetUrl).search, origin).href, checks: test.mission.checks.map(check => check.kind === 'url' ? { ...check, expected: new URL(new URL(check.expected).pathname + new URL(check.expected).search, origin).href } : check) };
           const environment = await deps.saveEnvironment({
             name: `Auto test – ${session.folder.split(/[\\/]/).filter(Boolean).pop() ?? 'app'} · ${lane.id.replace('lane-', 'lane ')}`,
-            targetUrl: origin + '/', allowedOrigins: [origin], viewport: { width: 1280, height: 720 },
+            targetUrl: origin + '/', allowedOrigins: [...new Set([origin, ...extraOrigins])], viewport: { width: 1280, height: 720 },
             accountRole: 'Visitor', requiredVariables: [], targetVersion: digest.fingerprint.slice(0, 12),
             startupInstructions: `Started automatically by Centinel Auto test with "${first.recipe.label}".`,
             actionPolicy: { schemaVersion: 1, interactions: test.controls.map(control => ({ selector: control.selector, actions: control.actions, ...(control.repeatable || autoRepeatable(control, controlLabels.get(control.selector)) ? { repeatable: true } : {}) })), allowCoordinates: false },
@@ -350,7 +400,7 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
           entry.missionId = saved.missionId;
           entry.revisionId = saved.revisionId;
           await deps.beforeAction?.();
-          const runId = await deps.startRun({ revisionId: saved.revisionId, environmentId: environment.id, idempotencyKey: `autotest:${session.id.slice(0, 8)}:${entry.id}${entry.firstAttempt ? ':retry' : ''}`, laneId: lane.id });
+          const runId = await deps.startRun({ revisionId: saved.revisionId, environmentId: environment.id, idempotencyKey: `autotest:${session.id.slice(0, 8)}:${entry.id}${entry.blockedAttempt ? ':confirm' : entry.firstAttempt ? ':retry' : ''}`, laneId: lane.id });
           entry.runId = runId;
           await persist();
           let run = await deps.getRun(runId);
@@ -406,7 +456,11 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
         //   make a one-off mistake (an extra click). Fixed tests use deterministic checks and are not rerun.
         // Capacity stops, lost progress and cancellation never retry.
         const confirm = entry.state === 'failed' && !entry.kind;
-        if ((entry.state === 'blocked' || confirm) && !entry.firstAttempt && !signal.aborted && !persistenceError && !admissionError) {
+        const mayRun = !signal.aborted && !persistenceError && !admissionError;
+        // A failure that followed a run that could not finish is confirmed like any first failure.
+        const blockedThenFailed = confirm && entry.firstAttempt?.state === 'blocked' && !entry.blockedAttempt;
+        if (((entry.state === 'blocked' || confirm) && !entry.firstAttempt || blockedThenFailed) && mayRun) {
+          if (blockedThenFailed) entry.blockedAttempt = entry.firstAttempt;
           entry.firstAttempt = { runId: entry.runId ?? null, reason: entry.reason ?? null, state: entry.state, checkResults: entry.checkResults, explanation: entry.explanation ?? null };
           Object.assign(entry, { state: 'queued' as const, runId: undefined, missionId: undefined, revisionId: undefined, reason: null, checkResults: undefined, explanation: undefined, finishedAt: undefined });
           queue.push(entry);
@@ -419,6 +473,21 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
           } else if (entry.state !== 'failed') {
             // The confirming run could not run: keep the first run's failure as the result.
             Object.assign(entry, { state: 'failed' as const, runId: first.runId ?? undefined, checkResults: first.checkResults, explanation: first.explanation ?? null, reason: first.reason });
+          }
+        }
+        // A confirmed failure that rests only on expected text the repository never contains is unclear: the AI may
+        // have invented the text (6 Dec 2026, alpha: "Sign In" expected on a dialog titled "Login").
+        if (entry.state === 'failed' && !entry.kind && deps.groundText) {
+          const failedIds = new Set((entry.checkResults ?? []).filter(result => result.verdict === 'failed').map(result => result.checkId));
+          const failed = entry.checks.filter(check => failedIds.has(check.id));
+          const texts = failed.flatMap(check => check.kind === 'visible_text' && check.expected ? [check.expected] : []);
+          if (failed.length && texts.length === failed.length) {
+            const grounded = await deps.groundText(session.folder, texts).catch(() => texts.map(() => true));
+            const invented = texts.filter((_, index) => !grounded[index]);
+            if (invented.length === texts.length) {
+              entry.state = 'uncertain';
+              entry.reason = `The expected text “${invented[0].slice(0, 80)}” does not appear in the app's code or requirements, so the test may have expected the wrong text. It is not counted as a problem.`;
+            }
           }
         }
         lane.currentTestId = null;
@@ -441,10 +510,12 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
     const limitations = [
       'Only the journeys listed were tested; this is not a complete test of the app.',
       'Pass and fail come from Centinel\'s own checks on the page, not from the AI\'s opinion.',
+      'Requests the app makes to servers outside its own local addresses are blocked and never sent, so features that need a remote service (for example a hosted database) may show errors or no data.',
       ...(session.dropped.length ? [`${session.dropped.length} proposed test(s) were dropped because they could not be checked safely.`] : []),
       ...(digest.truncated ? ['The repository was larger than what the AI could read at once; some files were not considered.'] : []),
       ...(session.laneNote ? [session.laneNote] : []),
       ...(session.tests.some(test => test.kind === 'exploratory') ? ['Exploration is bounded to 25 steps and safe clicks; screens it did not reach were not tested.'] : []),
+      ...(session.tests.some(test => test.kind === 'access') ? ['The signed-out access test judges which pages are for signed-in users from their address only, opens each one once with nobody signed in, and fails a page only when it shows a form without a sign-in message. Pages that show private data without a form, and what a signed-in user of the wrong role can see, are not tested.'] : []),
       ...(session.tests.some(test => test.kind === 'usability') ? ['Usability rules cover labels, keyboard reach and focus on the first page only; they are not a full accessibility audit or a study with real users.'] : []),
     ];
     session.summary = { passed: count('passed'), failed: count('failed'), uncertain: count('uncertain'), blocked: count('blocked'), notTested: count('not_tested'), limitations };

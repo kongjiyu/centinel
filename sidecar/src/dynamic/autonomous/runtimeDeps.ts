@@ -1,4 +1,6 @@
+import { repositoryTexts, textIsGrounded, type RepositoryTexts } from './textGrounding.js';
 import path from 'node:path';
+import { listeningPortsOfGroup } from '../workspace/listeningPorts.js';
 import { ConfiguredTextModelProvider } from '../../review/modelProvider.js';
 import type { ModelProviderSettings } from '../../review/types.js';
 import { cancelSession } from '../../dynamicRunner.js';
@@ -68,12 +70,19 @@ export function createAutoTestDeps(input: {
     if (!response || response.status >= 400) throw new DynamicContractError(([400, 404, 409, 503] as const).find(code => code === response?.status) ?? 503, (response?.body as { error?: string })?.error ?? 'Dynamic request failed.');
     return response.body;
   };
+  let groundingCache: Promise<RepositoryTexts> | undefined;
   return Promise.resolve({
     digest: folder => buildRepoDigest(folder),
     launch: options => launchRepository({ ...options, home: input.home }),
+    appPorts: app => listeningPortsOfGroup(app.server.pid),
     discover: (url, paths, options) => discoverControls(new URL(url), { paths, maxPaths: 19, maxControls: 60, ...(options?.collectHealth ? { collectHealth: true } : {}) }),
     generate: request => analyze('autotest-plan', request),
     runUnitTests: ({ folder, signal }) => runProjectUnitTests({ folder, signal, ownerId: input.ownerId, projectId, receiptRoot: path.join(path.dirname(input.home), 'autotest-unit') }),
+    groundText: async (folder, texts) => {
+      groundingCache ??= repositoryTexts(folder);
+      const repository = await groundingCache;
+      return texts.map(text => textIsGrounded(repository, text));
+    },
     explainFailure: async ({ test, run, excerpts, signal }) => {
       const checks = (run.checks ?? []).map(result => {
         const definition = test.checks.find(check => check.id === result.checkId);

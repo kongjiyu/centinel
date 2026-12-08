@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AutoTestEntry, AutoTestSession } from '../autotest/types';
 import type { Finding, Requirement, StaticSession } from '../types';
-import { browserProblem, buildCheckResult, codeProblem, displayTitle, tallyRequirements } from './result';
+import { browserProblem, buildCheckResult, checkProblemSummary, codeProblem, hasCoverageGaps, displayTitle, tallyRequirements } from './result';
+import { problemCountTone } from '../components/ProblemCountIcon';
 import type { CheckRecord } from './types';
 
 const check = (patch: Partial<CheckRecord> = {}): CheckRecord => ({
@@ -50,6 +51,21 @@ describe('check result', () => {
     expect(result.notChecked).toEqual([]);
   });
 
+  it('lists a member page that showed a form to a signed-out visitor as a browser problem', () => {
+    const access = test({ id: 'acc', kind: 'access', name: 'Signed-out visitors cannot open member pages', state: 'failed', runId: undefined, checks: [], checkResults: [], sourceRefs: [], requirementRef: null, explanation: null,
+      access: { pages: [
+        { path: '/tournaments/create', ok: false, basis: 'the address contains “create”', fields: 3, fieldNames: ['Name', 'Venue', 'Fee'], outcome: 'form_shown' },
+        { path: '/notifications', ok: true, basis: 'the address contains “notifications”', fields: 0, fieldNames: [], outcome: 'sign_in_prompt' },
+      ] } });
+    const problem = browserProblem(access);
+    expect(problem.browserChecks).toEqual([{
+      expected: '/tournaments/create sends a signed-out visitor to sign in, or says sign-in is needed (the address contains “create”, so it looks like a page for signed-in users).',
+      observed: 'A signed-out visitor saw a form with 3 fields (Name, Venue, Fee) and no sign-in message.',
+    }]);
+    expect(buildCheckResult({ check: check({ mode: 'browser', reviewId: undefined }), review: null, findings: [], autoTest: session([access]), requirements: [] }).proven.map(item => item.title))
+      .toEqual(['Signed-out visitors cannot open member pages']);
+  });
+
   it('never gives a code problem the Browser mark, because the link is not built', () => {
     expect(codeProblem(finding()).marks).toEqual(['code']);
     expect(browserProblem(test()).marks).toEqual(['browser']);
@@ -71,6 +87,12 @@ describe('check result', () => {
     expect(result.browserState).toBe('not_requested');
     expect(result.browserGaps).toEqual(['Browser tests did not start: the browser test service was not available.']);
     expect(result.verdict).toBe('The check finished with gaps.');
+  });
+
+  it('never shows the internal pre-check term when the assessment is not loaded (alpha A-3)', () => {
+    const result = buildCheckResult({ check: check({ mode: 'code' }), review: review({ status: 'blocked', failureReason: 'Evidence sufficiency assessment blocked this Review.' }), findings: [], requirements: [], autoTest: null });
+    expect(result.codeGaps.join(' ')).not.toMatch(/Evidence sufficiency/);
+    expect(result.codeGaps).toContain('The code review stopped before it finished: Centinel could not prepare enough of the selected code to review it, so no AI review ran. Try a smaller folder or fewer files.');
   });
 
   it('reports the Code blocker separately after an unsupported Browser startup', () => {
@@ -109,6 +131,13 @@ describe('check result', () => {
     const result = buildCheckResult({ check: check(), review: review(), findings: [], autoTest: session([test({ state: 'passed', checkResults: [] })]), requirements: [] });
     expect(result.verdict).toBe('No problems found.');
     expect(result.verdictDetail).toBe('Centinel checked the code and 1 browser test.');
+  });
+
+  it('does not call a check clean when a browser test could not finish (alpha, 6 Dec 2026)', () => {
+    const result = buildCheckResult({ check: check(), review: review(), findings: [], autoTest: session([test({ state: 'passed', checkResults: [] }), test({ id: 't2', name: 'Reach registration', state: 'blocked', reason: 'no control' })]), requirements: [] });
+    expect(result.verdict).toBe('The check finished with gaps.');
+    expect(result.verdictDetail).toBe('Some parts were not checked. They are listed below.');
+    expect(hasCoverageGaps(result)).toBe(true);
   });
 
   it('is not finished while a part is running', () => {
@@ -195,7 +224,7 @@ describe('fixed full-check tests', () => {
     const complete = test({ id: 'e2', kind: 'exploratory', name: 'Explore the app', state: 'passed', exploration: { screens: 5, actions: 5, untried: 0, outOfScope: 4, truncated: false } });
     const done = buildCheckResult({ check: check({ autoTestId: 'a', mode: 'browser' }), review: null, findings: [], requirements: [], autoTest: session([complete]) });
     expect(done.notChecked).toEqual([]);
-    expect(done.notes).toContain('The exploratory test reached 5 screens and pressed 5 controls. It tried every control it was allowed to press. 4 controls that need typing or would order, pay, delete or send are never pressed by exploration.');
+    expect(done.notes).toContain('The exploratory test reached 5 screens and pressed 5 controls. It tried every control it was allowed to press. 4 other controls were not pressed: exploration never types, orders, pays, deletes or sends, and it skips controls it cannot tell apart from others with the same name.');
   });
 });
 
@@ -219,13 +248,31 @@ describe('project unit tests in a check', () => {
 });
 
 describe('what counts as not checked', () => {
+  it('never calls a finished check with no browser test clean, and shows why none ran (alpha A-6)', () => {
+    const reply = 'No tests can be written: the scanned pages expose zero interactive controls.';
+    const empty = session([], { reply, exploration: { pages: [{ path: '/', controls: 0 }, { path: '/register', controls: 0 }], controls: 0 }, summary: { passed: 0, failed: 0, uncertain: 0, blocked: 0, notTested: 0, limitations: [] } });
+    const browserOnly = buildCheckResult({ check: check({ mode: 'browser', reviewId: undefined }), review: null, findings: [], requirements: [], autoTest: empty });
+    expect(browserOnly.verdict).toBe('Nothing was tested in the browser.');
+    expect(browserOnly.verdictDetail).toBe('No browser test ran. The reason is shown below.');
+    expect(browserOnly.browserGaps).toEqual([`Browser tests did not run: no test was written. The app started, but Centinel found no links, buttons or fields on the pages it opened (/, /register). The app may not have loaded, for example because settings it needs are missing. The AI said: “${reply}”`]);
+    expect(browserOnly.notChecked).toHaveLength(1);
+    // The sidebar, header and project panel show a warning, not a clean tick.
+    expect(checkProblemSummary(browserOnly)).toMatchObject({ problemCount: 0, coverageIncomplete: true });
+    expect(problemCountTone(checkProblemSummary(browserOnly))).toBe('incomplete');
+    expect(problemCountTone({ problemCount: 0 })).toBe('none');
+    // With a finished code review the check finished with gaps instead.
+    const both = buildCheckResult({ check: check(), review: review(), findings: [], requirements: [], autoTest: session([], { exploration: { pages: [{ path: '/', controls: 4 }], controls: 4 } }) });
+    expect(both.verdict).toBe('The check finished with gaps.');
+    expect(both.browserGaps).toEqual(['Browser tests did not run: no test was written.']);
+  });
+
   it('does not list a project without unit tests as a gap, but does list tests Centinel cannot run', () => {
     const unit = (present: boolean, reason: string) => test({ id: 'u', kind: 'unit', name: 'Project unit tests', state: 'not_tested', checks: [], checkResults: undefined, sourceRefs: [],
       unit: { outcome: 'unsupported', script: null, framework: null, counts: null, failures: [], reason, present } });
-    const none = buildCheckResult({ check: check({ mode: 'browser' }), review: null, findings: [], requirements: [], autoTest: session([unit(false, 'The project has no unit tests.')]) });
+    const none = buildCheckResult({ check: check({ mode: 'browser' }), review: null, findings: [], requirements: [], autoTest: session([unit(false, 'The project has no unit tests.'), test({ id: 'b', state: 'passed', checkResults: [] })]) });
     expect(none.notChecked).toEqual([]);
     expect(none.unitTests?.line).toBe('This project has no unit tests.');
-    const jest = buildCheckResult({ check: check({ mode: 'browser' }), review: null, findings: [], requirements: [], autoTest: session([unit(true, "The project's tests use Jest. Centinel can only run a plain Vitest script for now.")]) });
+    const jest = buildCheckResult({ check: check({ mode: 'browser' }), review: null, findings: [], requirements: [], autoTest: session([unit(true, "The project's tests use Jest. Centinel can only run a plain Vitest script for now."), test({ id: 'b', state: 'passed', checkResults: [] })]) });
     expect(jest.notChecked).toEqual(["Unit tests did not run: The project's tests use Jest. Centinel can only run a plain Vitest script for now."]);
   });
 });
