@@ -1172,8 +1172,3 @@ button.ck-toolbar-item:not(:disabled) { cursor: pointer; }
 .ck-conversation-attachment button:hover { color: var(--color-text); background: var(--color-surface-hover); }
 .ck-conversation-attachment button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 @media (pointer: coarse) { .ck-conversation-attachment button { min-inline-size: 44px; min-block-size: 44px; } }
-
-.ck-governance { padding: 14px 16px; border: 1px solid var(--color-border, #e9e5de); border-radius: 12px; }
-.ck-governance > * + * { margin-top: 8px; }
-.ck-governance h4 { margin: 10px 0 3px; }
-.ck-governance code { overflow-wrap: anywhere; }

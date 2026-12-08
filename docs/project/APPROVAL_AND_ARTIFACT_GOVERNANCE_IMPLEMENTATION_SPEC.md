@@ -88,3 +88,11 @@ Run `node scripts/approval-governance-e2e.cjs` from the repository root with thi
 Run identifiers: project `d56c61e5-3897-4797-92e7-1dbf740ef2c7`, Review `1e03147a-18ad-4d78-92c7-58c14b3f07c5`, Browser session `0491a83a-5b4c-4bfc-b2f4-5369246a2303`. Screen captures and the video are in the ignored `evidence/approval-governance-e2e/` directory. Browser smoke passed, while explorer and usability were blocked and unit execution was not tested. The renderer was driven in Chromium on Windows. The native Tauri window launched separately. Live-provider judgment and physical native-window interaction remain unverified.
 
 Implementation scope: `New Check` keeps the pre-run approval choice in its existing device-local Check index. The backend creates the durable pending request when an eligible opted-in result is opened. For a conversational Check, use the explicit request from the saved result. Cross-device discovery of a pre-run pending intent and automatic follow-up planning are not part of the verified path.
+
+## Review workers and document findings — 9 December 2026
+
+With `CENTINEL_CODE_REVIEW_WORKERS=3`, each available worker takes the next queued batch as its previous batch settles. The same pool runs standards/design governance alongside code work and assigns independent conflict checks after the main batches finish. The Review records worker activity from real batch start and finish events.
+
+Review the Sample Shop in Code-only mode with its coding standards and design spec selected. Watch for a worker to take a second batch while other workers still have active rows. The conflicting JavaScript quote rules in the local Sample Shop standards are a manual test case. A verified defect appears in **Document Issues** during Live and in the saved result. A clean or still-unchecked document adds no row. Saved governance evidence remains available in exports.
+
+For a controlled check, run `pnpm --filter @centinel/sidecar test staticReviewOrchestrator assessmentBatches codeReviewRequirementDetection batchCache` and `pnpm --filter centinel test CheckScreen check/live`. The local browser script above also checks that a conflicting design rule appears in **Document Issues** and that exports retain governance evidence.

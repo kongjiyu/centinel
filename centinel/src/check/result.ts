@@ -1,6 +1,6 @@
 import type { AutoTestEntry, AutoTestSession, AutoTestState, UnitTestSummary } from '../autotest/types';
 import { plainReason } from './plainReason';
-import { shortReviewIssueTitle } from '../components/ReviewIssues';
+import { reviewIssueCategory, shortReviewIssueTitle } from '../components/ReviewIssues';
 import { isActive as autoTestActive } from '../autotest/types';
 import { effectiveFindingStatus } from '../findingStatus';
 import { reviewCoverageGaps, unverifiedPartLocation, unverifiedPartReason } from '../reviewCoverage';
@@ -41,6 +41,7 @@ export type CheckProblem = {
   testRef?: { sessionId: string; testId: string; reusable: boolean };
   requirementRef?: string | null;
   needsCitationCheck?: boolean;
+  documentIssue?: true;
 };
 
 export type RequirementTally = { total: number; notMet: number; met: number; notChecked: number; notMetNames: string[]; metNames?: string[] };
@@ -129,6 +130,7 @@ export function codeProblem(finding: Finding): CheckProblem {
     recommendation: finding.recommendation || undefined,
     findingId: finding.id,
     requirementRef: finding.requirementId ?? null,
+    ...(reviewIssueCategory(finding) === 'Document' ? { documentIssue: true as const } : {}),
     needsCitationCheck: finding.location?.sourceLocator?.citationEvidence?.verification === 'needs_verification',
   };
 }

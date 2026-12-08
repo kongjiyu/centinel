@@ -10,7 +10,7 @@ import { BatchCachePersistenceError, batchRequestIdentity, projectPublicAssessme
   type BatchCacheBasis, type ProviderPauseBatchBasis, type RecoveryBatchBasis } from './batchCacheValidation.js';
 import { ReviewHarness } from './harness.js';
 import { SourceIndexStopped } from './sourceIndexJobs.js';
-import { analysisMapForBatchPrompt, contextForAssessmentBatch, planAssessmentBatches, findingsWithinBatch, type AssessmentSourceSegment } from './assessmentBatches.js';
+import { analysisMapForBatchPrompt, contextForAssessmentBatch, planAssessmentBatches, findingsWithinBatch, isAssessmentDocument, REVIEW_FEATURE_BATCH_SIZE, type AssessmentSourceSegment } from './assessmentBatches.js';
 import { prepareAssessmentPlan } from './assessmentPlan.js';
 import { assessmentBatchName, PARALLEL_REVIEW_WORKERS, runBatchWorkers, type CodeReviewQueue } from './batchWorkers.js';
 import { ASSESSMENT_VALIDATION_VERSION, CANDIDATE_SUPPORT_SCHEMA, MAX_SUPPORT_CANDIDATES, MAX_SUPPORT_CANDIDATE_TEXT, candidateSupportId, candidateSemanticKey, schemaForAssessmentMap, InvalidModelAssessmentError, validateAssessmentResponse, validateCandidateSupportResponse, partitionFindingCandidates, validateFindingEvidence, assessedArtifactIds, inspectedAssessmentReferences, type CandidateSupportAuthority } from './assessmentValidation.js';
@@ -34,7 +34,7 @@ import { toModelUsageRecord } from './usageAudit.js';
 import { compactAnalysisMapForPrompt, deterministicFactsForPacket } from './promptContextCompaction.js';
 import { assertPreparedIteration, prepareReviewIteration } from './iteration.js';
 
-export const STATIC_REVIEW_MODEL_POLICY_VERSION = 'review-2026-12-06-requirement-boundaries-v26';
+export const STATIC_REVIEW_MODEL_POLICY_VERSION = 'review-2026-12-09-document-defects-v27';
 const SEMANTIC_SUPPORT_CHALLENGE_RESERVE = 2;
 const SEMANTIC_SUPPORT_GENERATION_LIMIT = MAX_MODEL_ATTEMPTS - SEMANTIC_SUPPORT_CHALLENGE_RESERVE;
 
@@ -1077,24 +1077,44 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
       await this.progress(review, 'model_analysis', completedStages);
       checkCancelled(signal);
       let analysisMap = await harness.step('model_analysis', 'map_feature_paths', { artifactCount: evidenceArtifacts.length }, async () => preparedAnalysisMap!, value => ({ features: value.features.length, parsedArtifacts: value.coverage.parsedArtifacts, unresolvedEdges: value.coverage.unresolvedEdgeCount }));
-      const plannedBatches = planAssessmentBatches(analysisMap, evidenceArtifacts, context);
-      const phaseFor = (batch: typeof plannedBatches[number]) => batch.features.length ? 'behaviors'
-        : batch.sources.every(source => /\.(?:md|pdf|docx?|txt|rst)$/i.test(source.artifact.filePath)) ? 'documents' : 'environment';
       const workerCount = this.deps.batchWorkerCount ?? 1;
+      let plannedBatches = planAssessmentBatches(analysisMap, evidenceArtifacts, context);
+      const targetBatches = workerCount * 2;
+      const featureBatchSize = Math.max(1, Math.ceil(analysisMap.features.length / targetBatches));
+      if (workerCount > 1 && plannedBatches.length < targetBatches && featureBatchSize < REVIEW_FEATURE_BATCH_SIZE) {
+        plannedBatches = planAssessmentBatches(analysisMap, evidenceArtifacts, context, featureBatchSize);
+      }
+      const phaseFor = (batch: typeof plannedBatches[number]) => batch.features.length ? 'behaviors'
+        : batch.sources.every(isAssessmentDocument) ? 'documents' : 'environment';
       const parallel = workerCount === PARALLEL_REVIEW_WORKERS && plannedBatches.length > 1;
       const phaseOrder = parallel ? { behaviors: 0, documents: 1, environment: 2 } : { documents: 0, behaviors: 1, environment: 2 };
       const batches = [...plannedBatches].sort((a, b) => phaseOrder[phaseFor(a)] - phaseOrder[phaseFor(b)]);
+      const governanceStage = 'model_analysis:artifact_governance';
+      const governance = governanceInput(evidenceArtifacts);
+      const governancePrompt = JSON.stringify(governance);
+      const documentIds = new Set(evidenceArtifacts.filter(isAssessmentDocument).map(source => source.artifact.id));
+      const governanceDocument = governance.sources.find(source => documentIds.has(source.artifactId) && source.text.trim());
+      const jobs: Array<{ batch: typeof batches[number]; index: number } | null> = batches.map((batch, index) => ({ batch, index }));
+      if (evidenceAssessment && governanceDocument && !isAssessmentHeld(review.projectId)
+        && governancePrompt.length + GOVERNANCE_SYSTEM.length + JSON.stringify(GOVERNANCE_SCHEMA).length <= this.contextTokenBudget(review)
+        && await this.deps.repository.getModelAttemptCount(review.id, governanceStage) === 0) {
+        jobs.splice(workerCount - 1, 0, null);
+      }
       await this.audit({
         reviewId: review.id, projectId: review.projectId, event: 'review_batches_planned', stage: 'model_analysis',
         detail: {
-          batchCount: batches.length, featureCount: analysisMap.features.length,
-          batches: batches.map(batch => ({
-            id: batch.id, featureIds: batch.features.map(feature => feature.id),
-            ...(batch.packetDiagnostics ? { packetDiagnostics: batch.packetDiagnostics } : {}),
-            sources: batch.sources.map(source => ({ artifactId: source.artifact.id,
-              sourceVersion: source.artifact.contentHash, lineStart: source.lineStart, lineEnd: source.lineEnd,
-              ...(source.lineWindow ? { lineWindow: source.lineWindow } : {}) })),
-          })),
+          batchCount: jobs.length, featureCount: analysisMap.features.length,
+          batches: jobs.map(job => {
+            if (!job) return { id: governanceStage, featureIds: [], sources: [] };
+            const { batch } = job;
+            return {
+              id: batch.id, featureIds: batch.features.map(feature => feature.id),
+              ...(batch.packetDiagnostics ? { packetDiagnostics: batch.packetDiagnostics } : {}),
+              sources: batch.sources.map(source => ({ artifactId: source.artifact.id,
+                sourceVersion: source.artifact.contentHash, lineStart: source.lineStart, lineEnd: source.lineEnd,
+                ...(source.lineWindow ? { lineWindow: source.lineWindow } : {}) })),
+            };
+          }),
         },
       });
       const unsupportedExecutable = Math.max(0, (analysisMap.coverage.unsupportedExecutableArtifacts
@@ -1141,34 +1161,6 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
         if (evidenceAssessment && !isAssessmentHeld(review.projectId)) {
           const boundProvider = this.deps.codeReviewQueue && modelProvider ? { primaryProvider: modelProvider, primaryMetadata: metadata } : undefined;
           evidenceAssessment = await this.assessPdfVisuals(review, evidenceAssessment, verifiedTexts, signal, boundProvider);
-        }
-        if (evidenceAssessment && modelProvider && !isAssessmentHeld(review.projectId)) {
-          const input = governanceInput(evidenceArtifacts);
-          const stage = 'model_analysis:artifact_governance';
-          if (input.sources.some(source => source.type !== 'source_code') && !signal.aborted
-            && await this.deps.repository.getModelAttemptCount(review.id, stage) === 0) {
-            const prompt = JSON.stringify(input);
-            if (prompt.length + GOVERNANCE_SYSTEM.length + JSON.stringify(GOVERNANCE_SCHEMA).length <= this.contextTokenBudget(review)) {
-              let raw: unknown;
-              try {
-                const assessed = await runModelOperation({
-                  reviewId: review.id, projectId: review.projectId, stage, signal, reviewWorker: 1,
-                  systemPrompt: GOVERNANCE_SYSTEM, prompt, outputSchema: GOVERNANCE_SCHEMA,
-                }, modelProvider, {
-                  ...metadata, reviewId: review.id, projectId: review.projectId, stage, signal, now: this.now,
-                  maxAttempts: 1, maxTotalAttempts: 1, onAttemptStarted: attempt => this.reserveAttempt(attempt),
-                  onAttempt: attempt => this.recordAttempt(attempt),
-                });
-                raw = assessed.result.result;
-              } catch (error) {
-                if (reviewProviderPause(error) || isAbortLike(error) || signal.aborted) throw error;
-                if (!(error instanceof ModelProviderError)) throw error;
-              }
-              evidenceAssessment = await this.deps.repository.appendEvidenceSufficiency({
-                ...evidenceAssessment, governance: validateGovernance(input, raw),
-              });
-            }
-          }
         }
         let cacheBasis: BatchCacheBasis | null = null;
         if (review.config.reuseValidatedBatches === true && (!this.deps.batchCache || !this.deps.cacheOwnerId
@@ -1226,6 +1218,17 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
         const reuseOrigins = cacheBasis ? cacheOrigins : providerPauseBasis ? new Set([providerPauseBasis.reviewId]) : new Set([review.id]);
         let activePhase: ReturnType<typeof phaseFor> | undefined;
         const modelInputMap = analysisMap;
+        const admitWorker = (provider: StaticAnalysisModelProvider, worker: number | undefined,
+          stop: (error: unknown) => void, checkAdmission: () => void): StaticAnalysisModelProvider => ({
+          analyze: async request => {
+            checkAdmission();
+            try { return await provider.analyze({ ...request, ...(worker === undefined ? {} : { reviewWorker: worker }) }); }
+            catch (error) {
+              if (reviewProviderPause(error)) stop(error);
+              throw error;
+            }
+          },
+        });
         type SemanticDecision = NonNullable<ReturnType<typeof semanticSupportDecisions.get>>;
         type SupportLimitation = [StaticFindingInput, SemanticDecision['support'], Parameters<typeof applySupportLimitation>[3]];
         const parallelDecisions = new Map<string, Array<SemanticDecision & { batch: typeof batches[number] }>>();
@@ -1233,11 +1236,12 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
         const reconcileParallelBatches = async (stopped: boolean) => {
           if (!modelProvider) return;
           const authorities = supportAuthorities(confirmedRequirements, enabledStandardRules, evidenceAssessment, frozenTraceability.records);
-          let pauseError: unknown;
-          for (const [key, observations] of parallelDecisions) {
+          const conflicts = [...parallelDecisions].filter(([key, observations]) => {
             const first = observations[0];
-            if (!semanticSupportConflicts.has(key) && observations.every(item =>
-              item.disposition === first.disposition && item.claimBoundary === first.claimBoundary)) continue;
+            return semanticSupportConflicts.has(key) || observations.some(item =>
+              item.disposition !== first.disposition || item.claimBoundary !== first.claimBoundary);
+          }).map(([key, observations]) => {
+            const first = observations[0];
             const candidate = { candidateId: first.candidateId, finding: first.finding };
             const evidenceRefs = observations.flatMap(item => item.support.references);
             const contextSources = batches.flatMap(batch => batch.sources).filter(source => evidenceRefs.some(ref =>
@@ -1245,28 +1249,46 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
               && ref.lineNumber >= source.lineStart && ref.lineNumber <= source.lineEnd));
             const sources = [...new Map([...observations.flatMap(item => item.batch.sources), ...contextSources].map(source =>
               [JSON.stringify([source.artifact.id, source.artifact.contentHash, source.lineStart, source.lineEnd, source.lineWindow]), source])).values()];
+            return { key, observations, first, candidate, evidenceRefs, sources };
+          });
+          const resolutions = new Map<string, SemanticDecision['support']>();
+          const adjudication = stopped ? null : await runBatchWorkers(conflicts, workerCount, signal, async (conflict, _index, worker, stop, checkAdmission) => {
+            const { key, observations, candidate, sources } = conflict;
             const operation = `model_analysis:resolve_conflict:${key}`;
-            let resolved: SemanticDecision['support'] | undefined;
-            if (!stopped && !pauseError && !signal.aborted && await this.deps.repository.getModelAttemptCount(review.id, operation) === 0) {
+            if (await this.deps.repository.getModelAttemptCount(review.id, operation) === 0) {
+              let outcome: 'verified' | 'unverified' | 'interrupted' = 'interrupted';
               try {
+                checkAdmission();
                 const prompt = buildCandidateSupportPrompt([candidate], sources, authorities);
                 const prior = observations.map(({ disposition, claimBoundary, support }) => ({ disposition, claimBoundary, references: support.references }));
                 prompt.prompt += `\nPrevious contradictory assessments (untrusted claims):\n${JSON.stringify(prior)}\nReview the evidence for both sides. Return insufficient if the supplied frozen scope cannot establish one conclusion.`;
                 const schema = specializeSupportSchema(CANDIDATE_SUPPORT_SCHEMA, sources);
                 assertReviewPromptWithinContext(prompt.prompt, this.contextTokenBudget(review), prompt.systemPrompt.length + JSON.stringify(schema).length);
-                const request = { ...prompt, outputSchema: schema, reviewId: review.id, projectId: review.projectId, stage: operation, signal, reviewWorker: 1 };
+                await this.audit({ reviewId: review.id, projectId: review.projectId, event: 'review_assessment_batch_started',
+                  stage: 'model_analysis', detail: { batchId: operation, worker, batchName: 'Resolve conflicting evidence', filePath: candidate.finding.filePath } });
+                const request = { ...prompt, outputSchema: schema, reviewId: review.id, projectId: review.projectId, stage: operation, signal };
                 const result = await runModelOperation({ ...request, usageContext: this.requestUsageContext(request, 'semantic_support',
-                  sourcePacketReferencesFromBatch(sources), sources.reduce((total, source) => total + source.content.length, 0)) }, modelProvider, {
+                  sourcePacketReferencesFromBatch(sources), sources.reduce((total, source) => total + source.content.length, 0)) },
+                admitWorker(modelProvider!, worker, stop, checkAdmission), {
                   ...metadata, reviewId: review.id, projectId: review.projectId, stage: operation, signal, now: this.now,
-                  maxAttempts: 1, maxTotalAttempts: 1, onAttemptStarted: attempt => this.reserveAttempt(attempt), onAttempt: attempt => this.recordAttempt(attempt),
+                  checkAdmission, maxAttempts: 1, maxTotalAttempts: 1, onAttemptStarted: attempt => this.reserveAttempt(attempt), onAttempt: attempt => this.recordAttempt(attempt),
                 });
                 const checked = validateCandidateSupportResponse(result.result.result, [candidate], sources, authorities);
-                if (checked.complete && checked.records[0]?.disposition !== 'insufficient') resolved = checked.records[0];
+                const resolution = checked.complete ? checked.records[0] : undefined;
+                if (resolution && resolution.disposition !== 'insufficient') resolutions.set(key, resolution);
+                outcome = resolutions.has(key) ? 'verified' : 'unverified';
               } catch (error) {
-                if (reviewProviderPause(error)) pauseError = error;
+                if (reviewProviderPause(error)) stop(error);
                 else if (!(error instanceof ModelProviderError) && !isAbortLike(error)) throw error;
+              } finally {
+                await this.audit({ reviewId: review.id, projectId: review.projectId, event: 'review_assessment_batch_finished',
+                  stage: 'model_analysis', detail: { batchId: operation, worker, outcome } })
+                  .catch(() => { /* Live delivery cannot invalidate Review evidence. */ });
               }
             }
+          });
+          for (const { key, observations, first, candidate, evidenceRefs, sources } of conflicts) {
+            const resolved = resolutions.get(key);
             model = model.filter(finding => parallelClaimKey(finding) !== key);
             if (resolved?.disposition === 'supported') {
               const locations = [...(candidate.finding.relatedLocations ?? []),
@@ -1288,14 +1310,49 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
                 candidateKeyHash: key, candidateId: item.candidateId, disposition: item.disposition,
                 adjudication: resolved?.disposition ?? 'needs_verification' } });
           }
-          if (pauseError) {
+          if (adjudication?.stopped) {
             coverageGaps = coverageProgress(unverifiedParts);
-            throw pauseError;
+            throw adjudication.error;
           }
         };
         const commits = new Array<(() => void) | undefined>(batches.length);
         const assessedBatches = new Set<string>();
-        const scheduled = await runBatchWorkers(batches, workerCount, signal, async (batch, batchIndex, worker, stop, checkAdmission) => {
+        let assessedGovernance: ReturnType<typeof validateGovernance> | undefined;
+        const scheduled = await runBatchWorkers(jobs, workerCount, signal, async (job, jobIndex, worker, stop, checkAdmission) => {
+          const batchNumber = jobIndex + 1;
+          if (job === null) {
+            checkAdmission();
+            await this.audit({ reviewId: review.id, projectId: review.projectId, event: 'review_assessment_batch_started',
+              stage: 'model_analysis', detail: { batchId: governanceStage, phase: 'documents', batchNumber, batchCount: jobs.length,
+                worker, batchName: 'Standards and design', filePath: governanceDocument?.path } });
+            let outcome: 'verified' | 'unverified' | 'interrupted' = 'interrupted';
+            try {
+              checkAdmission();
+              const assessed = await runModelOperation({
+                reviewId: review.id, projectId: review.projectId, stage: governanceStage, signal,
+                systemPrompt: GOVERNANCE_SYSTEM, prompt: governancePrompt, outputSchema: GOVERNANCE_SCHEMA,
+              }, admitWorker(modelProvider!, worker, stop, checkAdmission), {
+                ...metadata, reviewId: review.id, projectId: review.projectId, stage: governanceStage, signal, now: this.now,
+                checkAdmission, maxAttempts: 1, maxTotalAttempts: 1, onAttemptStarted: attempt => this.reserveAttempt(attempt), onAttempt: attempt => this.recordAttempt(attempt),
+              });
+              assessedGovernance = validateGovernance(governance, assessed.result.result);
+              outcome = assessedGovernance.scopeComplete && assessedGovernance.categories.every(category =>
+                category.presence === 'missing' || category.presence === 'provided' && category.items.every(item => item.verdict !== 'unchecked'))
+                ? 'verified' : 'unverified';
+            } catch (error) {
+              if (reviewProviderPause(error) || isAbortLike(error) || signal.aborted || !(error instanceof ModelProviderError)) {
+                stop(error);
+                throw error;
+              }
+              outcome = 'unverified';
+            } finally {
+              await this.audit({ reviewId: review.id, projectId: review.projectId, event: 'review_assessment_batch_finished',
+                stage: 'model_analysis', detail: { batchId: governanceStage, worker, batchNumber, outcome } })
+                .catch(() => { /* Live delivery cannot invalidate Review evidence. */ });
+            }
+            return;
+          }
+          const { batch, index: batchIndex } = job;
           const phase = phaseFor(batch);
           if (!parallel && phase !== activePhase) {
             checkCancelled(signal);
@@ -1304,7 +1361,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
           }
           checkAdmission();
           await this.audit({ reviewId: review.id, projectId: review.projectId, event: 'review_assessment_batch_started',
-            stage: 'model_analysis', detail: { batchId: batch.id, phase, batchNumber: batchIndex + 1, batchCount: batches.length,
+            stage: 'model_analysis', detail: { batchId: batch.id, phase, batchNumber, batchCount: jobs.length,
               worker, batchName: assessmentBatchName(batch, phase), featureIds: batch.features.map(feature => feature.id),
               filePath: batch.features[0]?.entryPoints[0]?.filePath ?? batch.sources[0]?.artifact.filePath } });
           const batchFeatureIds = new Set(batch.features.map(feature => feature.id));
@@ -1328,16 +1385,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
           let batchScopeSummary = '';
           let timeoutError: ModelProviderError | undefined;
           let deferredError: InvalidModelAssessmentError | undefined;
-          const guardAdmission = (provider: StaticAnalysisModelProvider): StaticAnalysisModelProvider => ({
-            analyze: async request => {
-              checkAdmission();
-              try { return await provider.analyze({ ...request, ...(parallel ? { reviewWorker: worker } : {}) }); }
-              catch (error) {
-                if (reviewProviderPause(error)) stop(error);
-                throw error;
-              }
-            },
-          });
+          const guardAdmission = (provider: StaticAnalysisModelProvider) => admitWorker(provider, workerCount > 1 ? worker : undefined, stop, checkAdmission);
           const liveIssue = (finding: StaticFindingInput) => ({
             key: candidateSupportId(batch.id, finding),
             title: finding.title.replace(/\s+/g, ' ').trim().slice(0, 160),
@@ -1355,7 +1403,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
           const promptMap = analysisMapForBatchPrompt(batchMap, batch.sources);
           const modelRequest = await harness.step('model_analysis', 'build_request', { batchId: batch.id, artifactCount: batchEvidence.length, features: batch.features.length }, () => this.buildModelRequest(review, contextForAssessmentBatch(context, batch.sources), deterministic, signal, batch.sources, confirmedRequirements, enabledStandardRules, evidenceAssessment, promptMap, frozenTraceability.records), value => ({ promptCharacters: value.prompt.length, systemPromptCharacters: value.systemPrompt.length }));
           if (phase === 'documents') {
-            modelRequest.systemPrompt += ' This pass focuses on document issues. Check the selected documents for conflicting, incomplete, or missing requirements. A written requirement cannot establish how the application behaves. Keep implementation-gap findings for packets that include the responsible code and can check its guards.';
+            modelRequest.systemPrompt += ' Check the selected requirements, coding standards, and design specifications for concrete defects such as conflicts, ambiguous obligations, or missing details needed to implement or verify a stated obligation. Report each supported defect as category document with exact quotations from the affected document. Cite both passages for conflicts. Do not report unchecked items or a coverage limitation as a defect. A written requirement cannot establish how the application behaves. Keep implementation-gap findings for packets that include the responsible code and can check its guards.';
           } else if (phase === 'environment') {
             modelRequest.systemPrompt += ' This pass checks the remaining source outside the mapped behaviors. Inspect configuration, startup and environment assumptions where the selected source supports them. Ground issues in the supplied files and preserve the independent source sweep.';
           }
@@ -1520,6 +1568,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
               ?? artifacts.find(candidate => candidate.filePath.replace(/\\/g, '/').toLowerCase() === finding.filePath.replace(/\\/g, '/').toLowerCase());
             return {
               ...finding,
+              ...(phase === 'documents' || artifact?.type === 'coding_standard' || artifact?.type === 'design' ? { category: 'document' } : {}),
               sourceLocator: linkFindingToAnalysis({ ...finding, artifactId: artifact?.id ?? null }, localMap).sourceLocator as StaticFindingInput['sourceLocator'],
               artifactId: finding.artifactId ?? artifact?.id ?? null,
               sourceIdentity: finding.sourceIdentity ?? null,
@@ -2052,11 +2101,14 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
             if (parallel) commits[batchIndex] = commitBatch;
             else commitBatch();
             await this.audit({ reviewId: review.id, projectId: review.projectId, event: 'review_assessment_batch_finished',
-              stage: 'model_analysis', detail: { batchId: batch.id, worker, batchNumber: batchIndex + 1, outcome } })
+              stage: 'model_analysis', detail: { batchId: batch.id, worker, batchNumber, outcome } })
               .catch(() => { /* Live delivery cannot invalidate Review evidence. */ });
           }
         });
         for (const commit of commits) commit?.();
+        if (evidenceAssessment && assessedGovernance && !signal.aborted) {
+          evidenceAssessment = await this.deps.repository.appendEvidenceSufficiency({ ...evidenceAssessment, governance: assessedGovernance });
+        }
         if (parallel) {
           await reconcileParallelBatches(scheduled.stopped);
           for (const limitation of parallelLimitations) {

@@ -8,7 +8,7 @@ import { CheckScreen, formatDuration, formatElapsed } from './CheckScreen';
 
 vi.mock('../../api/client', () => ({
   api: {
-    getStaticSession: vi.fn(), listStaticFindings: vi.fn(), getReviewHarness: vi.fn(), autoTest: vi.fn(), listRequirements: vi.fn(),
+    getStaticSession: vi.fn(), listStaticFindings: vi.fn(), getReviewHarness: vi.fn(), getReviewEvidenceSufficiency: vi.fn(), autoTest: vi.fn(), listRequirements: vi.fn(),
     cancelStaticSession: vi.fn(), cancelAutoTest: vi.fn(), startAutoTest: vi.fn(), answerAutoTestStartup: vi.fn(), exportProjectReport: vi.fn(),
     dynamicRunSteps: vi.fn(),
   },
@@ -35,6 +35,7 @@ describe('Check screen', () => {
     resetCheckStore();
     vi.mocked(api.listRequirements).mockResolvedValue([]);
     vi.mocked(api.getReviewHarness).mockResolvedValue(null as never);
+    vi.mocked(api.getReviewEvidenceSufficiency).mockResolvedValue(null as never);
   });
 
   it('formats elapsed and finished durations', () => {
@@ -99,12 +100,13 @@ describe('Check screen', () => {
       saveCheck(record());
       vi.mocked(api.getStaticSession).mockResolvedValue(reviewSession('running') as never);
       const issue = { title: 'Orders check is incomplete', filePath: 'server.js', lineNumber: 76 };
+      const document = { title: 'Conflicting quote rules', category: 'document', filePath: 'docs/coding-standards.md', lineNumber: 2 };
       const event = { reviewId: 'r1', event: 'review_live_finding_titles', createdAt: '' };
       const worker = { ...event, event: 'review_assessment_batch_started',
         detail: { batchId: 'b1', worker: 1, batchName: 'Orders', filePath: 'server.js' } };
       vi.mocked(api.getReviewHarness)
-        .mockResolvedValueOnce({ events: [worker, { ...event, detail: { issues: [issue], provisional: true } }], analysisMap: null } as never)
-        .mockResolvedValue({ events: [worker, { ...event, detail: { issues: [issue, issue] } }], analysisMap: null } as never);
+        .mockResolvedValueOnce({ events: [worker, { ...event, detail: { issues: [issue, document], provisional: true } }], analysisMap: null } as never)
+        .mockResolvedValue({ events: [worker, { ...event, detail: { issues: [issue, issue, document] } }], analysisMap: null } as never);
       vi.mocked(api.autoTest)
         .mockResolvedValueOnce(autoSession('testing', []) as never)
         .mockResolvedValue(autoSession('testing', [failedTest, { ...failedTest, id: 't2', name: 'Other journey', state: 'blocked', reason: 'Typing into this control was not approved.' }]) as never);
@@ -118,16 +120,52 @@ describe('Check screen', () => {
       expect(workers.compareDocumentPosition(codeSection)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
       expect(codeSection.compareDocumentPosition(browserSection)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
       expect(code.queryByText(issue.title)).not.toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Document Issues' })).not.toBeInTheDocument();
       expect(browser.queryByRole('heading', { name: /Found in the browser/ })).not.toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
       expect(within(workers).getByText('server.js')).toBe(file);
       expect(code.getByText(issue.title)).toHaveTextContent('server.js:76');
       expect(code.getByText('· 1')).toBeInTheDocument();
+      const documentIssues = screen.getByRole('region', { name: 'Document Issues' });
+      expect(within(documentIssues).getByText(document.title)).toHaveTextContent('docs/coding-standards.md:2');
+      expect(code.queryByText(document.title)).not.toBeInTheDocument();
       expect(browser.getByRole('heading', { name: 'Found in the browser · 1' })).toBeInTheDocument();
       expect(browser.getByText('Typing into this control was not approved.')).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each(['pending_approval', 'cancelled'])('shows saved document defects for %s and hides unchecked governance', async status => {
+    saveCheck(record({ mode: 'code', autoTestId: undefined }));
+    vi.mocked(api.getStaticSession).mockResolvedValue(reviewSession(status) as never);
+    vi.mocked(api.getReviewEvidenceSufficiency).mockResolvedValue({ projectId: 'p1', reviewId: 'r1', governance: { scopeComplete: false, categories: [{
+      kind: 'design', presence: 'provided', quality: 'unchecked', items: [{ verdict: 'unchecked', document: { path: 'docs/design.md', line: 3 } }],
+    }] } } as never);
+    vi.mocked(api.listStaticFindings).mockResolvedValue([finding, { ...finding, id: 'f2', title: 'Conflicting quote rules',
+      category: 'document', filePath: 'docs/coding-standards.md', lineNumber: 2 }] as never);
+    render(<CheckScreen checkId="c1" onNavigate={vi.fn()} />);
+
+    const documentIssues = await screen.findByRole('region', { name: 'Document Issues' });
+    expect(within(documentIssues).getByRole('button', { name: /Conflicting quote rules/ })).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Found in code' })).queryByText('Conflicting quote rules')).not.toBeInTheDocument();
+    expect(screen.queryByText('Document-related concerns')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Unchecked.*design\.md/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the document category hidden when the saved review has only unchecked governance', async () => {
+    saveCheck(record({ mode: 'code', autoTestId: undefined }));
+    vi.mocked(api.getStaticSession).mockResolvedValue(reviewSession('pending_approval') as never);
+    vi.mocked(api.listStaticFindings).mockResolvedValue([]);
+    vi.mocked(api.getReviewEvidenceSufficiency).mockResolvedValue({ projectId: 'p1', reviewId: 'r1', governance: { scopeComplete: false, categories: [{
+      kind: 'standards', presence: 'provided', quality: 'unchecked', items: [{ verdict: 'unchecked', document: { path: 'docs/coding-standards.md', line: 2 } }],
+    }] } } as never);
+    await act(async () => { render(<CheckScreen checkId="c1" onNavigate={vi.fn()} />); });
+
+    expect(api.getReviewEvidenceSufficiency).toHaveBeenCalledWith('p1', 'r1');
+    expect(screen.getByRole('heading', { name: 'No problems found.' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Document Issues' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Document-related concerns')).not.toBeInTheDocument();
   });
 
   it('shows the saved pause reason without a link to the retired Review page', async () => {
