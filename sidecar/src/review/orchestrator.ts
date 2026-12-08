@@ -23,6 +23,7 @@ import { assertReviewPromptWithinContext, buildCandidateSupportPrompt, buildCand
 import type { Artifact } from '../artifacts.js';
 import type { RetrievedContext } from './contextTypes.js';
 import type { Finding as DeterministicFinding } from '../staticEngine.js';
+import { GOVERNANCE_SCHEMA, GOVERNANCE_SYSTEM, governanceInput, validateGovernance } from './artifactGovernance.js';
 import type { ConfiguredTextModelProvider } from './modelProvider.js';
 import { MAX_MODEL_ATTEMPTS, ModelProviderError, ReviewCancelledError, runModelOperation } from './retry.js';
 import { reviewProviderPause } from './providerPause.js';
@@ -970,6 +971,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
           affectedStages: ['model_analysis'],
         });
       }
+      assessment.governance = validateGovernance(governanceInput(evidenceArtifacts));
       evidenceAssessment = assessment;
       await harness.step('freezing_sources', 'save_assessment', { readiness: assessment.readiness }, () => this.deps.repository.saveEvidenceSufficiency(assessment));
       await this.audit({
@@ -1095,6 +1097,34 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
         if (evidenceAssessment && !isAssessmentHeld(review.projectId)) {
           const boundProvider = this.deps.codeReviewQueue && modelProvider ? { primaryProvider: modelProvider, primaryMetadata: metadata } : undefined;
           evidenceAssessment = await this.assessPdfVisuals(review, evidenceAssessment, verifiedTexts, signal, boundProvider);
+        }
+        if (evidenceAssessment && modelProvider && !isAssessmentHeld(review.projectId)) {
+          const input = governanceInput(evidenceArtifacts);
+          const stage = 'model_analysis:artifact_governance';
+          if (input.sources.some(source => source.type !== 'source_code') && !signal.aborted
+            && await this.deps.repository.getModelAttemptCount(review.id, stage) === 0) {
+            const prompt = JSON.stringify(input);
+            if (prompt.length + GOVERNANCE_SYSTEM.length + JSON.stringify(GOVERNANCE_SCHEMA).length <= this.contextTokenBudget(review)) {
+              let raw: unknown;
+              try {
+                const assessed = await runModelOperation({
+                  reviewId: review.id, projectId: review.projectId, stage, signal, reviewWorker: 1,
+                  systemPrompt: GOVERNANCE_SYSTEM, prompt, outputSchema: GOVERNANCE_SCHEMA,
+                }, modelProvider, {
+                  ...metadata, reviewId: review.id, projectId: review.projectId, stage, signal, now: this.now,
+                  maxAttempts: 1, maxTotalAttempts: 1, onAttemptStarted: attempt => this.reserveAttempt(attempt),
+                  onAttempt: attempt => this.recordAttempt(attempt),
+                });
+                raw = assessed.result.result;
+              } catch (error) {
+                if (reviewProviderPause(error) || isAbortLike(error) || signal.aborted) throw error;
+                if (!(error instanceof ModelProviderError)) throw error;
+              }
+              evidenceAssessment = await this.deps.repository.appendEvidenceSufficiency({
+                ...evidenceAssessment, governance: validateGovernance(input, raw),
+              });
+            }
+          }
         }
         let cacheBasis: BatchCacheBasis | null = null;
         if (review.config.reuseValidatedBatches === true && (!this.deps.batchCache || !this.deps.cacheOwnerId

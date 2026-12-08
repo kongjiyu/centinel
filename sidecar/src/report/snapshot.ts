@@ -333,6 +333,17 @@ export async function buildProjectReportSnapshot(
         summary: review.finalSummary || null,
         failureReason: review.failureReason || null,
         ...reviewCoverage(review.progressJson),
+        ...(evidenceSufficiency?.governance ? { governanceNotes: [
+          ...(!evidenceSufficiency.governance.scopeComplete ? ['Some selected sources could not be fully checked for document evidence.'] : []),
+          ...evidenceSufficiency.governance.categories.flatMap(category => [
+            (category.kind === 'design' ? 'Design documentation' : 'Coding standards') + ' · ' +
+              (category.presence === 'missing' ? 'Missing from selected sources' : category.presence === 'unknown' ? 'Could not verify' : 'Provided') +
+              (category.kind === 'design' && category.presence === 'provided' ? ' · ' + category.quality : ''),
+            ...category.items.map(item => redactCredentials(
+              item.verdict + ' · ' + item.document.path + ':' + item.document.line + ' · ' + item.document.excerpt +
+              (item.code ? ' · ' + item.code.path + ':' + item.code.line + ' · ' + item.code.excerpt : ''))),
+          ]),
+        ] } : {}),
         ...(attachmentCoverageWarnings.length ? { attachmentCoverageWarnings } : {}),
       },
       summary: review.finalSummary || null,

@@ -1172,3 +1172,11 @@ button.ck-toolbar-item:not(:disabled) { cursor: pointer; }
 .ck-conversation-attachment button:hover { color: var(--color-text); background: var(--color-surface-hover); }
 .ck-conversation-attachment button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 @media (pointer: coarse) { .ck-conversation-attachment button { min-inline-size: 44px; min-block-size: 44px; } }
+
+.ck-approval-option { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; white-space: nowrap; }
+.ck-result-approval, .ck-governance { padding: 14px 16px; border: 1px solid var(--color-border, #e9e5de); border-radius: 12px; }
+.ck-result-approval > * + *, .ck-governance > * + * { margin-top: 8px; }
+.ck-result-approval fieldset { display: grid; gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.ck-result-approval textarea { display: block; width: 100%; font: inherit; }
+.ck-governance h4 { margin: 10px 0 3px; }
+.ck-governance code { overflow-wrap: anywhere; }

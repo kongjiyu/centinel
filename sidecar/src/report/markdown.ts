@@ -222,6 +222,12 @@ function summaryLines(snapshot: ProjectReportSnapshot): string[] {
 export function renderProjectReportMarkdown(snapshot: ProjectReportSnapshot): string {
   const lines: string[] = [
     ...summaryLines(snapshot),
+    ...(snapshot.checkApproval ? ['### Check result approval', '',
+      '**Decision:** ' + (snapshot.checkApproval.decision ? plainText(snapshot.checkApproval.decision) : 'Approval required'),
+      '**Result revision:** ' + inlineCode(snapshot.checkApproval.revision),
+      '**Reviewer ID:** ' + (snapshot.checkApproval.actor ? inlineCode(snapshot.checkApproval.actor) : 'Pending'),
+      '**Decision time:** ' + date(snapshot.checkApproval.at),
+      ...(snapshot.checkApproval.reason ? ['**Reason:** ' + plainText(snapshot.checkApproval.reason)] : []), ''] : []),
     '### About this report',
     '',
     '**Project:** ' + plainText(snapshot.project.name),
@@ -299,6 +305,8 @@ export function renderProjectReportMarkdown(snapshot: ProjectReportSnapshot): st
       '',
     );
     if (review.session.failureReason) lines.push('**Failure reason:** ' + plainText(review.session.failureReason), '');
+    if (review.session.governanceNotes?.length) lines.push('### Document-related concerns', '',
+      ...review.session.governanceNotes.map(note => '- ' + plainText(note)), '');
     if (review.decision?.comment) lines.push('**Decision feedback:** ' + plainText(review.decision.comment), '');
     if (review.decision?.reviewer) lines.push('**Reviewer:** ' + plainText(review.decision.reviewer), '');
     if (review.decision?.attachments.length) {
