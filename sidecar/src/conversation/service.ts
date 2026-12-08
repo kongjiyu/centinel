@@ -672,6 +672,15 @@ export class ConversationRuntime {
           return;
         }
         // An explicitly selected Reply to always takes priority over ambient recent-turn recall.
+        const projectIdentity = !prior && !record.continuation && !record.input.references.length
+          && /^(?:what(?:['’]s| is) the (?:current )?(?:project|repository|repo)(?: name)?|(?:which|what) (?:project|repository|repo) (?:am I|are we) (?:in|on|working on)|(?:name|identify) (?:the|this) current (?:project|repository|repo))[?.!]?$/i.test(text.trim())
+          ? current.find(item => item.id === 'project:' + record.projectId) : undefined;
+        const currentProjectName: unknown = projectIdentity ? JSON.parse(projectIdentity.text).name : undefined;
+        if (projectIdentity && typeof currentProjectName === 'string' && currentProjectName.trim()) {
+          await checkpoint({ state: 'completed', action: 'explain', reply: currentProjectName,
+            replyOrigin: 'saved_evidence', citations: [projectIdentity.id], scope: [] });
+          return;
+        }
         const namedReview = prior || record.continuation && !record.reviewContinuation ? null : planNamedReview(record, current);
         const { earlierTurns, recall } = namedReview || prior ? { earlierTurns: [], recall: undefined }
           : await recallEarlierTurns(record, deps.store, Math.min(MAX_RECALL_CHARACTERS, MAX_CONTEXT_CHARACTERS - promptLength + 2));
@@ -715,7 +724,13 @@ export class ConversationRuntime {
           ...(savedSelection?.explanation ? { explanation: savedSelection.explanation } : {}) }, {
           stage: 'context_resolved', activity: { count: sourceCount, references: resolvedReferences },
         });
-        if (savedSelection && (savedOverview || browserCoverage || objectiveOnly)) {
+        const asksAboutMissingExcerpt = !prior && !record.continuation
+          && record.input.references.length === 1 && Boolean(record.input.references[0]?.findingId)
+          && /^\s*(?:where|is|why|can (?:I|you)|show|explain)\b/i.test(text)
+          && /\b(?:excerpt|source snippet|code snippet)\b/i.test(text)
+          && !/\b(?:run|start|rerun|verify|retest)\b/i.test(text)
+          && savedSelection?.explanation?.sections.some(section => section.problem?.evidenceUnavailable);
+        if (savedSelection && (savedOverview || browserCoverage || objectiveOnly || asksAboutMissingExcerpt)) {
           await checkpoint({ ...savedSelection, ...((browserCoverage || objectiveOnly) && { replyFormat: 'markdown' }),
             ...(browserCoverage && { reply: browserCoverage }), replyOrigin: 'saved_evidence', state: 'completed' });
           return;
