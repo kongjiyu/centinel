@@ -34,7 +34,7 @@ export type SelectProps = {
 };
 
 /**
- * The one select primitive used by the ORIN UI.
+ * The one select primitive used by the Centinel UI.
  *
  * Radix owns the combobox/listbox interaction model, focus handling and
  * portal, while this wrapper keeps values and form semantics consistent with

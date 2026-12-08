@@ -288,6 +288,26 @@ describe('conversation request harness', () => {
     expect(deps.execute).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Explain the attached problem.', false],
+    ['Which part of the order handler is relevant to this issue?', true],
+  ])('discloses an unavailable original excerpt for %s', async (text, usesPlanner) => {
+    const { input, runtime, deps, store } = fixture();
+    const saved = { id: 'finding:f1', hash: 'saved', unavailable: true,
+      text: JSON.stringify({ title: 'Order response mismatch', path: 'src/orders.ts', description: 'The saved Review described an order mismatch.',
+        excerpt: null, problem: { evidenceUnavailable: true, excerpt: 'stale excerpt must not appear' } }) };
+    vi.mocked(deps.resolve).mockResolvedValue([saved]);
+    vi.mocked(deps.plan).mockResolvedValue({ action: 'explain', reply: 'The saved record points to the order handler.',
+      scope: [], citations: [saved.id], claims: [{ citation: saved.id, excerpt: 'src/orders.ts' }] });
+    await runtime.accept('project', { ...input, text, references: [{ reviewId: 'r1', findingId: 'f1' }] }, deps);
+    const result = await waitFor(store, input.id, 'completed');
+    expect(result.reply).toContain('The original source excerpt is unavailable.');
+    expect(result.reply).toContain(usesPlanner ? 'The saved record points to the order handler.' : 'The saved Review described an order mismatch.');
+    expect(result.explanation?.sections[0].problem).toMatchObject({ evidenceUnavailable: true, excerpt: undefined });
+    expect(deps.plan).toHaveBeenCalledTimes(usesPlanner ? 1 : 0);
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+
   it('asks for observable behavior when a Browser request supplies no scope or assertion', async () => {
     const { input, runtime, deps, store } = fixture();
     await runtime.accept('project', { ...input, mode: 'browser', text: 'Run a Browser check.' }, deps);
@@ -336,7 +356,7 @@ describe('conversation request harness', () => {
 
   it('generates a question-specific answer alongside the original problem details', async () => {
     const { input, runtime, deps, store } = fixture();
-    const saved = { id: 'finding:f1', hash: 'saved', text: JSON.stringify({ title: 'Sign-in issue', path: 'src/auth/login.ts', originalStatus: 'new' }) };
+    const saved = { id: 'finding:f1', hash: 'saved', text: JSON.stringify({ title: 'Sign-in issue', path: 'src/auth/login.ts', originalStatus: 'new', excerpt: 'signIn()' }) };
     vi.mocked(deps.resolve).mockResolvedValue([saved]);
     const reply = '| Module | Saved path |\n| --- | --- |\n| Authentication | `src/auth/login.ts` |';
     vi.mocked(deps.plan).mockResolvedValue({ action: 'explain', reply, citations: [saved.id], scope: [], claims: [{ citation: saved.id, excerpt: 'src/auth/login.ts' }] });

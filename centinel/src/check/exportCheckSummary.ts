@@ -44,7 +44,7 @@ export function checkSummaryMarkdown(check: CheckRecord, data: CheckData): strin
 
 export async function exportCheckSummary(check: CheckRecord, data: CheckData): Promise<boolean> {
   const report = checkSummaryMarkdown(check, data);
-  const filename = `orin-check-${check.id.replace(/[^a-z0-9-]/gi, '').slice(0, 80) || 'result'}.md`;
+  const filename = `centinel-check-${check.id.replace(/[^a-z0-9-]/gi, '').slice(0, 80) || 'result'}.md`;
   if (typeof window.__TAURI_IPC__ === 'function') {
     const destination = await save({ title: 'Save check report', defaultPath: filename, filters: [{ name: 'Markdown', extensions: ['md'] }] });
     if (!destination) return false;

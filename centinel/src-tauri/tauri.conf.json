@@ -104,7 +104,7 @@
         "minWidth": 620,
         "resizable": true,
         "theme": "Light",
-        "title": "ORIN",
+        "title": "Centinel",
         "titleBarStyle": "Visible",
         "width": 1280
       }

@@ -237,6 +237,7 @@ dependencies = [
 name = "centinel"
 version = "0.2.4"
 dependencies = [
+ "dunce",
  "serde",
  "serde_json",
  "tauri",

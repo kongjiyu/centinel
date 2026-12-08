@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, LayoutList, LoaderCircle, Lock, Play, RotateCcw, Globe, ShieldCheck } from 'lucide-react';
 import { api } from '../../api/client';
 import { checkProblemSummary } from '../../check/result';
@@ -11,7 +11,10 @@ import type { CheckProblem } from '../../check/result';
 import type { ProblemAttachment } from '../../check/conversation';
 import { ProjectOverviewMain, ProjectOverviewRail, ReviewState, problemLook, useReviewTrace } from './ProjectOverview';
 import { RequirementsSection, SourcesSection } from './ProjectManage';
-import { useChecks } from '../../check/store';
+import { rememberRetriedReview, useChecks } from '../../check/store';
+import type { ReviewLiveView } from '../../check/live';
+import { parseReviewProgress } from '../../reviewViewModel';
+import { CodeReviewWorkers } from '../check/CodeReviewWorkers';
 import { projectLocalFolder } from '../../check/projectWorkspace';
 import type { CheckData } from '../../check/useCheckData';
 import type { CheckRecord } from '../../check/types';
@@ -27,7 +30,7 @@ const DAY: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
  * Expanded over the conversation: risk counts, every problem with its evidence, requirements and sources
  * to manage, how it is tested and checks. Everything is read from saved records.
  */
-export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, artifacts, onSourcesChanged, codeFiles, mode, accountGiven, checks, onNavigate, onRunFullCheck, onRunAgain, checkLabel, onOpenCheck, onAsk, evidenceAssessment }: {
+export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, artifacts, onSourcesChanged, codeFiles, mode, accountGiven, checks, onNavigate, onRunFullCheck, onRunAgain, checkLabel, onOpenCheck, onAsk, evidenceAssessment, live, loadError }: {
   project: Project; latest: LatestResult; onOpen(): void; open: boolean; onToggle(): void;
   artifacts: Artifact[]; onSourcesChanged(): void; codeFiles: number;
   mode: PermissionMode; accountGiven: boolean;
@@ -36,9 +39,12 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
   onAsk?(attachment: ProblemAttachment): void; evidenceAssessment?: EvidenceSufficiencyAssessment | null;
   /** Opens a saved check in this panel instead of on its own page. */
   onOpenCheck?(check: ReturnType<typeof useChecks>[number]): void;
+  live?: ReviewLiveView;
+  loadError?: string | null;
 }) {
   const [exporting, setExporting] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const retryRequest = useRef<{ reviewId: string; key: string }>();
   const documents = artifacts.filter(artifact => artifact.source === 'documents');
   const [message, setMessage] = useState<string | null>(null);
   const { result, review } = latest;
@@ -65,16 +71,25 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
       setExporting(false);
     }
   };
-  // A review that stopped can be run again on the current sources; a finished one is checked again with Run a full check.
+  // Provider pauses resume with the saved context. Other retries refresh the sources.
   const retryable = !!review && ['failure', 'failed', 'blocked', 'cancelled'].includes(review.status);
   const retry = async () => {
-    if (!review) return;
+    if (!review || retrying) return;
+    const request = retryRequest.current?.reviewId === review.id ? retryRequest.current
+      : { reviewId: review.id, key: globalThis.crypto?.randomUUID?.() ?? `retry-${review.id}-${Date.now()}` };
+    retryRequest.current = request;
     setRetrying(true);
     setMessage(null);
     try {
-      await api.retryStaticSession(project.id, review.id, { refreshSourceManifest: true, idempotencyKey: globalThis.crypto?.randomUUID?.() ?? `retry-${review.id}-${Date.now()}` });
-      setMessage('The code review started again on the current sources.');
-      latest.reload();
+      const providerPaused = review.status === 'blocked' && parseReviewProgress(review.progressJson)?.stage === 'provider_paused';
+      const next = await api.retryStaticSession(project.id, review.id, {
+        refreshSourceManifest: !providerPaused, idempotencyKey: request.key, ...(providerPaused ? { resumeProviderPause: true } : {}),
+      });
+      if (!next?.id || next.id === review.id || next.projectId !== project.id) throw new Error('The service did not return a new review attempt.');
+      rememberRetriedReview(next, project.name);
+      setMessage('Opened the retried code review.');
+      onNavigate({ name: 'project', projectId: project.id, reviewId: next.id });
+      retryRequest.current = undefined;
     } catch (cause) {
       setMessage(userFacingError(cause, 'The code review could not start again. Try again.'));
     } finally {
@@ -104,7 +119,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
     </>;
 
   return (
-    <aside className={`pc-side${open ? ' is-open' : ''}`} aria-label="What ORIN knows">
+    <aside className={`pc-side${open ? ' is-open' : ''}`} aria-label="What Centinel knows">
       <div className="pc-side-top">
         <div className="pc-side-heading">
           <h2>{open ? project.name : latestLabel}</h2>
@@ -121,7 +136,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
           </button>
         </div>
       </div>
-      {open && message && <p className="pc-empty pc-side-message">{message}</p>}
+      {open && (message || loadError) && <p className="pc-empty pc-side-message" role="status">{message || loadError}</p>}
       {!open ? (
         <div className="pc-side-body">
           <section className="pc-side-col pc-side-latest">
@@ -141,6 +156,10 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
       ) : (
         <div className="pc-side-body" id="pc-side-more">
           <section className="pc-side-col pc-side-main pc-side-extra" aria-label="Latest check">
+            {latest.loading && !loadError && <p className="pc-empty" role="status">Loading the selected Check…</p>}
+            {result?.codeState === 'running' && (live?.workers.length
+              ? <CodeReviewWorkers workers={live.workers} />
+              : <p className="pc-empty" role="status">{live?.stageLabel ?? 'The code review is queued.'}</p>)}
             <ProjectOverviewMain projectId={project.id} latest={latest} trace={trace}
               onReplay={onRunAgain} onAsk={onAsk} evidenceAssessment={evidenceAssessment} />
           </section>
@@ -151,7 +170,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
               <section aria-label="How it is tested">
                 <h3>How it is tested</h3>
                 <ul>
-                  <li><Icon icon={Globe} /><span>{hasFolder ? 'ORIN starts the app itself' : 'No folder on this computer, so browser tests cannot run'}</span></li>
+                  <li><Icon icon={Globe} /><span>{hasFolder ? 'Centinel starts the app itself' : 'No folder on this computer, so browser tests cannot run'}</span></li>
                   <li><Icon icon={ShieldCheck} /><span>{MODE_LABEL[mode]} mode</span></li>
                   {accountGiven && <li><Icon icon={Lock} /><span>Test account given in the conversation</span></li>}
                 </ul>
@@ -202,5 +221,5 @@ export function CheckProjectSidebar({ project, check, data, onNavigate, open, on
     artifacts={artifacts} onSourcesChanged={() => setVersion(value => value + 1)}
     codeFiles={artifacts.filter(item => item.source === 'repository').length}
     mode={prefs.mode} accountGiven={prefs.accountReminderShown} checks={checks} onNavigate={onNavigate}
-    onAsk={onAsk} evidenceAssessment={data.evidenceAssessment} />;
+    onAsk={onAsk} evidenceAssessment={data.evidenceAssessment} live={data.live} loadError={data.loadError} />;
 }

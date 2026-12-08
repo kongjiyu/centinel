@@ -95,7 +95,7 @@ export async function completeIntegrationOAuth(provider: IntegrationProvider, co
   const pending = pendingOAuth.get(state);
   pendingOAuth.delete(state);
   if (!pending || pending.provider !== provider) {
-    return { integration: null, html: renderCallbackPage(provider, false, 'The connection request expired or was not started by ORIN.') };
+    return { integration: null, html: renderCallbackPage(provider, false, 'The connection request expired or was not started by Centinel.') };
   }
 
   try {
@@ -154,7 +154,7 @@ export function renderCallbackPage(provider: IntegrationProvider, ok: boolean, m
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${heading} · ORIN</title>
+  <title>${heading} · Centinel</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -208,7 +208,7 @@ export function renderCallbackPage(provider: IntegrationProvider, ok: boolean, m
       <svg width="23" height="23" viewBox="0 0 64 64" aria-hidden="true">
         <path fill="currentColor" d="M2 33C2 16 17 1 34 2 30 12 27 28 2 33ZM62 31c0 17-15 32-33 31 4-10 9-27 33-31Z"/>
         <path fill="currentColor" opacity=".35" d="M33 5c14-1 28 12 29 26C48 29 36 20 33 5ZM2 33c13 2 26 10 29 25l-1 1C16 60 3 47 2 33Z"/>
-      </svg>ORIN
+      </svg>Centinel
     </div>
     <div class="status${ok ? '' : ' failure'}" aria-hidden="true">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${statusPath}</svg>
@@ -216,7 +216,7 @@ export function renderCallbackPage(provider: IntegrationProvider, ok: boolean, m
     <h1>${heading}</h1>
     <p>${copy}</p>
     <div class="actions">
-      ${ok ? '<a href="centinel://integrations/connected">Open ORIN</a>' : ''}
+      ${ok ? '<a href="centinel://integrations/connected">Open Centinel</a>' : ''}
       <button type="button" onclick="window.close()">Close</button>
     </div>
   </main>

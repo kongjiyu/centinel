@@ -39,7 +39,7 @@ type Props = {
 
 type Attached = { kind: 'project'; id: string } | { kind: 'folder'; path: string } | { kind: 'github'; url: string };
 
-const TITLE = 'What should ORIN check?';
+const TITLE = 'What should Centinel check?';
 const ATTENTION_PROMPTS = {
   1: 'Recheck the areas flagged in the last result.',
   2: 'Check what changed in the latest commits.',
@@ -428,7 +428,7 @@ export function StartScreen({ projects, aiSettings, initialCreate = false, initi
             <span>{TITLE.slice(0, titleLength)}{titleLength === TITLE.length && <span className="ck-title-caret">_</span>}</span>
           </span>
         </h1>
-        <p className="ck-sub">Add your code and your documents. ORIN does the rest.</p>
+        <p className="ck-sub">Add your code and your documents. Centinel does the rest.</p>
 
         <CheckComposerNotices notices={notices} covered={menu !== null} />
         <div className={`ck-composer${expanded ? ' is-expanded' : ''}`} ref={composerRef}>

@@ -243,7 +243,7 @@ export function ConversationTurn({ request, onQuote, replySourceExcerpt, onOpenP
         {active && !progressOpen && (currentWork || latestActivity) && <span className="pc-current-activity">{currentWork || latestActivity}</span>}
     </>;
     const hasProgressDetails = namedActions.size > 0 || !!(work.code || work.browser);
-    return (active || request.events.length > 0 || hasProgressDetails) && <section className="pc-progress" aria-label="ORIN progress">
+    return (active || request.events.length > 0 || hasProgressDetails) && <section className="pc-progress" aria-label="Centinel progress">
       {hasProgressDetails ? <button type="button" className="pc-worked" aria-expanded={progressOpen} onClick={() => setProgressOpen(value => !value)}>
         {progressSummary}{progressOpen ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
       </button> : <span className="pc-worked pc-worked-label">{progressSummary}</span>}

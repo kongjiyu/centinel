@@ -319,6 +319,8 @@ export type DeduplicationOptions = {
    * on it. Batch-level calls leave this off so support prompts are unchanged.
    */
   consolidateReviewObservations?: boolean;
+  /** Restrict consolidation to claims with the same frozen cause identity. */
+  modelIssueKey?: (finding: StaticFindingInput) => string;
 };
 
 /** Normalize provider output and deduplicate overlapping deterministic/model
@@ -366,7 +368,9 @@ export function normalizeAndDeduplicateFindings(
     }
     if (consolidate) {
       let reason: MergedObservation['reason'] | null = null;
-      const modelIndex = keptModel.findIndex(item => (reason = sameReviewIssue(item, current)) !== null);
+      const key = options.modelIssueKey?.(current);
+      const modelIndex = keptModel.findIndex(item => (key === undefined || options.modelIssueKey?.(item) === key)
+        && (reason = sameReviewIssue(item, current)) !== null);
       if (modelIndex >= 0 && reason) {
         const kept = keptModel[modelIndex];
         if (preferred(current, kept)) {

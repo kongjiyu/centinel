@@ -18,7 +18,7 @@ const GITHUB_IMPORT_TIMEOUT_MS = 10 * 60_000;
 const LOCAL_IMPORT_REASONS: Record<string, string> = {
   file_limit: 'the repository import reached its file limit',
   file_too_large: 'the file exceeds the import size limit',
-  file_unreadable: 'ORIN could not read the file',
+  file_unreadable: 'Centinel could not read the file',
   storage_upload_failed: 'the file could not be uploaded to project storage',
   version_commit_failed: 'the file version could not be recorded',
   artifact_save_failed: 'the file could not be saved to the project',

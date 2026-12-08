@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { CodeReviewQueue } from './review/batchWorkers.js';
 import { listApiProviderModels } from './model/apiProviderModels.js';
 import { generateCheckTitle } from './review/checkTitle.js';
 import { CONVERSATION_POLICY_VERSION, ConversationBrowserStartupError, ConversationRuntime, conversationExecutionText, hash, parseConversationInput, pendingConversationQuestion, type AnswerConversationQuestionInput, type ConversationDeps } from './conversation/service.js';
@@ -386,14 +387,21 @@ type CachedReviewRuntime = {
   recovery: ReviewRecoveryRecheck;
 };
 
-function recoverReviews(staticRuntime: RefreshableStaticReviewRuntime, orchestrator: StaticReviewOrchestratorService): Promise<void> {
-  return staticRuntime.recoverExpiredReviews().then(result => {
-    for (const reviewId of result.requeued) {
-      void orchestrator.resumeQueuedReview(reviewId).then(resumed => {
-        if (resumed) void resumed.completion.catch(error => console.error('[review] recovered execution failed:', error));
-      }).catch(error => console.error('[review] recovery launch failed:', error));
-    }
-  }).catch(error => { console.error('[review] lease recovery failed:', error); });
+async function recoverReviews(staticRuntime: RefreshableStaticReviewRuntime, orchestrator: StaticReviewOrchestratorService,
+  repository: SupabaseStaticReviewRepository, ownerId: string): Promise<void> {
+  const recovered = await staticRuntime.recoverExpiredReviews().catch(error => {
+    console.error('[review] lease recovery failed:', error);
+    return null;
+  });
+  const queued = await repository.listQueuedCodeReviewAdmissions(ownerId);
+  const admissions = new Map(queued.map(item => [item.id, item.resumeProvider]));
+  for (const id of recovered?.requeued ?? []) if (!admissions.has(id)) admissions.set(id, false);
+  for (const [id, resumeProvider] of admissions) {
+    try {
+      const resumed = await orchestrator.resumeQueuedReview(id, resumeProvider);
+      void resumed.completion.catch(error => console.error('[review] recovered execution failed:', error));
+    } catch (error) { console.error('[review] recovery launch failed:', error); }
+  }
 }
 function adoptVerifiedReviewSession(auth: AuthenticatedRequest, reviewRuntimes: Map<string, CachedReviewRuntime>): void {
   const existing = reviewRuntimes.get(auth.userId);
@@ -406,7 +414,7 @@ function reviewRepository(client: SupabaseClient): SupabaseStaticReviewRepositor
   return new SupabaseStaticReviewRepository(client);
 }
 
-async function reviewRuntime(auth: AuthenticatedRequest, indexes: SourceIndexCoordinator, reviewRuntimes: Map<string, CachedReviewRuntime>): Promise<StaticReviewOrchestratorService> {
+async function reviewRuntime(auth: AuthenticatedRequest, indexes: SourceIndexCoordinator, reviewRuntimes: Map<string, CachedReviewRuntime>, codeReviewQueue: CodeReviewQueue): Promise<StaticReviewOrchestratorService> {
   const existing = reviewRuntimes.get(auth.userId);
   if (existing) {
     adoptVerifiedReviewSession(auth, reviewRuntimes);
@@ -421,6 +429,8 @@ async function reviewRuntime(auth: AuthenticatedRequest, indexes: SourceIndexCoo
     ...staticRuntime.dependencies,
     batchCache: optionalValidatedBatchCache(() => authRuntime.client, auth.userId),
     cacheOwnerId: auth.userId,
+    codeReviewQueue,
+    batchWorkerCount: process.env.CENTINEL_CODE_REVIEW_WORKERS === '3' ? 3 : 1,
     artifacts: (projectId, signal) => authRuntime.withClient(async client => {
       if (signal?.aborted) throw new DOMException('The operation was aborted', 'AbortError');
       return listClientArtifacts(new CentinelApplicationRepository(client, auth.userId), projectId, signal);
@@ -445,9 +455,21 @@ async function reviewRuntime(auth: AuthenticatedRequest, indexes: SourceIndexCoo
       persisted: false,
     })),
   });
-  const cached: CachedReviewRuntime = { authRuntime, staticRuntime, orchestrator, recovery: new ReviewRecoveryRecheck(() => recoverReviews(staticRuntime, orchestrator)) };
+  let restoredProviderPause = false;
+  const cached: CachedReviewRuntime = { authRuntime, staticRuntime, orchestrator, recovery: new ReviewRecoveryRecheck(async () => {
+    const repository = reviewRepository(authRuntime.client);
+    if (!restoredProviderPause) {
+      if (await repository.hasCodeReviewProviderPause(auth.userId)) codeReviewQueue.restorePause(auth.userId);
+      restoredProviderPause = true;
+    }
+    await recoverReviews(staticRuntime, orchestrator, repository, auth.userId);
+  }) };
   reviewRuntimes.set(auth.userId, cached);
-  await cached.recovery.start();
+  try { await cached.recovery.start(); }
+  catch (error) {
+    if (reviewRuntimes.get(auth.userId) === cached) reviewRuntimes.delete(auth.userId);
+    throw error;
+  }
   return orchestrator;
 }
 
@@ -539,6 +561,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
   const codexBackend = options.codexBackend ?? getCodexBackend;
   const readiness = options.readinessCoordinator ?? createProjectReadinessCoordinator();
   const reviewRuntimes = new Map<string, CachedReviewRuntime>();
+  const codeReviewQueue = new CodeReviewQueue();
   const conversationRuntime = new ConversationRuntime();
   const conversationSessions = new Map<string, AuthenticatedRequest>();
   const sourceIndexes = new SourceIndexCoordinator({
@@ -883,7 +906,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
                   standardIds: artifacts.filter(item => item.type === 'coding_standard').map(item => item.id), requirementIds: [] };
                 if (!scope.artifactIds.length) throw new Error('A code check requires readable source files.');
                 await checkpoint({ executionSources: artifacts.map(item => ({ id: item.id, versionId: item.versionId, hash: item.contentHash })) });
-                const runtime = await reviewRuntime(currentAuth(), sourceIndexes, reviewRuntimes);
+                const runtime = await reviewRuntime(currentAuth(), sourceIndexes, reviewRuntimes, codeReviewQueue);
                 signal.throwIfAborted();
                 const result = await runtime.start({
                   projectId, name: 'Scoped follow-up', reviewType: 'code_review', scope,
@@ -974,7 +997,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
               }
             },
             cancel: async record => {
-              if (record.reviewId) await (await reviewRuntime(currentAuth(), sourceIndexes, reviewRuntimes)).cancel({ reviewId: record.reviewId });
+              if (record.reviewId) await (await reviewRuntime(currentAuth(), sourceIndexes, reviewRuntimes, codeReviewQueue)).cancel({ reviewId: record.reviewId });
               if (record.autoTestId) await autoTestRuntime.cancel(record.autoTestId);
             },
           };
@@ -1105,7 +1128,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
       }, {
         actorId: ownerId,
         repository: reviewRepository(auth.client),
-        orchestrator: await reviewRuntime(auth, sourceIndexes, reviewRuntimes),
+        orchestrator: await reviewRuntime(auth, sourceIndexes, reviewRuntimes, codeReviewQueue),
         requireProjectMember: projectId => authGateway.requireProjectMember(auth, projectId),
         getArtifact: artifactId => getClientArtifact(auth.client, ownerId, artifactId),
         readArtifactContent: artifactId => readClientArtifactContent(auth.client, ownerId, artifactId),
@@ -2023,7 +2046,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
         comparisonParentReviewId = body.comparisonParentReviewId.trim();
       }
       const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : undefined;
-      const result = await (await reviewRuntime(auth!, sourceIndexes, reviewRuntimes)).start({
+      const result = await (await reviewRuntime(auth!, sourceIndexes, reviewRuntimes, codeReviewQueue)).start({
         projectId: ssMatch.projectId,
         name,
         reviewType,
@@ -2058,6 +2081,20 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
       const body = await parseJsonBody(req);
       if (Object.hasOwn(body, 'reuseValidatedBatches') && typeof body.reuseValidatedBatches !== 'boolean') {
         return json(res, 400, { error: 'reuseValidatedBatches must be a boolean.', code: 'invalid_batch_reuse' });
+      }
+      if (Object.hasOwn(body, 'resumeProviderPause') && typeof body.resumeProviderPause !== 'boolean') {
+        return json(res, 400, { error: 'resumeProviderPause must be a boolean.', code: 'invalid_provider_resume' });
+      }
+      const providerPaused = targetReview.status === 'blocked' && targetReview.progress?.stage === 'provider_paused';
+      if (body.resumeProviderPause === true && !providerPaused) {
+        return json(res, 409, { error: 'Only a Review paused by its Model Provider can be resumed this way.', code: 'provider_resume_unavailable' });
+      }
+      if (body.resumeProviderPause === true && body.reuseValidatedBatches === true) {
+        return json(res, 400, { error: 'Provider-pause resume and explicit saved-source batch reuse are separate retry modes.', code: 'invalid_batch_reuse' });
+      }
+      if (body.resumeProviderPause === true && body.refreshSourceManifest !== true
+        && (!targetReview.sourceManifestId || !(await reviewRepository(auth!.client).loadSourceManifestArtifacts(targetReview.sourceManifestId))?.length)) {
+        return json(res, 409, { error: 'The original frozen sources are unavailable. Retry with the latest sources instead.', code: 'frozen_retry_sources_unavailable' });
       }
       if (body.refreshSourceManifest === true && body.reuseValidatedBatches !== true) {
         const project = await applicationRepository!.getProject(srMatch.projectId);
@@ -2109,10 +2146,11 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
           }
         }
       }
-      const result = await (await reviewRuntime(auth!, sourceIndexes, reviewRuntimes)).retry({
+      const result = await (await reviewRuntime(auth!, sourceIndexes, reviewRuntimes, codeReviewQueue)).retry({
         reviewId: srMatch.sessionId,
         refreshSourceManifest: body.refreshSourceManifest === true,
         reuseValidatedBatches: body.reuseValidatedBatches === true,
+        resumeProviderPause: body.resumeProviderPause === true,
         idempotencyKey: typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : undefined,
       });
       if (result.review.projectId !== srMatch.projectId) return json(res, 404, { error: 'Session not found' });
@@ -2130,7 +2168,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
       if (!['prepared', 'queued', 'running'].includes(targetReview.status)) {
         return json(res, 409, { error: `Review cannot be cancelled from status ${targetReview.status}`, code: 'review_lifecycle_conflict' });
       }
-      const session = await (await reviewRuntime(auth!, sourceIndexes, reviewRuntimes)).cancel({ reviewId: scMatch.sessionId });
+      const session = await (await reviewRuntime(auth!, sourceIndexes, reviewRuntimes, codeReviewQueue)).cancel({ reviewId: scMatch.sessionId });
       if (session.projectId !== scMatch.projectId) return json(res, 404, { error: 'Session not found' });
       return json(res, 200, { ok: true });
     }

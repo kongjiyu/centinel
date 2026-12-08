@@ -130,8 +130,10 @@ describe('DashboardScreen', () => {
     expect(screen.getByRole('heading', { name: 'Recent projects' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Quick actions' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create project' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Dynamic Testing' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Code check' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Browser check' }));
+    expect(onNavigate).toHaveBeenCalledWith({ name: 'new-check',
+      draft: { projectId: project.id, focus: '', mode: 'browser', documents: [] } });
     const rightRail = document.querySelector('.home-right-rail');
     const recommendations = document.querySelector('.recommendations-panel');
     const quickActions = document.querySelector('.quick-actions-grid');
@@ -149,13 +151,13 @@ describe('DashboardScreen', () => {
     const failedAction = screen.getAllByRole('article').find(item => item.textContent?.includes('Needs attention'));
     if (!failedAction) throw new Error('Expected a failed action row');
     expect(failedAction).toHaveTextContent('Website refresh');
-    expect(failedAction).toHaveTextContent('Dynamic Testing');
+    expect(failedAction).toHaveTextContent('Browser test');
     expect(failedAction.querySelector('time')).toHaveAttribute('dateTime', dynamicSession.updatedAt);
 
-    await user.click(screen.getByRole('button', { name: /open review: check consistency/i }));
+    await user.click(screen.getByRole('button', { name: /open code check: check consistency/i }));
     expect(onNavigate).toHaveBeenCalledWith({
-      name: 'review-entry',
-      projectId: project.id,
+      name: 'new-check',
+      draft: { projectId: project.id, focus: '', mode: 'code', documents: [] },
     });
 
     const nextRecommendation = screen.getByRole('button', { name: 'Next recommendation' });
@@ -165,7 +167,7 @@ describe('DashboardScreen', () => {
     expect(screen.getByText('3 of 3')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /open project: website refresh/i }));
     expect(onNavigate).toHaveBeenCalledWith({
-      name: 'project-detail',
+      name: 'project',
       projectId: project.id,
     });
   });
@@ -191,7 +193,7 @@ describe('DashboardScreen', () => {
     expect(within(projectRow).getByText('Release review').closest('.project-activity-stack')).not.toBeNull();
     expect(within(projectRow).queryByRole('button')).not.toBeInTheDocument();
     await user.click(projectRow);
-    expect(onNavigate).toHaveBeenCalledWith({ name: 'project-detail', projectId: project.id });
+    expect(onNavigate).toHaveBeenCalledWith({ name: 'project', projectId: project.id });
   });
 
   it('wraps recommendation navigation and supports keyboard project activation', async () => {
@@ -206,7 +208,7 @@ describe('DashboardScreen', () => {
     const projectRow = screen.getByRole('row', { name: /website refresh/i });
     projectRow.focus();
     await user.keyboard('{Enter}');
-    expect(onNavigate).toHaveBeenCalledWith({ name: 'project-detail', projectId: project.id });
+    expect(onNavigate).toHaveBeenCalledWith({ name: 'project', projectId: project.id });
   });
 
   it('keeps four varied project states comparable and opens an unfiltered Projects directory', async () => {
@@ -266,7 +268,7 @@ describe('DashboardScreen', () => {
     expect(onNavigate).toHaveBeenCalledWith({ name: 'projects' });
   });
 
-  it('opens the exact Static review that needs a decision', async () => {
+  it('opens the current project from the Code review attention row', async () => {
     vi.mocked(api.listDynamicSessions).mockResolvedValue([]);
     const onNavigate = vi.fn();
     const user = userEvent.setup();
@@ -281,10 +283,8 @@ describe('DashboardScreen', () => {
 
     await user.click(await screen.findByRole('button', { name: /resolve/i }));
     expect(onNavigate).toHaveBeenCalledWith({
-      name: 'review-activity',
+      name: 'project',
       projectId: project.id,
-      sessionId: staticSession.id,
-      reviewName: staticSession.name,
     });
   });
 
@@ -315,7 +315,7 @@ describe('DashboardScreen', () => {
       expect(screen.getByText('Nothing needs your attention.')).toBeInTheDocument();
     });
 
-    it('shows Runs recorded on another device and opens the Run result', async () => {
+    it('shows Runs recorded on another device and opens their project', async () => {
       vi.mocked(api.listDynamicSessions).mockResolvedValue([]);
       vi.mocked(api.dynamicRuns).mockResolvedValue([sharedRun({ state: 'blocked', verdict: 'not_tested', reason: 'No interactions are approved.' })]);
       const onNavigate = vi.fn();
@@ -324,7 +324,7 @@ describe('DashboardScreen', () => {
 
       expect(await screen.findByRole('heading', { name: 'Needs attention' })).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: /inspect/i }));
-      expect(onNavigate).toHaveBeenCalledWith({ name: 'dynamic-testing', projectId: project.id, runId: 'run-passed' });
+      expect(onNavigate).toHaveBeenCalledWith({ name: 'project', projectId: project.id });
     });
   });
 });

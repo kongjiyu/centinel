@@ -537,6 +537,7 @@ export class SupabaseStaticReviewRepository implements StaticReviewRepository, G
       || text(row, 'event_type') === 'review_live_finding_titles'
       || text(row, 'event_type') === 'review_stage_started'
       || text(row, 'event_type') === 'review_assessment_batch_started'
+      || text(row, 'event_type') === 'review_assessment_batch_finished'
       || text(row, 'event_type') === 'review_analysis_batch_unverified'
       || text(row, 'event_type') === 'review_assessment_validated'
       || text(row, 'event_type') === 'review_retry_scheduled'
@@ -599,6 +600,32 @@ export class SupabaseStaticReviewRepository implements StaticReviewRepository, G
     const rows = await this.allRows('review_sessions', 'active review list', query => query.select('*')
       .in('status', ['queued', 'running']).order('created_at', { ascending: false }).order('id'));
     return rows.map(mapReview);
+  }
+
+  async hasCodeReviewProviderPause(ownerId: string): Promise<boolean> {
+    const result = await this.externalRequest('Code Review provider pause', () => this.from('audit_events')
+      .select('event_type').eq('actor_id', ownerId).eq('entity_type', 'review')
+      .in('event_type', ['review_code_queue_paused', 'review_code_queue_resumed'])
+      .order('created_at', { ascending: false }).order('event_type').limit(1).maybeSingle());
+    return result.data != null && text(asRow(result.data), 'event_type') === 'review_code_queue_paused';
+  }
+
+  async listQueuedCodeReviewAdmissions(ownerId: string): Promise<Array<{ id: string; resumeProvider: boolean }>> {
+    const queued = await this.allRows('review_sessions', 'queued Code Reviews', query => query.select('id')
+      .eq('status', 'queued').order('created_at', { ascending: true }).order('id'));
+    const ids = queued.map(row => text(row, 'id'));
+    const admissions = new Map<string, boolean>();
+    for (let offset = 0; offset < ids.length; offset += 50) {
+      const events = await this.allRows('audit_events', 'queued Code Review admissions', query => query
+        .select('entity_id,payload').eq('actor_id', ownerId).eq('entity_type', 'review')
+        .eq('event_type', 'review_code_queue_admitted').in('entity_id', ids.slice(offset, offset + 50))
+        .order('created_at', { ascending: true }).order('id'));
+      for (const event of events) {
+        const id = text(event, 'entity_id');
+        admissions.set(id, admissions.get(id) === true || readReviewAuditDetail(objectValue(event.payload)).resumeProvider === true);
+      }
+    }
+    return ids.flatMap(id => admissions.has(id) ? [{ id, resumeProvider: admissions.get(id) === true }] : []);
   }
 
   async transitionReview(reviewId: string, expectedStatuses: StaticReviewStatus[], patch: StaticReviewPatch): Promise<StaticReviewRecord | null> {

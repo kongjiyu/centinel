@@ -57,6 +57,8 @@ type ReviewEvidenceReadState = {
   traceability: EvidenceReadStatus;
 };
 type SupportiveDocument = { id: string; name: string };
+type RetrySourceChoice = 'frozen' | 'latest';
+type RetryRequest = { sourceChoice: RetrySourceChoice; idempotencyKey: string };
 
 type TraceabilityState = 'complete' | 'incomplete' | 'missing';
 
@@ -167,7 +169,7 @@ export function ReviewActivityScreen({ accountId, findingId, initialTab, project
   const [cancelling, setCancelling] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [retryPanelOpen, setRetryPanelOpen] = useState(false);
-  const [retryRequest, setRetryRequest] = useState<string | null>(null);
+  const [retryRequest, setRetryRequest] = useState<RetryRequest | null>(null);
   const [retrySubmissionError, setRetrySubmissionError] = useState<string | null>(null);
   const [startingIteration, setStartingIteration] = useState(false);
   const [preparedChild, setPreparedChild] = useState<StaticSession | null>(null);
@@ -486,6 +488,9 @@ export function ReviewActivityScreen({ accountId, findingId, initialTab, project
   const canCancel = Boolean(session && (session.status === 'queued' || session.status === 'running')) && !cancelling;
   const retryable = Boolean(session && (session.status === 'failure' || session.status === 'failed' || session.status === 'blocked' || session.status === 'cancelled'));
   const canRetry = retryable && !retrying;
+  const providerPaused = Boolean(session && session.status === 'blocked' && parseReviewProgress(session.progressJson)?.stage === 'provider_paused');
+  const originalSourcesAvailable = Boolean(session && sourceManifest?.sessionId === session.id && sourceManifest.projectId === projectId
+    && sourceManifest.status === 'available');
 
   const saveContradiction = async (contradictionId: string) => {
     const draft = contradictionDrafts[contradictionId];
@@ -601,19 +606,65 @@ export function ReviewActivityScreen({ accountId, findingId, initialTab, project
 
   const retryReview = async () => {
     if (!session || !canRetry || typeof api.retryStaticSession !== 'function') return;
-    const request = retryRequest ?? createRetryIdempotencyKey();
-    setRetryRequest(request);
+    const sourceChoice: RetrySourceChoice = providerPaused ? 'frozen' : 'latest';
+    const request = retryRequest?.sourceChoice === sourceChoice ? retryRequest.idempotencyKey : createRetryIdempotencyKey();
+    setRetryRequest({ sourceChoice, idempotencyKey: request });
     setRetrying(true);
     setRetrySubmissionError(null);
     try {
       const retried = await api.retryStaticSession(projectId, session.id, {
-        refreshSourceManifest: true,
+        refreshSourceManifest: sourceChoice === 'latest',
+        ...(providerPaused ? { resumeProviderPause: true } : {}),
         idempotencyKey: request,
       });
       if (!retried?.id) throw new Error('The service did not return the retried review.');
       onNavigate({ name: 'review-activity', projectId, sessionId: retried.id, reviewName: retried.name });
     } catch (cause) {
       setRetrySubmissionError(userFacingError(cause, 'The retry request could not be created. The original attempt remains available.'));
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  const retryWithLatestSources = async () => {
+    if (!session || !canRetry || typeof api.retryStaticSession !== 'function') return;
+    const sourceChoice: RetrySourceChoice = 'latest';
+    const request = retryRequest?.sourceChoice === sourceChoice ? retryRequest.idempotencyKey : createRetryIdempotencyKey();
+    setRetryRequest({ sourceChoice, idempotencyKey: request });
+    setRetrying(true);
+    setRetrySubmissionError(null);
+    try {
+      const retried = await api.retryStaticSession(projectId, session.id, {
+        refreshSourceManifest: true,
+        resumeProviderPause: true,
+        idempotencyKey: request,
+      });
+      if (!retried?.id) throw new Error('The service did not return the retried review.');
+      onNavigate({ name: 'review-activity', projectId, sessionId: retried.id, reviewName: retried.name });
+    } catch (cause) {
+      setRetrySubmissionError(userFacingError(cause, 'The retry request could not be created. The original attempt remains available.'));
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  const resumeWithFrozenSources = async () => {
+    if (!session || !canRetry || !providerPaused || !originalSourcesAvailable || typeof api.retryStaticSession !== 'function') return;
+    const sourceChoice: RetrySourceChoice = 'frozen';
+    const request = retryRequest?.sourceChoice === sourceChoice ? retryRequest.idempotencyKey : createRetryIdempotencyKey();
+    setRetryRequest({ sourceChoice, idempotencyKey: request });
+    setRetrying(true);
+    setRetrySubmissionError(null);
+    try {
+      const retried = await api.retryStaticSession(projectId, session.id, {
+        refreshSourceManifest: false,
+        resumeProviderPause: true,
+        idempotencyKey: request,
+      });
+      if (!retried?.id) throw new Error('The service did not return the resumed review.');
+      onNavigate({ name: 'review-activity', projectId, sessionId: retried.id, reviewName: retried.name });
+    } catch (cause) {
+      setRetrySubmissionError(userFacingError(cause, 'The review could not be resumed. The original attempt remains available.'));
     } finally {
       setRetrying(false);
     }
@@ -657,7 +708,7 @@ export function ReviewActivityScreen({ accountId, findingId, initialTab, project
     try {
       const { markdown } = await api.exportProjectReport(projectId, { reviewId: session.id });
       if (!markdown) throw new Error('The Review report did not contain Markdown.');
-      const filename = `ORIN_${reportNamePart(project?.name, 'Project')}_${reportNamePart(session.name, 'Review')}_report.md`;
+      const filename = `Centinel_${reportNamePart(project?.name, 'Project')}_${reportNamePart(session.name, 'Review')}_report.md`;
       if (typeof (window as Window & { __TAURI_IPC__?: unknown }).__TAURI_IPC__ === 'function') {
         const destination = await save({ title: 'Save Review report', defaultPath: filename, filters: [{ name: 'Markdown', extensions: ['md'] }] });
         if (destination) await writeTextFile(destination, markdown);
@@ -697,13 +748,22 @@ export function ReviewActivityScreen({ accountId, findingId, initialTab, project
           <button type="button" className="btn-primary" onClick={() => void startPreparedIteration()} disabled={startingIteration}>{startingIteration ? 'Starting…' : 'Start revised review'}</button>
         </section>
       )}
-      <Modal isOpen={retryPanelOpen && retryable} title="Retry review?" width={440} onClose={retrying ? () => undefined : () => setRetryPanelOpen(false)}>
-        <p>Start a new attempt with the latest available versions of the selected sources?</p>
+      <Modal isOpen={retryPanelOpen && retryable} title={providerPaused ? 'Resume review?' : 'Retry review?'} width={440} onClose={retrying ? () => undefined : () => setRetryPanelOpen(false)}>
+        <p>{providerPaused
+          ? 'Resume with the original saved sources. Completed work is reused only when its saved evidence is valid; the remaining work runs again.'
+          : 'Start a new attempt with the latest available versions of the selected sources?'}</p>
+        {providerPaused && !originalSourcesAvailable && <p role="status">The original saved sources are unavailable. Retry with the latest sources instead.</p>}
         {retrySubmissionError && <p className="form-error" role="alert">{retrySubmissionError}</p>}
-        <div className="form-actions">
+        {providerPaused ? <div className="review-resume-actions">
+          <button type="button" className="btn-secondary" onClick={() => setRetryPanelOpen(false)} disabled={retrying} data-autofocus>Cancel</button>
+          <button type="button" className="btn-secondary" onClick={() => void retryWithLatestSources()} disabled={retrying}>Retry with latest sources</button>
+          <button type="button" className="btn-primary" onClick={() => void resumeWithFrozenSources()} disabled={retrying || !originalSourcesAvailable}>
+            {retrying && retryRequest?.sourceChoice === 'frozen' ? 'Resuming…' : 'Resume with original sources'}
+          </button>
+        </div> : <div className="form-actions">
           <button type="button" className="btn-secondary" onClick={() => setRetryPanelOpen(false)} disabled={retrying} data-autofocus>Cancel</button>
           <button type="button" className="btn-primary" onClick={() => void retryReview()} disabled={retrying}>{retrying ? 'Starting review…' : 'Retry review'}</button>
-        </div>
+        </div>}
       </Modal>
           <ReviewActivityContent
             stateDetails={<>
@@ -736,7 +796,7 @@ export function ReviewActivityScreen({ accountId, findingId, initialTab, project
                     <ul>{groupEvidenceGaps(evidenceAssessment.gaps).map(group => group.gaps[0].code === 'traceability_mappings_incomplete' ? <li key={group.gaps[0].id} className="review-requirement-links-gap">
                       <strong>{group.title}</strong>
                       <span>{suggestedLinks > 0
-                        ? `ORIN suggested ${suggestedLinks} link${suggestedLinks === 1 ? '' : 's'} from this review's evidence — confirm them so requirement coverage can be checked.`
+                        ? `Centinel suggested ${suggestedLinks} link${suggestedLinks === 1 ? '' : 's'} from this review's evidence — confirm them so requirement coverage can be checked.`
                         : `${group.gaps.length} requirement${group.gaps.length === 1 ? ' is' : 's are'} not linked to code yet.`}</span>
                       <button type="button" className="btn-link" onClick={() => onNavigate({ name: 'requirements', projectId })}>{suggestedLinks > 0 ? 'Confirm suggested links' : 'Link requirements to code'}</button>
                     </li> : <li key={group.gaps[0].id}>
@@ -989,7 +1049,7 @@ function ReviewActivityContent({
   const resultEvents = ['review_analysis_batch_saved', 'review_analysis_batch_unverified', 'review_batch_needs_verification'];
   const rejection = events.findLast(event => event.event === 'review_assessment_rejected')?.detail;
   const batchReason = (reason: unknown) => typeof reason === 'string'
-    && ['response_shape', 'finding_shape', 'domain_coverage', 'source_evidence', 'semantic_support', 'uncertain_citation', 'model_timeout'].includes(reason)
+    && ['response_shape', 'finding_shape', 'domain_coverage', 'source_evidence', 'semantic_support', 'uncertain_citation', 'model_timeout', 'provider_paused', 'cancelled'].includes(reason)
     ? unverifiedPartReason({ reason: reason as ReviewUnverifiedReason, files: [], features: [] }) : undefined;
   const recordedCount = (value: unknown, singular: string, plural = singular + 's') =>
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -1163,7 +1223,7 @@ function ReviewActivityContent({
           coverageInterrupted={['Failed', 'Blocked', 'Cancelled', 'Paused'].includes(state)} issuesUnavailable={Boolean(findingsError)}
           onView={onOpenFinding} onStatus={onIssueStatus} onReply={onIssueReply} />
         {harnessError && !harnessLoading && <p role="status">{narrative.active && liveUpdatesDelayed
-          ? 'Live updates delayed. Showing the last saved activity while ORIN reconnects.' : harnessError}</p>}
+          ? 'Live updates delayed. Showing the last saved activity while Centinel reconnects.' : harnessError}</p>}
         {currentDecision && (
           <div className="review-decision-recorded" role="status">
             <History size={15} aria-hidden="true" />

@@ -4,6 +4,8 @@
 )]
 
 use std::net::{SocketAddr, TcpStream};
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -12,6 +14,8 @@ use tauri::Manager;
 
 const AUTH_CALLBACK_EVENT: &str = "centinel://auth-callback";
 const SIDECAR_PORT: u16 = 37701;
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 #[cfg(target_os = "windows")]
 fn is_auth_callback(url: &str) -> bool {
@@ -143,6 +147,9 @@ fn start_sidecar(app: &tauri::AppHandle) -> Result<Option<Child>, String> {
         Some(path) if path.exists() => path,
         _ => return Ok(None),
     };
+    // Node's Windows entry-point resolver cannot load a script with a verbatim
+    // drive prefix. The working directory must use the same compatible form.
+    let script = dunce::simplified(&script);
     let sidecar_dir: PathBuf = script
         .parent()
         .and_then(|dist| dist.parent())
@@ -169,6 +176,8 @@ fn start_sidecar(app: &tauri::AppHandle) -> Result<Option<Child>, String> {
     let errors = log.try_clone().map_err(|error| error.to_string())?;
 
     let mut command = Command::new(node);
+    #[cfg(target_os = "windows")]
+    command.creation_flags(CREATE_NO_WINDOW);
     if codex.exists() {
         command.env("CENTINEL_BUNDLED_CODEX_BIN", &codex);
     }
@@ -176,7 +185,7 @@ fn start_sidecar(app: &tauri::AppHandle) -> Result<Option<Child>, String> {
         command.env("CENTINEL_SAMPLE_SHOP_DIR", sample_shop);
     }
     let child = command
-        .arg(&script)
+        .arg(script)
         .current_dir(&sidecar_dir)
         .env("CENTINEL_PACKAGED", "1")
         .env("CENTINEL_HOME", &home)

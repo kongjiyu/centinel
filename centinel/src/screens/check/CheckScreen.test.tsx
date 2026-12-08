@@ -10,6 +10,7 @@ vi.mock('../../api/client', () => ({
   api: {
     getStaticSession: vi.fn(), listStaticFindings: vi.fn(), getReviewHarness: vi.fn(), autoTest: vi.fn(), listRequirements: vi.fn(),
     cancelStaticSession: vi.fn(), cancelAutoTest: vi.fn(), startAutoTest: vi.fn(), answerAutoTestStartup: vi.fn(), exportProjectReport: vi.fn(),
+    dynamicRunSteps: vi.fn(),
   },
 }));
 vi.mock('../../autotest/liveStream', () => ({ openLiveStream: vi.fn() }));
@@ -43,7 +44,7 @@ describe('Check screen', () => {
     expect(formatDuration(9_000)).toBe('9 s');
   });
 
-  it('shows Live while a part runs, with validated titles appearing in the code column', async () => {
+  it('shows Live while a part runs, with validated titles appearing in the code findings section', async () => {
     saveCheck(record());
     vi.mocked(api.getStaticSession).mockResolvedValue(reviewSession('running', { stage: 'model_analysis' }) as never);
     vi.mocked(api.getReviewHarness).mockResolvedValue({ events: [{ reviewId: 'r1', event: 'review_live_finding_titles', detail: { titles: ['Order Ownership Bypass'] }, createdAt: '' }], analysisMap: null } as never);
@@ -66,6 +67,32 @@ describe('Check screen', () => {
     expect(api.cancelAutoTest).toHaveBeenCalledWith('p1', 'a1');
   });
 
+  it('shows three active worker names and files on the normal live Code Check', async () => {
+    saveCheck(record({ mode: 'code', autoTestId: undefined }));
+    vi.mocked(api.getStaticSession).mockResolvedValue(reviewSession('running', { stage: 'model_analysis' }) as never);
+    const batches = [
+      ['Cart totals', 'src/cart.ts', 'src/cart.ts'],
+      ['Order fulfillment', 'src/orders/fulfillment/index.ts', 'src/orders/fulfillment/index.ts'],
+      ['Shipping rules', 'packages\\checkout\\src\\confirmation\\index.ts', '.../confirmation/index.ts'],
+    ];
+    vi.mocked(api.getReviewHarness).mockResolvedValue({
+      events: batches.map(([batchName, filePath], index) => ({
+        reviewId: 'r1', event: 'review_assessment_batch_started', createdAt: '',
+        detail: { batchId: `b${index}`, worker: index + 1, batchName, filePath, batchCount: 3 },
+      })),
+    } as never);
+    render(<CheckScreen checkId="c1" onNavigate={vi.fn()} />);
+    const workers = await screen.findByRole('list', { name: 'Active Code Review workers' });
+    const rows = within(workers).getAllByRole('listitem');
+    expect(rows).toHaveLength(3);
+    batches.forEach(([batchName, filePath, label], index) => {
+      expect(rows[index]).toHaveTextContent(`Worker ${index + 1} · ${batchName}`);
+      expect(rows[index].lastElementChild).toHaveTextContent(label);
+      if (label !== filePath) expect(rows[index].lastElementChild).toHaveAttribute('title', filePath);
+    });
+    expect(screen.queryByText(/parts reviewed/)).not.toBeInTheDocument();
+  });
+
   it('adds validated code and browser findings as polling returns new evidence', async () => {
     vi.useFakeTimers();
     try {
@@ -73,18 +100,27 @@ describe('Check screen', () => {
       vi.mocked(api.getStaticSession).mockResolvedValue(reviewSession('running') as never);
       const issue = { title: 'Orders check is incomplete', filePath: 'server.js', lineNumber: 76 };
       const event = { reviewId: 'r1', event: 'review_live_finding_titles', createdAt: '' };
+      const worker = { ...event, event: 'review_assessment_batch_started',
+        detail: { batchId: 'b1', worker: 1, batchName: 'Orders', filePath: 'server.js' } };
       vi.mocked(api.getReviewHarness)
-        .mockResolvedValueOnce({ events: [{ ...event, detail: { issues: [issue], provisional: true } }], analysisMap: null } as never)
-        .mockResolvedValue({ events: [{ ...event, detail: { issues: [issue, issue] } }], analysisMap: null } as never);
+        .mockResolvedValueOnce({ events: [worker, { ...event, detail: { issues: [issue], provisional: true } }], analysisMap: null } as never)
+        .mockResolvedValue({ events: [worker, { ...event, detail: { issues: [issue, issue] } }], analysisMap: null } as never);
       vi.mocked(api.autoTest)
         .mockResolvedValueOnce(autoSession('testing', []) as never)
         .mockResolvedValue(autoSession('testing', [failedTest, { ...failedTest, id: 't2', name: 'Other journey', state: 'blocked', reason: 'Typing into this control was not approved.' }]) as never);
       await act(async () => { render(<CheckScreen checkId="c1" onNavigate={vi.fn()} />); });
-      const code = within(screen.getByRole('region', { name: 'Found in the code' }));
-      const browser = within(screen.getByRole('region', { name: 'Proving in the browser' }));
+      const workers = screen.getByRole('region', { name: 'Code review' });
+      const codeSection = screen.getByRole('region', { name: 'Found in the code' });
+      const browserSection = screen.getByRole('region', { name: 'Proving in the browser' });
+      const file = within(workers).getByText('server.js');
+      const code = within(codeSection);
+      const browser = within(browserSection);
+      expect(workers.compareDocumentPosition(codeSection)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(codeSection.compareDocumentPosition(browserSection)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
       expect(code.queryByText(issue.title)).not.toBeInTheDocument();
       expect(browser.queryByRole('heading', { name: /Found in the browser/ })).not.toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(within(workers).getByText('server.js')).toBe(file);
       expect(code.getByText(issue.title)).toHaveTextContent('server.js:76');
       expect(code.getByText('· 1')).toBeInTheDocument();
       expect(browser.getByRole('heading', { name: 'Found in the browser · 1' })).toBeInTheDocument();
@@ -94,7 +130,7 @@ describe('Check screen', () => {
     }
   });
 
-  it('shows the saved pause reason while the browser lane is still live', async () => {
+  it('shows the saved pause reason without a link to the retired Review page', async () => {
     saveCheck(record());
     vi.mocked(api.getStaticSession).mockResolvedValue({
       ...reviewSession('blocked', { stage: 'provider_paused' }), failureReason: 'Paused: the Model Provider reached its usage limit.',
@@ -105,8 +141,8 @@ describe('Check screen', () => {
     render(<CheckScreen checkId="c1" onNavigate={navigate} />);
     expect(await screen.findByText('Code review paused')).toBeInTheDocument();
     expect(screen.getByText('Paused: the Model Provider reached its usage limit.')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Open review' }));
-    expect(navigate).toHaveBeenCalledWith({ name: 'review-activity', projectId: 'p1', sessionId: 'r1' });
+    expect(screen.queryByRole('button', { name: 'Open review' })).not.toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it('shows the browser startup error while code review continues', async () => {
@@ -172,6 +208,10 @@ describe('Check screen', () => {
     vi.mocked(api.getStaticSession).mockResolvedValue(reviewSession('completed') as never);
     vi.mocked(api.listStaticFindings).mockResolvedValue([finding] as never);
     vi.mocked(api.autoTest).mockResolvedValue(autoSession('completed') as never);
+    vi.mocked(api.dynamicRunSteps).mockResolvedValue({
+      runId: 'run-1', state: 'finished', verdict: 'failed', reason: null, truncated: false, finalScreenshot: true,
+      steps: [{ step: 1, action: 'click', target: 'Add to cart', page: '/', result: 'success', error: null, typedLength: null, screenshot: false }],
+    } as never);
     const onNavigate = vi.fn();
     render(<CheckScreen checkId="c1" onNavigate={onNavigate} />);
 
@@ -180,8 +220,15 @@ describe('Check screen', () => {
     expect(within(proven).getByText('This was not shown on the page.')).toBeInTheDocument();
     expect(within(proven).getByText('server.js', { selector: 'code' })).toBeInTheDocument();
     expect(within(proven).getByText('AI explanation')).toBeInTheDocument();
-    await userEvent.click(within(proven).getByRole('button', { name: 'Replay the test' }));
-    expect(onNavigate).toHaveBeenCalledWith({ name: 'dynamic-testing', projectId: 'p1', runId: 'run-1' });
+    expect(await within(proven).findByText('Clicked Add to cart')).toBeInTheDocument();
+    expect(within(proven).getByRole('button', { name: 'Screenshot' })).toBeInTheDocument();
+    expect(within(proven).queryByRole('button', { name: 'Replay the test' })).not.toBeInTheDocument();
+    expect(within(proven).queryByRole('button', { name: 'Open the code' })).not.toBeInTheDocument();
+    const details = within(screen.getByRole('navigation', { name: 'Details' }));
+    expect(details.queryByRole('button', { name: 'Code review' })).not.toBeInTheDocument();
+    expect(details.queryByRole('button', { name: 'Browser tests' })).not.toBeInTheDocument();
+    expect(details.getByRole('button', { name: 'Requirements' })).toBeInTheDocument();
+    expect(onNavigate).not.toHaveBeenCalled();
 
     const code = screen.getByRole('region', { name: 'Found in code' });
     expect(within(code).getByText('Critical')).toBeInTheDocument();

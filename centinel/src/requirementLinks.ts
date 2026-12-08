@@ -1,7 +1,7 @@
 import type { RequirementMapping } from './types';
 
 /**
- * ORIN-suggested requirement links are stored as unconfirmed mappings.
+ * Centinel-suggested requirement links are stored as unconfirmed mappings.
  * Only confirmed (human-entered or human-confirmed) mappings count for
  * traceability; rejected suggestions are kept so they are not proposed again.
  */

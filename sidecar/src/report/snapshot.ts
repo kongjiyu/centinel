@@ -6,6 +6,7 @@ import type { Project } from '../projects.js';
 import type { Requirement, RequirementMapping } from '../staticDomainTypes.js';
 import type { ReviewDecisionRecord } from '../staticDomainTypes.js';
 import type { ReviewSourceManifest, ReviewTraceabilitySnapshot } from '../review/evidenceTypes.js';
+import type { EvidenceSufficiencyAssessment } from '../review/evidenceSufficiency.js';
 import { deriveRiskLevel } from '../riskPolicy.js';
 import { isConfirmedMappingStatus } from '../review/requirementLinkSuggestions.js';
 import { readCoverageProgress } from '../review/coverageGaps.js';
@@ -30,6 +31,7 @@ export type ReportSnapshotSource = {
   /** Production report adapters return risk and inventory from one projection. */
   getProjectAssessmentWithCurrentFindings?(projectId: string): Promise<ReportProjectAssessment>;
   getReviewSourceManifest(projectId: string, reviewId: string): Promise<ReviewSourceManifest | null>;
+  getReviewEvidenceSufficiency?(projectId: string, reviewId: string): Promise<EvidenceSufficiencyAssessment | null>;
   getReviewTraceabilitySnapshot(projectId: string, reviewId: string): Promise<ReviewTraceabilitySnapshot | null>;
   getCurrentDecision(projectId: string, reviewId: string): Promise<ReviewDecisionRecord | null>;
   getTokenUsageSummary(projectId: string, reviewId?: string): Promise<TokenUsageSummary>;
@@ -205,7 +207,7 @@ function reviewCoverage(progressJson: string): { coverage?: NonNullable<ReturnTy
 }
 
 function reportRequirement(requirement: Requirement, mappings: RequirementMapping[]): ReportRequirement {
-  // ORIN-suggested links count only after a person confirms them.
+  // Centinel-suggested links count only after a person confirms them.
   return { ...requirement, mappings: mappings.filter(mapping => isConfirmedMappingStatus(mapping.coverageStatus)).sort((a, b) => a.id.localeCompare(b.id)) };
 }
 
@@ -300,13 +302,18 @@ export async function buildProjectReportSnapshot(
   let latestReview: ProjectReportSnapshot['latestReview'] = null;
 
   if (review) {
-    const [reviewFindingsRaw, sourceManifest, traceability, decision, reviewUsage] = await Promise.all([
+    const [reviewFindingsRaw, sourceManifest, traceability, decision, reviewUsage, evidenceSufficiency] = await Promise.all([
       source.listStaticFindings(projectId, review.id),
       source.getReviewSourceManifest(projectId, review.id),
       source.getReviewTraceabilitySnapshot(projectId, review.id),
       source.getCurrentDecision(projectId, review.id),
       source.getTokenUsageSummary(projectId, review.id),
+      source.getReviewEvidenceSufficiency?.(projectId, review.id),
     ]);
+    const attachmentCoverageWarnings = evidenceSufficiency?.projectId === projectId && evidenceSufficiency.reviewId === review.id
+      ? [...new Set(evidenceSufficiency.gaps.filter(gap => gap.code === 'pdf_visual_content_unverified')
+        .map(gap => redactCredentials(gap.detail)))]
+      : [];
     const reviewFindings = sortFindings(withRelativeFindingPaths(project, reviewFindingsRaw));
     const correlations = source.getCorrelations ? await source.getCorrelations(projectId, review.id) : [];
     const recurringIds = new Set(correlations.filter(item => item.classification === 'recurring' || item.classification === 'carried_over').map(item => item.childFindingId).filter((value): value is string => Boolean(value)));
@@ -326,6 +333,7 @@ export async function buildProjectReportSnapshot(
         summary: review.finalSummary || null,
         failureReason: review.failureReason || null,
         ...reviewCoverage(review.progressJson),
+        ...(attachmentCoverageWarnings.length ? { attachmentCoverageWarnings } : {}),
       },
       summary: review.finalSummary || null,
       findings: reviewFindings,

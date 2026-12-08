@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, ChevronDown, ChevronUp, Clock, Code, Download, FileText, Flag, Folder, Image, Info, ListX, LoaderCircle, MessageCircle, MonitorCheck, OctagonAlert, Play, Plus, Sparkles, Square, TriangleAlert } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, ChevronUp, Clock, Code, Download, Flag, Folder, Image, Info, ListX, LoaderCircle, MessageCircle, MonitorCheck, OctagonAlert, Plus, Sparkles, Square, TriangleAlert } from 'lucide-react';
 import { UnitTestsSummary } from './UnitTestsSummary';
+import { CodeReviewFile, CodeReviewWorkers } from './CodeReviewWorkers';
 import { RunScreenshotButton, RunTimeline } from './RunTimeline';
 import { api } from '../../api/client';
 import { PdfVisualCoverage } from '../../components/PdfVisualCoverage';
@@ -98,7 +99,7 @@ export function CheckScreen({ checkId, onNavigate, projects }: { checkId: string
   }} />;
   const content = showResult && !data.evidenceLoaded
     ? <div className="ck-screen"><section className="ck-panel">{header}
-      <CheckInterruptionNotices check={check} data={data} onNavigate={onNavigate} />
+      <CheckInterruptionNotices check={check} data={data} />
       {data.loadError ? <p role="status">{data.loadError}</p>
       : <LoadingSkeleton className="ck-result-skeleton" label="Loading the saved result" />}</section></div>
     : showResult ? <ResultView check={check} data={data} onNavigate={onNavigate} header={header}
@@ -162,7 +163,7 @@ function StageStrip({ steps }: { steps: ReturnType<typeof liveSteps> }) {
   );
 }
 
-function CheckInterruptionNotices({ check, data, onNavigate }: { check: CheckRecord; data: CheckData; onNavigate: Navigate }) {
+function CheckInterruptionNotices({ check, data }: { check: CheckRecord; data: CheckData }) {
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const { review, autoTest, result } = data;
@@ -194,8 +195,6 @@ function CheckInterruptionNotices({ check, data, onNavigate }: { check: CheckRec
       <div><strong>{paused ? 'Code review paused' : blocked ? 'Code review blocked' : 'Code review stopped'}</strong>
         <p>{reviewFailureMessage(reviewReason || (paused ? 'The AI provider paused the review. Resume it when provider access is available.' : ''))}</p>
       </div>
-      {check.projectId && check.reviewId && <button type="button" className="ck-button is-small"
-        onClick={() => onNavigate({ name: 'review-activity', projectId: check.projectId!, sessionId: check.reviewId! })}>Open review</button>}
     </div>}
     {browserFailed && <div className="ck-setup-step" role="status">
       <Icon icon={TriangleAlert} />
@@ -258,37 +257,41 @@ export function LiveView({ check, data, onNavigate, header, embedded = false, co
         </header>
         <StageStrip steps={liveSteps(check, data)} />
         {stopError && <p className="ck-inline-message" role="alert"><Icon icon={TriangleAlert} shape="triangle" />{stopError}</p>}
-        <CheckInterruptionNotices check={check} data={data} onNavigate={onNavigate} />
+        <CheckInterruptionNotices check={check} data={data} />
         {check.notes.length > 0 && <ul className="ck-notes">{check.notes.map(note => <li key={note}><Icon icon={Info} />{note}</li>)}</ul>}
         {data.loadError && <p className="ck-inline-message is-quiet" role="status"><Icon icon={Info} />{data.loadError}</p>}
 
-        <div className={`ck-columns${wantsCode && wantsBrowser ? '' : ' is-single'}`} aria-live="polite">
+        <div className="ck-live-sections" aria-live="polite">
           {wantsCode && lane('Code', result.codeState, (
-            <section className="ck-col" aria-label="Found in the code">
-              <div className="ck-col-head">
-                <span className="ci-pair"><Icon icon={Code} /><span className="ci-text">Found in the code{codeItems.length > 0 && <span className="ck-tabular"> · {codeItems.length}</span>}</span></span>
-                {result.codeState === 'running' && (
-                  <span className="ck-reading">
-                    <span className="ck-pulse" aria-hidden="true" />
-                    {live.currentFiles.length ? <><Icon icon={FileText} /><span className="ck-mono">{live.currentFiles[0]}</span></> : <span>{live.stageLabel}</span>}
-                  </span>
-                )}
-              </div>
-              {result.codeState === 'running' && live.batchesTotal && (
-                <p className="ck-col-note"><span><span className="ck-tabular">{live.batchesDone} of {live.batchesTotal}</span> parts reviewed</span></p>
+            <div className="ck-live-sections">
+              {result.codeState === 'running' && (
+                <section className="ck-col" aria-label="Code review">
+                  <div className="ck-col-head">
+                    <span className="ci-pair"><Icon icon={Code} /><span className="ci-text">Code review</span></span>
+                    {!live.workers.length && (live.currentFiles[0]
+                      ? <CodeReviewFile path={live.currentFiles[0]} key={live.currentFiles[0]} />
+                      : <span>{live.stageLabel}</span>)}
+                  </div>
+                  <CodeReviewWorkers workers={live.workers} />
+                </section>
               )}
-              {check.phase === 'preparing' && !check.reviewId && <p className="ck-col-note"><Icon icon={LoaderCircle} className="ci-spin" />{PREP_TEXT[check.prepStep ?? 'project']}</p>}
-              {result.codeState === 'done' && data.evidenceLoaded && <p className="ck-col-note"><Icon icon={Check} />Code review finished{findings.length ? '' : ' with no problems'}.</p>}
-              <ul className="ck-live-list">
-                {codeItems.map(item => (
-                  <li key={item.key} className="ck-live-item">
-                    <span className="ck-live-title">{item.title}{item.location && <small className="ck-mono">{item.location}</small>}</span>
-                    <span className="ck-mark"><Icon icon={Code} />Code</span>
-                  </li>
-                ))}
-              </ul>
-              {result.codeState === 'running' && !codeItems.length && review && <p className="ck-col-empty">Problems appear here as soon as each one is confirmed.</p>}
-            </section>
+              <section className="ck-col" aria-label="Found in the code">
+                <div className="ck-col-head">
+                  <span className="ci-pair"><Icon icon={Code} /><span className="ci-text">Found in the code{codeItems.length > 0 && <span className="ck-tabular"> · {codeItems.length}</span>}</span></span>
+                </div>
+                {check.phase === 'preparing' && !check.reviewId && <p className="ck-col-note"><Icon icon={LoaderCircle} className="ci-spin" />{PREP_TEXT[check.prepStep ?? 'project']}</p>}
+                {result.codeState === 'done' && data.evidenceLoaded && <p className="ck-col-note"><Icon icon={Check} />Code review finished{findings.length ? '' : ' with no problems'}.</p>}
+                {codeItems.length > 0 && <ul className="ck-live-list">
+                  {codeItems.map(item => (
+                    <li key={item.key} className="ck-live-item">
+                      <span className="ck-live-title">{item.title}{item.location && <small className="ck-mono">{item.location}</small>}</span>
+                      <span className="ck-mark"><Icon icon={Code} />Code</span>
+                    </li>
+                  ))}
+                </ul>}
+                {result.codeState === 'running' && !codeItems.length && review && <p className="ck-col-empty">Problems appear here as soon as each one is confirmed.</p>}
+              </section>
+            </div>
           ))}
           {wantsBrowser && lane('Browser', result.browserState, (
             <section className="ck-col" aria-label="Proving in the browser">
@@ -330,8 +333,8 @@ const RISK: Record<RiskLevel, { label: string; icon: typeof Info; shape?: 'trian
   low: { label: 'Low', icon: Info },
 };
 
-function ProblemRow({ problem, open, onToggle, check, onNavigate, onExplain }: {
-  problem: CheckProblem; open: boolean; onToggle(): void; check: CheckRecord; onNavigate: Navigate;
+function ProblemRow({ problem, open, onToggle, check, onExplain }: {
+  problem: CheckProblem; open: boolean; onToggle(): void; check: CheckRecord;
   onExplain?(attachment: ProblemAttachment): void;
 }) {
   const reference = problem.findingId && check.reviewId ? { findingId: problem.findingId, reviewId: check.reviewId }
@@ -383,11 +386,7 @@ function ProblemRow({ problem, open, onToggle, check, onNavigate, onExplain }: {
             </button>}
             {problem.runId && check.projectId && <>
               <RunScreenshotButton projectId={check.projectId} runId={problem.runId} />
-              <button type="button" className="ck-button is-small" onClick={() => onNavigate({ name: 'dynamic-testing', projectId: check.projectId, runId: problem.runId })}><Icon icon={Play} shape="play" />Replay the test</button>
             </>}
-            {problem.findingId && check.projectId && check.reviewId && (
-              <button type="button" className="ck-button is-small" onClick={() => onNavigate({ name: 'review-finding', projectId: check.projectId!, sessionId: check.reviewId!, findingId: problem.findingId! })}><Icon icon={Code} />Open the code</button>
-            )}
           </div>
           {problem.aiExplanation && (
             <div className="ck-ai">
@@ -532,7 +531,7 @@ function ResultView({ check, data, onNavigate, header, onExplain }: {
           {!header && <CheckReportAction check={check} data={data} />}
         </header>
 
-        <CheckInterruptionNotices check={check} data={data} onNavigate={onNavigate} />
+        <CheckInterruptionNotices check={check} data={data} />
         {check.phase === 'failed' ? (
           <div className="ck-actions-row">
             <button type="button" className="ck-button is-primary" onClick={() => onNavigate({ name: 'new-check' })}><Icon icon={Plus} />Start a new check</button>
@@ -558,7 +557,7 @@ function ResultView({ check, data, onNavigate, header, onExplain }: {
                 {group.id === 'code' && <GapNotes items={result.codeGaps} />}
                 {group.items.length > 0 && (
                   <ul className="ck-rows">
-                    {group.items.map(problem => <ProblemRow key={problem.key} problem={problem} open={openKey === problem.key} onToggle={() => toggle(problem.key)} check={check} onNavigate={onNavigate} onExplain={onExplain} />)}
+                    {group.items.map(problem => <ProblemRow key={problem.key} problem={problem} open={openKey === problem.key} onToggle={() => toggle(problem.key)} check={check} onExplain={onExplain} />)}
                   </ul>
                 )}
               </section>
@@ -598,8 +597,6 @@ function ResultView({ check, data, onNavigate, header, onExplain }: {
           {check.projectId && (
             <nav className="ck-details" aria-label="Details">
               <span>Details</span>
-              {check.reviewId && <button type="button" className="ck-link" onClick={() => onNavigate({ name: 'review-activity', projectId: check.projectId!, sessionId: check.reviewId! })}><Icon icon={Code} />Code review</button>}
-              {check.autoTestId && <button type="button" className="ck-link" onClick={() => onNavigate({ name: 'dynamic-testing', projectId: check.projectId })}><Icon icon={MonitorCheck} />Browser tests</button>}
               <button type="button" className="ck-link" onClick={() => onNavigate({ name: 'requirements', projectId: check.projectId! })}><Icon icon={ListX} />Requirements</button>
               <button type="button" className="ck-link" onClick={() => onNavigate({ name: 'project-detail', projectId: check.projectId! })}><Icon icon={Folder} />Project<Icon icon={ArrowRight} /></button>
             </nav>

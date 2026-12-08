@@ -4,7 +4,7 @@ import type { ConversationStore } from './store.js';
 import { DynamicContractError } from '../dynamic/types.js';
 import { browserTargets, clarifiedBrowserTarget } from './verification.js';
 import { compactCanonicalJson } from '../report/canonical.js';
-import { isSavedObjectiveOnlyQuestion, presentBrowserCoverage, presentCheckStatus, presentSavedSelection } from './savedExplanation.js';
+import { isSavedObjectiveOnlyQuestion, presentBrowserCoverage, presentCheckStatus, presentSavedSelection, SOURCE_EXCERPT_UNAVAILABLE } from './savedExplanation.js';
 import { asksForProjectCoverage, asksForProjectStatus, asksForUnscopedBrowserCheck, asksForUnscopedReview, conversationApproval, conversationQuestionOptions, isCodeReviewChoice, namedReviewScope } from './intent.js';
 import { resolveAttachmentNames } from './attachmentNames.js';
 import { ReviewCancelledError } from '../review/retry.js';
@@ -467,7 +467,7 @@ export class ConversationRuntime {
     const answeredQuestion: ConversationQuestion = { ...question, answer: savedAnswer };
     const questions = [...(record.questions ?? []).filter(item => item.id !== question.id), answeredQuestion];
     const sourceText = record.input.text;
-    const continuationText = `${sourceText}\n\nORIN asked: ${question.text}\nAnswer: ${answerText}`;
+    const continuationText = `${sourceText}\n\nCentinel asked: ${question.text}\nAnswer: ${answerText}`;
     const continuation = { questionId: question.id, question: question.text, answer: answerText, answerKind: answer.kind, automatic, text: continuationText };
 
     const saveAnswerPatch = async (patch: Partial<ConversationRequest>) => {
@@ -787,6 +787,11 @@ export class ConversationRuntime {
           } catch {
             plan = { action: 'clarify', reply: 'Which page or behavior should I verify in the browser, and what should the page show when it works?', citations: [], scope: [] };
           }
+        }
+        if ((plan.action === 'explain' || plan.action === 'suggest')
+          && savedSelection?.explanation?.sections.some(section => section.problem?.evidenceUnavailable)
+          && !plan.reply.includes(SOURCE_EXCERPT_UNAVAILABLE)) {
+          plan = { ...plan, reply: `${SOURCE_EXCERPT_UNAVAILABLE} This answer uses the saved details.\n\n${plan.reply}` };
         }
         const fallbackScope = plan.action === 'browser' ? browserFallbackScope(evidence, record, clarifiedTarget) : [];
         const scopeIds = new Set(plan.scope);

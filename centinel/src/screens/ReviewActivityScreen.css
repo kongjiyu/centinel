@@ -1697,6 +1697,18 @@
   width: min(var(--review-composer-width, 85vw), 680px);
   transform: translateX(-50%);
 }
+.review-resume-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.review-resume-actions > button { min-width: 0; min-height: 40px; }
+.review-resume-actions > button:last-child { grid-column: 1 / -1; }
+@media (max-width: 480px) {
+  .review-resume-actions { grid-template-columns: 1fr; }
+  .review-resume-actions > button:last-child { grid-column: auto; }
+}
 .review-behavior-coverage h2 { margin: 0 0 10px; }
 .review-coverage-table { margin-block: 8px 12px; table-layout: fixed; }
 .review-coverage-legend > span { display: inline-flex; align-items: center; gap: 6px; }

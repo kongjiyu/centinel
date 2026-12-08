@@ -94,13 +94,15 @@ function CodeWorkActivity({ data }: { data: CheckData }) {
   const completed = new Set(progress?.completedStages ?? []);
   const started = new Set(journal.filter(event => event.event === 'review_stage_started').map(event => event.stage));
   const finished = data.result.codeState === 'done';
-  const finishedBatches = new Set(journal.filter(event => event.event === 'review_analysis_batch_saved')
-    .flatMap(event => typeof event.detail?.batchId === 'string' ? [event.detail.batchId] : [])).size;
+  const running = data.result.codeState === 'running';
+  const finalEvidenceLoaded = !running && !!data.evidenceLoaded && !!data.review
+    && !['queued', 'prepared', 'running'].includes(data.review.status);
+  const finishedBatches = data.live.batchesDone;
   const summary = [
     completed.has('freezing_sources') && 'saved the exact source versions',
     completed.has('indexing_context') && 'prepared the source index',
     completed.has('deterministic_analysis') && 'ran the rule checks',
-    finishedBatches > 0 && `saved results for ${counted(finishedBatches, 'review batch')}`,
+    !running && finishedBatches > 0 && `completed ${counted(finishedBatches, 'review batch')}`,
     finished && data.evidenceLoaded && `saved ${counted(data.findings.length, 'finding')}`,
   ].filter((part): part is string => Boolean(part));
   const work = journal.flatMap(event => {
@@ -109,7 +111,8 @@ function CodeWorkActivity({ data }: { data: CheckData }) {
     const phase = typeof event.detail?.phase === 'string' ? phaseTargets[event.detail.phase] : undefined;
     const number = typeof event.detail?.batchNumber === 'number' ? event.detail.batchNumber : undefined;
     switch (event.event) {
-      case 'review_assessment_batch_started': return [<>Started reviewing {phase ?? 'a source batch'}{number && ` · batch ${number}`}{file && <> · <code>{file}</code></>}</>];
+      case 'review_assessment_batch_started': return typeof event.detail?.worker === 'number' ? []
+        : [<>Started reviewing {phase ?? 'a source batch'}{number && ` · batch ${number}`}{file && <> · <code>{file}</code></>}</>];
       case 'review_analysis_batch_saved': return [batch ? <>Finished reviewing batch <code>{batch}</code></> : 'Finished reviewing a batch'];
       case 'review_analysis_batch_unverified':
       case 'review_batch_needs_verification': return [batch ? <>Recorded a coverage gap in batch <code>{batch}</code></> : 'Recorded a coverage gap'];
@@ -117,21 +120,35 @@ function CodeWorkActivity({ data }: { data: CheckData }) {
       default: return [];
     }
   });
+  const savedFindings = data.findings.map(item => ({ key: item.id, title: item.title,
+    location: item.filePath ? `${item.filePath}${item.lineNumber ? `:${item.lineNumber}` : ''}` : null }));
+  const recordedFindings = finalEvidenceLoaded || savedFindings.length ? savedFindings : data.live.problems;
   return <div className="pc-check-work">
     {summary.length > 0 && <p className="pc-work-summary">I {workList.format(summary)}.</p>}
+    {running && data.live.workers.length > 0 && <ul className="pc-activity-list" role="list" aria-label="Active Code Review workers">
+      {data.live.workers.map(worker => <WorkRow key={worker.worker} icon={ScanSearch}>
+        Worker {worker.worker} is reviewing <strong>{worker.batchName}</strong>
+        {worker.filePath && <> · <code>{worker.filePath}</code></>}
+      </WorkRow>)}
+    </ul>}
     <ul className="pc-activity-list" role="list" aria-label="Code Review actions">
       {Object.entries(codeStages).filter(([stage]) => completed.has(stage) || started.has(stage) || progress?.stage === stage)
         .map(([stage, label]) => <WorkRow key={stage}>{stage === 'freezing_sources' && !completed.has(stage) ? 'Started saving the exact source versions' : label}</WorkRow>)}
     </ul>
     {progress?.assessmentPhase && reviewPhases[progress.assessmentPhase] && <p className="pc-work-note">
-      {data.result.codeState === 'running' ? data.live.stageLabel : reviewPhases[progress.assessmentPhase]}
+      {running ? data.live.stageLabel : reviewPhases[progress.assessmentPhase]}
     </p>}
     {work.map((note, index) => <p className="pc-work-note" key={index}>{note}</p>)}
-    <ul className="pc-activity-list" role="list" aria-label="Recorded findings">
-      {(data.findings.length ? data.findings.map(item => ({ key: item.id, title: item.title,
-        location: item.filePath ? `${item.filePath}${item.lineNumber ? `:${item.lineNumber}` : ''}` : null })) : data.live.problems)
-        .map(item => <WorkRow icon={ListChecks} key={item.key}>Recorded finding <strong>{item.title}</strong>{item.location && <> · <code>{item.location}</code></>}</WorkRow>)}
-    </ul>
+    {running ? <>
+      <p className="pc-work-note">Verified findings so far</p>
+      <ul className="pc-activity-list" role="list" aria-label="Verified findings so far">
+        {data.live.problems.length > 0 ? data.live.problems.map(item => <WorkRow icon={ListChecks} key={item.key}>
+          <strong>{item.title}</strong>{item.location && <> · <code>{item.location}</code></>}
+        </WorkRow>) : <WorkRow icon={ListChecks}>No verified findings yet</WorkRow>}
+      </ul>
+    </> : <ul className="pc-activity-list" role="list" aria-label="Recorded findings">
+      {recordedFindings.map(item => <WorkRow icon={ListChecks} key={item.key}>Recorded finding <strong>{item.title}</strong>{item.location && <> · <code>{item.location}</code></>}</WorkRow>)}
+    </ul>}
   </div>;
 }
 

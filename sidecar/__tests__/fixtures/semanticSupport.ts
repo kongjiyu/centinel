@@ -18,6 +18,7 @@ export function candidateSupportResult(request: StaticModelRequest, options: {
   const candidates = JSON.parse(json) as Array<{
     candidateId: string;
     requirementId?: string | null;
+    issueType?: string | null;
     standardRuleId?: string | null;
     source: { artifactId: string; filePath: string; sourceVersion: string; lineNumber: number; evidence: string };
   }>;
@@ -36,6 +37,8 @@ export function candidateSupportResult(request: StaticModelRequest, options: {
     consequence: 'The candidate consequence is limited to the supplied source behavior.',
     references: disposition === 'insufficient' ? [] : [
       ...(boundary === 'selected_call_path' ? [{ role: 'entry', ...candidate.source }] : []),
+      ...(disposition === 'supported' && boundary === 'local_source' && (candidate.requirementId || candidate.issueType === 'implementation_gap')
+        ? [{ role: 'contract', ...candidate.source }] : []),
       { role: disposition === 'contradicted' ? 'guard' : boundary === 'runtime_dependent' ? 'contract' : 'sink', ...candidate.source },
     ],
     authorityReferences: authorities.filter(authority => authority.kind === 'requirement' && authority.id === candidate.requirementId

@@ -277,7 +277,7 @@ export function buildCheckResult(input: {
     const legacy = explorations.some(item => item.seen === undefined);
     const untriedText = `${plural(sum('untried'), 'control')} it was allowed to press ${sum('untried') === 1 ? 'was' : 'were'} not tried.`;
     // An older record's count repeats controls on every screen, so it cannot show a real gap; it is a note only.
-    if (sum('untried') && legacy) explorationNotes.push(`${reached} This check was saved before ORIN counted each control once, so it cannot say whether any control was left unpressed.`);
+    if (sum('untried') && legacy) explorationNotes.push(`${reached} This check was saved before Centinel counted each control once, so it cannot say whether any control was left unpressed.`);
     else if (sum('untried')) browserGaps.push(`${reached} ${untriedText}${skipped}`);
     else explorationNotes.push(`${reached} It tried every control it was allowed to press.${skipped}`);
   }
@@ -312,7 +312,7 @@ export function buildCheckResult(input: {
   } else if (!total) {
     verdict = notChecked.length ? 'The check finished with gaps.' : 'No problems found.';
     const parts = [codeState === 'done' ? 'the code' : null, browserState === 'done' ? plural(tests.length, 'browser test') : null].filter(Boolean);
-    verdictDetail = notChecked.length ? (shownGaps ? 'Some parts were not checked. They are listed below.' : LIMITS_ONLY) : parts.length ? `ORIN checked ${parts.join(' and ')}.` : null;
+    verdictDetail = notChecked.length ? (shownGaps ? 'Some parts were not checked. They are listed below.' : LIMITS_ONLY) : parts.length ? `Centinel checked ${parts.join(' and ')}.` : null;
   } else if (proven.length) {
     verdict = `${plural(total, 'problem')} found. ${proven.length} proven in the browser.`;
   } else {

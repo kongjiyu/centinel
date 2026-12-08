@@ -34,6 +34,7 @@ const tauriDir = path.join(root, 'centinel/src-tauri');
 const out = path.join(tauriDir, 'resources/sidecar');
 const binaries = path.join(tauriDir, 'binaries');
 const require = createRequire(path.join(root, 'package.json'));
+const pdfWorkers = ['pdfTextWorker.mjs', 'pdfVisualWorker.mjs'];
 
 function run(command, args, options = {}) {
   // pnpm is a .cmd shim on Windows, which only runs through a shell.
@@ -271,9 +272,15 @@ fs.mkdirSync(binaries, { recursive: true });
 
 console.log('[bundle-sidecar] Installing production dependencies');
 run('pnpm', ['--filter', '@centinel/sidecar', 'deploy', '--prod', '--legacy', '--config.node-linker=hoisted', out]);
-for (const entry of ['src', '__tests__', 'fixtures', 'tsconfig.json', 'vitest.config.ts', 'node_modules/.bin', 'package.json']) {
-  fs.rmSync(path.join(out, entry), { recursive: true, force: true });
+// Deploy copies the workspace package as well as its dependencies. Regenerate
+// the runtime from explicit inputs so local data, logs and stale builds stay out.
+for (const entry of fs.readdirSync(out)) {
+  if (entry === 'node_modules') continue;
+  const deployedPath = path.resolve(out, entry);
+  if (path.dirname(deployedPath) !== out) throw new Error('Invalid deployed sidecar path.');
+  fs.rmSync(deployedPath, { recursive: true, force: true });
 }
+fs.rmSync(path.join(out, 'node_modules/.bin'), { recursive: true, force: true });
 
 const triple = requestedTriple();
 const target = TRIPLE_TARGETS[triple] ?? { platform: process.platform, arch: process.arch };
@@ -301,6 +308,10 @@ await esbuild.build({
   sourcemap: false,
   logLevel: 'warning',
 });
+// The compiled entry resolves these worker URLs relative to its own directory.
+for (const worker of pdfWorkers) {
+  fs.copyFileSync(path.join(root, 'sidecar/src/review', worker), path.join(out, 'dist', worker));
+}
 
 // Node resolves the module scope from the nearest package.json. Keep one next
 // to the compiled entry so the lookup never climbs out of the app bundle

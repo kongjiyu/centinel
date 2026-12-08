@@ -107,6 +107,25 @@ function isAbortError(error: unknown): boolean {
     || (error instanceof Error && error.name === 'AbortError');
 }
 
+async function analyzeUntilCancelled(provider: StaticAnalysisModelProvider, request: StaticModelRequest): Promise<StaticModelResult> {
+  const { signal } = request;
+  if (!signal) return provider.analyze(request);
+  if (signal.aborted) throw new ReviewCancelledError();
+  let cancellation: NodeJS.Immediate | undefined;
+  let rejectCancelled: (error: ReviewCancelledError) => void;
+  const cancelled = new Promise<never>((_resolve, reject) => { rejectCancelled = reject; });
+  // Let a result already resolving in this turn report observed usage.
+  // An adapter that ignores AbortSignal cannot hold Review cleanup open.
+  const onAbort = () => { cancellation = setImmediate(() => rejectCancelled(new ReviewCancelledError())); };
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await Promise.race([provider.analyze(request), cancelled]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    if (cancellation) clearImmediate(cancellation);
+  }
+}
+
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
@@ -362,6 +381,7 @@ export type ModelOperationResult = {
 };
 
 export type ModelOperationOptions = RetryPolicyOptions & ModelAttemptContext & {
+  checkAdmission?: () => void;
   fallback?: StaticAnalysisModelProvider;
   /** A format/evidence repair must not silently switch providers. */
   fallbackOnMalformed?: boolean;
@@ -527,6 +547,7 @@ export async function runModelOperation(
     const attemptLimit = providerKind === 'primary' ? primaryAttemptLimit : maxAttempts;
     for (let providerAttempt = 1; providerAttempt <= attemptLimit && totalAttempts < remainingAttempts; providerAttempt++) {
       if (options.signal?.aborted || request.signal?.aborted) throw new ReviewCancelledError();
+      options.checkAdmission?.();
       totalAttempts++;
       const attemptNumber = attemptOffset + totalAttempts;
       const attemptRepair = request.repair || providerAttempt > 1 && lastClassification?.kind === 'malformed';
@@ -562,7 +583,7 @@ export async function runModelOperation(
       let observedUsage: StaticModelResult['usage'];
       let observedResponseReceived: boolean | undefined;
       try {
-        result = await provider.analyze(attemptRequest);
+        result = await analyzeUntilCancelled(provider, attemptRequest);
         // Keep usage even if cancellation wins after the provider returned.
         // The call happened and its billable response was observed.
         observedUsage = result.usage;

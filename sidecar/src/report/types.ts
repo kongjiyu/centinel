@@ -161,6 +161,7 @@ export type ReportReviewSession = {
   failureReason: string | null;
   /** Completed with gaps: bounded, safe descriptions of unverified parts. */
   coverage?: import('../review/coverageGaps.js').ReviewCoverageProgress;
+  attachmentCoverageWarnings?: string[];
 };
 
 /** User-facing Dynamic summary only; runtime internals are not exported. */

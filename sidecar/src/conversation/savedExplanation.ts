@@ -1,6 +1,8 @@
 import type { ConversationPlan, Evidence } from './service.js';
 import type { SavedConversationCheck, SavedConversationExplanation, SavedConversationProblem } from './types.js';
 
+export const SOURCE_EXCERPT_UNAVAILABLE = 'The original source excerpt is unavailable.';
+
 function savedText(value: unknown, limit: number) {
   return typeof value === 'string' ? value.trim().slice(0, limit) : '';
 }
@@ -80,19 +82,19 @@ export function presentSavedSelection(evidence: Evidence[], brief = false, reque
     const location = savedText(data.path, 500);
     const excerpt = typeof data.excerpt === 'string' ? data.excerpt.slice(0, 1200) : '';
     const sourceWindow = !excerpt ? data.nearby : undefined;
-    const limitation = excerpt ? undefined : 'The original source excerpt is unavailable.';
+    const limitation = excerpt ? undefined : SOURCE_EXCERPT_UNAVAILABLE;
     const requirement = savedText(data.requirement?.description, 420);
     const line = data.location?.lineNumber;
     const flow = Array.isArray(data.location?.logicFlow) ? data.location.logicFlow.slice(0, 5).map((entry: unknown) => savedText(entry, 400)).filter(Boolean) : [];
     const problem: SavedConversationProblem = data.problem && typeof data.problem === 'object' ? {
       ...data.problem, kind: 'code', title, reviewId: savedText(data.reviewId, 64) || undefined,
-      ...(sourceWindow ? { sourceWindow } : {}), evidenceUnavailable: !excerpt,
+      excerpt: excerpt || undefined, ...(sourceWindow ? { sourceWindow } : {}), evidenceUnavailable: !excerpt,
     } : { kind: 'code', title, reviewId: savedText(data.reviewId, 64) || undefined,
       description: detail || undefined, recommendation: recommendation || undefined,
       location: location || undefined, excerpt: excerpt || undefined, sourceWindow, evidenceUnavailable: !excerpt };
     const status = problem.currentStatus ?? (problem.currentStatusUnavailable ? 'Unavailable' : undefined);
     const points = [...flow, requirement && `Saved requirement: ${requirement}`, recommendation && `Saved recommendation: ${recommendation}`].filter(Boolean);
-    const overview = detail || `I found the saved record for “${title}”.`;
+    const overview = [detail || `I found the saved record for “${title}”.`, limitation].filter(Boolean).join(' ');
     items.push({ id: item.id, overview, text: [`Saved problem: ${title}.`, detail, location && `Source: ${location}.`,
       excerpt ? `Saved excerpt: “${excerpt}”` : limitation, recommendation && `Saved recommendation: ${recommendation}`,
       status && `Current status: ${status}.`].filter(Boolean).join(' '),

@@ -125,7 +125,7 @@ describe('Start screen', () => {
 
   it('asks for the project before starting instead of starting an empty check', async () => {
     const { onNavigate } = renderStart();
-    expect(screen.getByRole('heading', { name: 'What should ORIN check?' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'What should Centinel check?' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Conduct the Check' }));
     expect(screen.getByRole('status')).toHaveTextContent('Add your project first');
     expect(startCheck).not.toHaveBeenCalled();

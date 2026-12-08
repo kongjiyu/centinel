@@ -7,8 +7,12 @@ import type { Screen } from '../types';
  */
 
 const SCREEN_NAMES = new Set<Screen['name']>([
-  'new-check', 'check', 'project', 'dashboard', 'projects', 'project-detail', 'review-entry', 'review-activity', 'reviews', 'review-directory', 'dynamic-directory', 'dynamic-testing',
-  'dynamic-session', 'evidence-browser', 'requirements', 'review-playground', 'review-finding', 'settings', 'help', 'profile',
+  'new-check', 'check', 'project', 'dashboard', 'projects', 'requirements', 'settings', 'help', 'profile',
+]);
+
+const RETIRED_SCREEN_NAMES = new Set<Screen['name']>([
+  'project-detail', 'review-entry', 'review-activity', 'review-finding', 'review-playground', 'review-directory', 'reviews',
+  'dynamic-directory', 'dynamic-testing', 'dynamic-session', 'evidence-browser',
 ]);
 
 /** One-shot entry actions must not repeat when a page is reloaded or revisited. */
@@ -31,35 +35,33 @@ export function isRouteHash(hash: string): boolean {
 export function hashToScreen(hash: string): Screen | null {
   if (!isRouteHash(hash)) return null;
   const [path, query = ''] = hash.slice(2).split('?', 2);
-  const name = decodeURIComponent(path) as Screen['name'];
+  let name: Screen['name'];
+  try { name = decodeURIComponent(path) as Screen['name']; } catch { return null; }
+  const params = new URLSearchParams(query);
+  if (RETIRED_SCREEN_NAMES.has(name)) return currentDestination(params.get('projectId'));
   if (!SCREEN_NAMES.has(name)) return null;
   if (name === 'projects') return { name: 'new-check' };
   const screen: Record<string, unknown> = { name };
-  for (const [key, raw] of new URLSearchParams(query)) {
-    if (TRANSIENT_KEYS.has(key)) continue;
+  for (const [key, raw] of params) {
+    if (key === 'name' || TRANSIENT_KEYS.has(key)) continue;
     if (raw === 'true' || raw === 'false') screen[key] = raw === 'true';
     else if (raw.startsWith('{')) {
       try { screen[key] = JSON.parse(raw); } catch { return null; }
     } else screen[key] = raw;
   }
-  const needsProject = ['project', 'project-detail', 'review-activity', 'review-finding', 'reviews', 'dynamic-session', 'evidence-browser', 'requirements'].includes(name);
+  const needsProject = name === 'project' || name === 'requirements';
   if (needsProject && typeof screen.projectId !== 'string') return null;
-  if ((name === 'review-activity' || name === 'review-finding' || name === 'dynamic-session') && typeof screen.sessionId !== 'string') return null;
+  if (name === 'project' && 'reviewId' in screen && (typeof screen.reviewId !== 'string' || !screen.reviewId)) return null;
   if (name === 'check' && typeof screen.checkId !== 'string') return null;
-  if (name === 'review-finding' && (typeof screen.findingId !== 'string' || !screen.findingId)) return null;
-  return resolveLegacyProjectRoute(screen as Screen);
+  return screen as Screen;
 }
 
-/** Keep saved project links usable after retiring the tabbed project screen. */
-export function resolveLegacyProjectRoute(screen: Screen): Screen {
-  if (screen.name !== 'project-detail') return screen;
-  const { projectId } = screen;
-  if (screen.initialAction === 'dynamic') return { name: 'dynamic-testing', projectId };
-  const sessionId = screen.findingsReviewId || screen.initialStaticSessionId;
-  if (sessionId) {
-    return screen.findingId
-      ? { name: 'review-finding', projectId, sessionId, findingId: screen.findingId }
-      : { name: 'review-activity', projectId, sessionId };
-  }
-  return { name: 'project', projectId };
+function currentDestination(projectId: string | null | undefined): Screen {
+  return projectId ? { name: 'project', projectId } : { name: 'new-check' };
+}
+
+/** Retired destinations can still appear in bookmarks or older components. */
+export function resolveAppRoute(screen: Screen): Screen {
+  if (!RETIRED_SCREEN_NAMES.has(screen.name)) return screen;
+  return currentDestination('projectId' in screen ? screen.projectId : undefined);
 }

@@ -13,6 +13,8 @@ import type { DynamicEvidence, DynamicSession } from '../../src/dynamicSessions.
 import type { Finding, ReviewDecisionRecord, StaticSession } from '../../src/staticDomainTypes.js';
 import type { ProjectReportSnapshot, ReportCurrentFinding } from '../../src/report/types.js';
 import type { ReviewSourceManifest, ReviewTraceabilitySnapshot } from '../../src/review/evidenceTypes.js';
+import type { EvidenceSufficiencyAssessment } from '../../src/review/evidenceSufficiency.js';
+import { sourceByteHash, verifiedSourceText } from '../../src/review/sourceText.js';
 import type { TokenUsageSummary } from '../../src/tokenUsage.js';
 
 const project: Project = {
@@ -215,6 +217,35 @@ async function snapshotForAttempts(attempts: StaticSession[], overrides: Partial
 }
 
 describe('immutable project report from a persistence-neutral source', () => {
+  it('exports the selected Review with its saved attachment warning and finding', async () => {
+    const warning = 'report.pdf does not have a complete visual assessment of all pages.';
+    const newest = { ...review, id: 'review-2', createdAt: '2026-09-21T10:00:00.000Z' };
+    const readSelections: string[] = [];
+    const source: ReportSnapshotSource = {
+      ...fixtureSource(true),
+      listStaticSessions: async () => [newest, review],
+      getReviewEvidenceSufficiency: async (projectId, reviewId): Promise<EvidenceSufficiencyAssessment> => {
+        readSelections.push(projectId + '/' + reviewId);
+        return {
+          id: 'assessment-1', reviewId, projectId, reviewType: review.reviewType, readiness: 'ready_with_warnings',
+          artifactCount: 1, availableArtifactCount: 1, staleArtifactCount: 0, confirmedRequirementCount: 0, enabledStandardRuleCount: 0,
+          assessedAt: review.updatedAt, contradictions: [],
+          gaps: [{ id: 'gap-1', code: 'pdf_visual_content_unverified', severity: 'warning', title: 'Incomplete visual assessment',
+            detail: reviewId === review.id ? warning : 'A different attachment warning.', remediation: '', affectedStages: ['model_analysis'] }],
+        };
+      },
+    };
+    const snapshot = await buildProjectReportSnapshot(project.id, { source, reviewId: review.id });
+    expect(readSelections).toEqual([project.id + '/' + review.id]);
+    expect(snapshot.latestReview?.session.attachmentCoverageWarnings).toEqual([warning]);
+    expect(snapshot.latestReview?.findings).toEqual([expect.objectContaining({ id: finding.id })]);
+    const { markdown, pdf } = await renderProjectReportFiles(snapshot);
+    const { text } = await verifiedSourceText({ fileName: 'export.pdf', contentHash: sourceByteHash(pdf) }, pdf);
+    expect(markdown).toContain(warning);
+    expect(text.replace(/\s+/g, ' ')).toContain(warning);
+    expect(text).not.toContain('A different attachment warning.');
+  });
+
   it('marks absent history unavailable and deeply freezes one canonical snapshot', async () => {
     const snapshot = await buildProjectReportSnapshot(project.id, {
       source: fixtureSource(false), reportId: 'report-unavailable', generatedAt: '2026-09-21T00:00:00.000Z',
