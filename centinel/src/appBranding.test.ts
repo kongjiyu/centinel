@@ -7,7 +7,7 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const browserDocument = readFileSync(resolve(packageRoot, 'index.html'), 'utf8');
 const desktopConfig = JSON.parse(readFileSync(resolve(packageRoot, 'src-tauri/tauri.conf.json'), 'utf8')) as {
   package: { productName: string };
-  tauri: { windows: Array<{ title: string }> };
+  tauri: { bundle: { identifier: string }; windows: Array<{ title: string }> };
 };
 
 describe('Centinel application branding', () => {
@@ -16,7 +16,8 @@ describe('Centinel application branding', () => {
     expect(desktopConfig.tauri.windows[0]?.title).toBe('Centinel');
   });
 
-  it('preserves the installed product identity during the in-app rename', () => {
-    expect(desktopConfig.package.productName).toBe('ORIN');
+  it('uses Centinel for the installer and preserves the app identifier', () => {
+    expect(desktopConfig.package.productName).toBe('Centinel');
+    expect(desktopConfig.tauri.bundle.identifier).toBe('com.centinel.app');
   });
 });
