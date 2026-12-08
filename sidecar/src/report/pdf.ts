@@ -644,13 +644,6 @@ export function renderProjectReportPdf(snapshot: ProjectReportSnapshot): Promise
           review.decision.attachments.forEach(item => bullet(item.fileName + ' - ' + item.mimeType + ' - ' + isoDate(item.createdAt)));
         }
 
-        if (snapshot.checkApproval) {
-          const approval = snapshot.checkApproval;
-          subheading('Check result approval');
-          keyValues([['Decision', approval.decision ?? 'Approval required'], ['Result revision', approval.revision],
-            ['Reviewer ID', approval.actor ?? 'Pending'], ['Decision time', isoDate(approval.at)]]);
-          if (approval.reason) line('Reason: ' + approval.reason, { size: 8.5 });
-        }
         if (review.session.governanceNotes?.length) {
           subheading('Document-related concerns');
           review.session.governanceNotes.forEach(note => bullet(note));

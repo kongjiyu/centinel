@@ -1,5 +1,3 @@
-import { approvalTarget } from '../../check/resultApproval';
-import { ResultApproval } from '../check/ResultApproval';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Download, LayoutList, LoaderCircle, Lock, Play, RotateCcw, Globe, ShieldCheck } from 'lucide-react';
 import { api } from '../../api/client';
@@ -33,8 +31,7 @@ const DAY: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
  * Expanded over the conversation: risk counts, every problem with its evidence, requirements and sources
  * to manage, how it is tested and checks. Everything is read from saved records.
  */
-export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, artifacts, onSourcesChanged, codeFiles, mode, accountGiven, checks, onNavigate, onRunFullCheck, onRunAgain, checkLabel, onOpenCheck, onAsk, evidenceAssessment, live, loadError, approvalCheck }: {
-  approvalCheck?: CheckRecord | null;
+export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, artifacts, onSourcesChanged, codeFiles, mode, accountGiven, checks, onNavigate, onRunFullCheck, onRunAgain, checkLabel, onOpenCheck, onAsk, evidenceAssessment, live, loadError }: {
   project: Project; latest: LatestResult; onOpen(): void; open: boolean; onToggle(): void;
   artifacts: Artifact[]; onSourcesChanged(): void; codeFiles: number;
   mode: PermissionMode; accountGiven: boolean;
@@ -63,7 +60,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
     setExporting(true);
     setMessage(null);
     try {
-      const report = await api.exportProjectReport(project.id, { reviewId: review.id, ...(approvalCheck?.reviewId === review.id ? { check: { id: approvalCheck.id, ...approvalTarget(approvalCheck) } } : {}) });
+      const report = await api.exportProjectReport(project.id, { reviewId: review.id });
       const target = report.downloads.pdf ?? report.downloads.markdown;
       if (!target) throw new Error('The report has no download link.');
       if (typeof window !== 'undefined' && '__TAURI_IPC__' in (window as object)) { const shell = await import('@tauri-apps/api/shell'); await shell.open(target); }
@@ -164,7 +161,6 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
             {result?.codeState === 'running' && (live?.workers.length
               ? <CodeReviewWorkers workers={live.workers} />
               : <p className="pc-empty" role="status">{live?.stageLabel ?? 'The code review is queued.'}</p>)}
-            {approvalCheck && <ResultApproval check={approvalCheck} updatedAt={latest.autoTest?.updatedAt ?? latest.review?.updatedAt} />}
             <ProjectOverviewMain projectId={project.id} latest={latest} trace={trace}
               onReplay={onRunAgain} onAsk={onAsk} evidenceAssessment={evidenceAssessment} />
           </section>
@@ -224,7 +220,7 @@ export function CheckProjectSidebar({ project, check, data, onNavigate, open, on
     void api.listArtifacts(project.id).then(items => { if (active) setArtifacts(items); }).catch(() => undefined);
     return () => { active = false; };
   }, [open, project.id, version]);
-  return <ProjectSidePanel project={project} approvalCheck={check} open={open} onToggle={onToggle} checkLabel="This check"
+  return <ProjectSidePanel project={project} open={open} onToggle={onToggle} checkLabel="This check"
     latest={{ review: data.review, autoTest: data.autoTest,
       result: data.requirementsState === 'unavailable' ? { ...data.result, requirements: null } : data.result, requirements: data.requirements,
       findings: data.findings, at: check.finishedAt ?? check.createdAt, loading: false, reload: () => setVersion(value => value + 1) }}

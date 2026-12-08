@@ -1,4 +1,3 @@
-import { approvalTarget, type CheckResultApproval } from './resultApproval';
 import { save } from '@tauri-apps/api/dialog';
 import { writeTextFile } from '@tauri-apps/api/fs';
 import { api } from '../api/client';
@@ -98,7 +97,7 @@ function testChecks(test: AutoTestEntry): string {
   return `from ${code(test.startPath)}: ${checks.length ? checks.join('; ') : text(test.goal)}`;
 }
 
-export function checkSummaryMarkdown(check: CheckRecord, data: CheckData, timelines = new Map<string, RunTimeline>(), approval?: CheckResultApproval): string {
+export function checkSummaryMarkdown(check: CheckRecord, data: CheckData, timelines = new Map<string, RunTimeline>()): string {
   const { result, autoTest } = data;
   const problems = [...result.proven, ...result.foundInCode];
   const tests = autoTest?.tests ?? [];
@@ -127,14 +126,6 @@ export function checkSummaryMarkdown(check: CheckRecord, data: CheckData, timeli
     `- **Requirements:** ${requirements}`,
   ];
 
-  if (approval?.approval) {
-    lines.push('', '## Check result approval', '',
-      '- **Decision:** ' + (approval.approval.decision ?? 'Approval required'),
-      '- **Result revision:** ' + code(approval.revision ?? ''),
-      ...(approval.approval.actor ? ['- **Reviewer ID:** ' + code(approval.approval.actor)] : []),
-      ...(approval.approval.at ? ['- **Decided at:** ' + text(approval.approval.at)] : []),
-      ...(approval.approval.reason ? ['- **Reason:** ' + text(approval.approval.reason)] : []));
-  }
   if (data.evidenceAssessment?.governance) {
     lines.push('', '## Document-related concerns', '',
       ...data.evidenceAssessment.governance.categories.flatMap(category => [
@@ -205,9 +196,7 @@ async function readTimelines(check: CheckRecord, data: CheckData): Promise<Map<s
 }
 
 export async function exportCheckSummary(check: CheckRecord, data: CheckData): Promise<boolean> {
-  const approval = check.projectId && (check.reviewId || check.autoTestId) && typeof api.checkResultApproval === 'function'
-    ? await api.checkResultApproval(check.projectId, check.id, approvalTarget(check)) : undefined;
-  const report = checkSummaryMarkdown(check, data, await readTimelines(check, data), approval);
+  const report = checkSummaryMarkdown(check, data, await readTimelines(check, data));
   const filename = `centinel-check-${check.id.replace(/[^a-z0-9-]/gi, '').slice(0, 80) || 'result'}.md`;
   if (typeof window.__TAURI_IPC__ === 'function') {
     const destination = await save({ title: 'Save check report', defaultPath: filename, filters: [{ name: 'Markdown', extensions: ['md'] }] });

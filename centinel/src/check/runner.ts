@@ -92,7 +92,6 @@ export function startCheck(input: StartCheckInput, deps: RunnerDeps): CheckRecor
     documents: input.documents.map(document => document.name),
     focus: input.focus.trim(),
     mode: input.mode,
-    ...(input.approvalRequired ? { approvalRequired: true } : {}),
     phase: 'preparing',
     prepStep: 'project',
     notes: [],

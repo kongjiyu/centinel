@@ -217,16 +217,7 @@ export type ReportBrowserTests = {
   limitations: string[];
 };
 
-export type ReportCheckApproval = {
-  decision: string | null;
-  reason: string | null;
-  actor: string | null;
-  at: string | null;
-  revision: string;
-};
-
 export type ProjectReportSnapshot = {
-  checkApproval?: ReportCheckApproval;
   metadata: ReportMetadata;
   project: Project;
   riskAssessment: {

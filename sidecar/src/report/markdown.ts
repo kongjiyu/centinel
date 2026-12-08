@@ -222,12 +222,6 @@ function summaryLines(snapshot: ProjectReportSnapshot): string[] {
 export function renderProjectReportMarkdown(snapshot: ProjectReportSnapshot): string {
   const lines: string[] = [
     ...summaryLines(snapshot),
-    ...(snapshot.checkApproval ? ['### Check result approval', '',
-      '**Decision:** ' + (snapshot.checkApproval.decision ? plainText(snapshot.checkApproval.decision) : 'Approval required'),
-      '**Result revision:** ' + inlineCode(snapshot.checkApproval.revision),
-      '**Reviewer ID:** ' + (snapshot.checkApproval.actor ? inlineCode(snapshot.checkApproval.actor) : 'Pending'),
-      '**Decision time:** ' + date(snapshot.checkApproval.at),
-      ...(snapshot.checkApproval.reason ? ['**Reason:** ' + plainText(snapshot.checkApproval.reason)] : []), ''] : []),
     '### About this report',
     '',
     '**Project:** ' + plainText(snapshot.project.name),

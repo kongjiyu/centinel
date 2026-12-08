@@ -7,7 +7,7 @@ const {randomUUID}=require('node:crypto');
 const {chromium}=require(path.join(process.cwd(),'sidecar/node_modules/playwright'));
 const env=Object.fromEntries(fs.readFileSync('.env','utf8').split(/\r?\n/).filter(l=>l.includes('=')).map(l=>[l.slice(0,l.indexOf('=')),l.slice(l.indexOf('=')+1).replace(/^"|"$/g,'')]));
 assert.match(env.SUPABASE_URL,/^http:\/\/(localhost|127\.0\.0\.1):54321/);
-const output=path.join(process.cwd(),'evidence','approval-governance-e2e');
+const output=path.join(process.cwd(),'evidence','governance-without-result-approval-e2e');
 fs.mkdirSync(output,{recursive:true});
 const localUrl=(value,fallback)=>{
   const port=value??fallback;
@@ -64,11 +64,16 @@ async function main(){
   }
   await request('/settings/ai/text','PUT',{provider:'custom',apiFormat:'openai-compatible',baseUrl:'http://127.0.0.1:'+provider.address().port+'/v1/chat/completions',model:'local-fixture',apiKey:'centinel-local-fixture-only'});
   await request('/settings/ai/vision','PUT',{provider:'custom',apiFormat:'openai-compatible',baseUrl:'http://127.0.0.1:'+provider.address().port+'/v1/chat/completions',model:'local-fixture',apiKey:'centinel-local-fixture-only'});
-  const project=await request('/projects','POST',{name:'Approval E2E '+randomUUID().slice(0,8),sources:[]});
+  const project=await request('/projects','POST',{name:'Governance E2E '+randomUUID().slice(0,8),sources:[]});
   const pid=project.id;
   console.log('Project',pid);
   assert.ok(pid,'project ID');
   const base='/projects/'+pid;
+  const retiredRoute=base+'/check-result-approvals/'+randomUUID();
+  for (const method of ['GET','POST']) {
+    const response=await fetch(api+retiredRoute,{method,headers,signal:AbortSignal.timeout(30000)});
+    assert.equal(response.status,404,method+' result approval route retired');
+  }
   const files=await Promise.all([
     ['coding-standards.md','coding_standard',standard],['design-spec.md','design',design],['orders.ts','source_code',guard],
   ].map(([fileName,type,text])=>request(base+'/artifacts','POST',{fileName,type,content:Buffer.from(text).toString('base64')})));
@@ -100,71 +105,56 @@ async function main(){
         const saved={projectId:pid,projectName,phase:'done',approvalRequired:true,createdAt:now,updatedAt:now,finishedAt:now,documents:[],focus:'',notes:[]};
         localStorage.setItem(key,JSON.stringify([
           {...saved,id:'saved-review-'+reviewId,title:'Order quantity verification',reviewId,mode:'code'},
-          {...saved,id:browserCheck,title:'Browser verification',autoTestId:browserId,mode:'browser',approvalRequired:false,createdAt:new Date(0).toISOString()},
+          {...saved,id:browserCheck,title:'Browser verification',autoTestId:browserId,mode:'browser',createdAt:new Date(0).toISOString()},
           {...saved,id:bothCheck,title:'Combined verification',reviewId,autoTestId:browserId,mode:'both',createdAt:new Date(1).toISOString()},
         ]));
        }
     },{auth,pid,projectName:project.name,reviewId:review.id,browserId:browserRun.id,browserCheck,bothCheck});
     const page=await context.newPage();
+    const approvalRequests=[];
+    page.on('request',request=>{if (request.url().includes('/check-result-approvals/')) approvalRequests.push(request.url());});
+    const noApproval=async()=>{
+      assert.equal(await page.getByText(/^(Require result approval|Result approval|Approval required|Review decision|Accept result|Reject result|Record decision)$/i).count(),0);
+      assert.equal(await page.getByRole('dialog').count(),0);
+    };
     await page.goto(app+'/#/project?projectId='+pid);
     const timeout={timeout:30000};
     await page.getByRole('heading',{name:'Document-related concerns'}).waitFor(timeout);
     const governance=page.getByRole('region',{name:'Document-related concerns'});
     await governance.getByText(/Deviates.*design-spec/).click();
     await governance.locator('details[open]').getByText(/orders.ts:1/).waitFor();
-    const approval=page.getByRole('region',{name:'Result approval'});
-    await approval.getByText('Approval required',{exact:true}).waitFor(timeout);
+    await noApproval();
     await page.screenshot({path:path.join(output,'01-project-governance.png'),fullPage:true});
-    await approval.getByRole('button',{name:'Review decision'}).click();
-    assert.equal(await approval.locator('input:checked').count(),0);
-    assert.equal(await approval.getByRole('button',{name:'Record decision'}).isEnabled(),false);
-    await page.screenshot({path:path.join(output,'02-project-explicit-decision.png'),fullPage:true});
-    await approval.getByRole('radio',{name:'Reject result'}).check();
-    assert.equal(await approval.getByRole('button',{name:'Record decision'}).isEnabled(),false);
-    await approval.getByRole('textbox',{name:'Reason for rejection'}).fill('The order quantity rule is not followed.');
-    await approval.getByRole('button',{name:'Record decision'}).click();
-    await approval.getByText('Rejected',{exact:true}).waitFor(timeout);
-    await page.reload();
-    await approval.getByText('Rejected',{exact:true}).waitFor(timeout);
-    await approval.getByText('The order quantity rule is not followed.').waitFor();
-    await page.screenshot({path:path.join(output,'03-project-rejection-reopened.png'),fullPage:true});
     const reportResponse=page.waitForResponse(r=>r.url().includes('/reports/export')&&r.request().method()==='POST');
     await page.getByRole('button',{name:'Download report'}).click();
     const reportResult=await reportResponse;
     const report=await reportResult.json();
     assert.ok(reportResult.ok(), 'Check report export should succeed');
     assert.match(report.markdown,/Document-related concerns/);
-    assert.match(report.markdown,/Check result approval/);
-    assert.match(report.markdown,/The order quantity rule is not followed/);
-    console.log('Check report preserved approval and governance.');
-    for (const viewport of [{width:1200,height:900},{width:390,height:844}]) {
+    assert.doesNotMatch(report.markdown,/Check result approval|Approval required/);
+    for (const viewport of [{width:1440,height:900},{width:1200,height:900},{width:390,height:844}]) {
       await page.setViewportSize(viewport);
+      await page.goto(app+'/#/new-check');
+      await page.getByRole('button',{name:'Conduct the Check'}).waitFor(timeout);
+      await noApproval();
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
-      await approval.getByText('Rejected',{exact:true}).waitFor();
+      if (viewport.width===1440) await page.screenshot({path:path.join(output,'02-new-check.png'),fullPage:true});
     }
     await page.setViewportSize({width:1440,height:900});
-    for (const [mode,id] of [['browser',browserCheck],['both',bothCheck]]) {
+    for (const [mode,id] of [['code','saved-review-'+review.id],['browser',browserCheck],['both',bothCheck]]) {
       await page.goto(app+'/#/check?checkId='+id);
-      const panel=page.getByRole('region',{name:'Result approval'});
-      if (mode==='browser') {
-        await panel.getByRole('button',{name:'Require result approval'}).waitFor(timeout);
-        assert.equal(await panel.getByText('Approval required',{exact:true}).count(),0);
-        await panel.getByRole('button',{name:'Require result approval'}).click();
-      }
-      await panel.getByText('Approval required',{exact:true}).waitFor(timeout);
-      await panel.getByRole('button',{name:'Review decision'}).click();
-      assert.equal(await panel.getByRole('button',{name:'Record decision'}).isEnabled(),false);
-      await panel.getByRole('radio',{name:'Accept result'}).check();
-      await panel.getByRole('button',{name:'Record decision'}).click();
-      await panel.getByText('Accepted',{exact:true}).waitFor(timeout);
+      await page.getByRole('button',{name:'Export',exact:true}).first().waitFor(timeout);
+      await noApproval();
       await page.reload();
-      await panel.getByText('Accepted',{exact:true}).waitFor(timeout);
-      await page.screenshot({path:path.join(output,'04-'+mode+'-decision-reopened.png'),fullPage:true});
+      await page.getByRole('button',{name:'Export',exact:true}).first().waitFor(timeout);
+      await noApproval();
+      await page.screenshot({path:path.join(output,'03-'+mode+'-result.png'),fullPage:true});
     }
+    assert.deepEqual(approvalRequests,[],'the renderer never attempts to load or request approval');
     const video=page.video();
     await context.close();
     await video.saveAs(path.join(output,'centinel-project-page.webm'));
-    console.log(JSON.stringify({project:pid,review:review.id,status:finished.status,providerCalls:assessments,codeGovernance:'passed',codeApproval:'passed',browserAndBothApproval:'passed',browserStatus:browserResult.stage,output}));
+    console.log(JSON.stringify({project:pid,review:review.id,status:finished.status,providerCalls:assessments,codeGovernance:'passed',retiredResultApproval:'passed',browserStatus:browserResult.stage,output}));
   } finally { await browser.close(); }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>provider.close());

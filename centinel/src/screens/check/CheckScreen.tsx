@@ -1,6 +1,4 @@
 import { ArtifactGovernance } from './ArtifactGovernance';
-import { approvalTarget } from '../../check/resultApproval';
-import { ResultApproval } from './ResultApproval';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronDown, ChevronUp, Clock, Code, Download, Flag, Folder, Image, Info, ListX, LoaderCircle, MessageCircle, MonitorCheck, OctagonAlert, Plus, Sparkles, Square, TriangleAlert } from 'lucide-react';
 import { UnitTestsSummary } from './UnitTestsSummary';
@@ -105,7 +103,7 @@ export function CheckScreen({ checkId, onNavigate, projects }: { checkId: string
       <CheckInterruptionNotices check={check} data={data} />
       {data.loadError ? <p role="status">{data.loadError}</p>
       : <LoadingSkeleton className="ck-result-skeleton" label="Loading the saved result" />}</section></div>
-    : showResult ? <ResultView check={check} data={data} onNavigate={onNavigate} header={header} showApproval={!expanded}
+    : showResult ? <ResultView check={check} data={data} onNavigate={onNavigate} header={header}
       onExplain={project && typeof api.sendConversationRequest === 'function'
         ? attachment => setExplanation({ checkId, attachment }) : undefined} />
       : <LiveView check={check} data={data} onNavigate={onNavigate} header={header} />;
@@ -474,7 +472,7 @@ function CheckReportAction({ check, data, toolbar }: { check: CheckRecord; data:
         if (await exportCheckSummary(check, data)) setExportMessage('Check report exported.');
         return;
       }
-      const report = await api.exportProjectReport(check.projectId, { reviewId: check.reviewId, check: { id: check.id, ...approvalTarget(check) } });
+      const report = await api.exportProjectReport(check.projectId, { reviewId: check.reviewId });
       const target = report.downloads.pdf ?? report.downloads.markdown;
       if (!target) throw new Error('The report has no download link.');
       if (typeof window !== 'undefined' && '__TAURI_IPC__' in (window as object)) { const shell = await import('@tauri-apps/api/shell'); await shell.open(target); }
@@ -496,10 +494,9 @@ function CheckReportAction({ check, data, toolbar }: { check: CheckRecord; data:
   </div>;
 }
 
-function ResultView({ check, data, onNavigate, header, onExplain, showApproval }: {
+function ResultView({ check, data, onNavigate, header, onExplain }: {
   check: CheckRecord; data: CheckData; onNavigate: Navigate; header?: React.ReactNode;
   onExplain?(attachment: ProblemAttachment): void;
-  showApproval: boolean;
 }) {
   const { result } = data;
   const duration = resultDuration(check, data);
@@ -536,7 +533,6 @@ function ResultView({ check, data, onNavigate, header, onExplain, showApproval }
         </header>
 
         <CheckInterruptionNotices check={check} data={data} />
-        {showApproval && <ResultApproval check={check} updatedAt={data.autoTest?.updatedAt ?? data.review?.updatedAt} />}
         <ArtifactGovernance governance={data.evidenceAssessment?.governance} />
         {check.phase === 'failed' ? (
           <div className="ck-actions-row">

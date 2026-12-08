@@ -1,5 +1,7 @@
 # Human Approval Gateway and Artifact Governance requirements
 
+> The Human Approval Gateway was retired on 9 December 2026. Its specification below is historical. Artifact Governance still applies.
+
 **Status:** Specified 8 December 2026
 
 **Companion:** [Implementation specification](./APPROVAL_AND_ARTIFACT_GOVERNANCE_IMPLEMENTATION_SPEC.md)

@@ -1,7 +1,6 @@
 import type {EvidenceCopy} from '../dynamic/contracts';
 import type {DynamicFinding,FindingDetail,ReviewFindingInput,RemediationInput} from '../dynamic/contracts';
 import type { DynamicRun, Mission, MissionInput, MissionRevision, EnvironmentInput, EnvironmentProfile, EnvironmentSnapshot, EnvironmentData, WorkspaceAuthorization, WorkspaceInspection, HookOperation, HookKind } from '../dynamic/types';
-import type { ApprovalAction, ApprovalTarget, CheckResultApproval } from '../check/resultApproval';
 import type { Project, CollaborationStatus, CollaboratorSearchResult, CollaboratorInviteResult, GithubCollaboratorSnapshot, AiProviderSetting, AiProvider, AiApiFormat, AiTestResult, DynamicSession, DynamicEvidence, Artifact, StaticSession, Finding, ReviewSourceManifest, ReviewTraceabilitySnapshot, ProjectAssessment, Requirement, RequirementMapping, ReviewDecisionRecord, ReviewDecision, ReviewDecisionAttachmentInput, ReviewModelUsage, ReviewScopeSelection, IntegrationProvider, ConnectedSource, ConnectedSourceStatusResult, ConnectedSourceBrowsePage, ConnectedSourceSyncResult, ConnectedSourceSyncRun, EvidenceSufficiencyAssessment, EvidenceContradictionDisposition, FindingCorrelationSnapshot, RequirementCandidate, StandardRule } from '../types';
 
 import { SIDECAR_BASE_URL } from './transport';
@@ -743,13 +742,6 @@ export const api = {
     request<import('../dynamic/staticContextStub').StaticContextFixture>(`/projects/${projectId}/static-sessions/${sessionId}/dynamic-context`),
   getReviewTraceability: (projectId: string, sessionId: string) =>
     request<ReviewTraceabilitySnapshot>(`/projects/${projectId}/static-sessions/${sessionId}/traceability`),
-  checkResultApproval: (projectId: string, checkId: string, target: ApprovalTarget, action?: ApprovalAction) => {
-    const search = new URLSearchParams({ mode: target.mode });
-    if (target.reviewId) search.set('reviewId', target.reviewId);
-    if (target.autoTestId) search.set('autoTestId', target.autoTestId);
-    return request<CheckResultApproval>(`/projects/${projectId}/check-result-approvals/${checkId}?${search}`,
-      action ? { method: 'POST', body: JSON.stringify(action) } : undefined);
-  },
   getReviewEvidenceSufficiency: (projectId: string, sessionId: string) =>
     request<EvidenceSufficiencyAssessment>(`/projects/${projectId}/static-sessions/${sessionId}/evidence-sufficiency`),
   saveContradictionDisposition: (projectId: string, sessionId: string, contradictionId: string, data: { decision: EvidenceContradictionDisposition['decision']; rationale: string }) =>
@@ -803,7 +795,7 @@ export const api = {
 
   // Reports
   /** reviewId focuses the export on one finished Review instead of the latest one. */
-  exportProjectReport: (projectId: string, options: { reviewId?: string; check?: ApprovalTarget & { id: string } } = {}) =>
+  exportProjectReport: (projectId: string, options: { reviewId?: string } = {}) =>
     request<ProjectReportExportResult>(`/projects/${projectId}/reports/export`, {
       method: 'POST',
       body: JSON.stringify(options),

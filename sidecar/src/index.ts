@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { checkResultApproval } from './checkResultApproval.js';
 import { CodeReviewQueue } from './review/batchWorkers.js';
 import { listApiProviderModels } from './model/apiProviderModels.js';
 import { generateCheckTitle } from './review/checkTitle.js';
@@ -661,18 +660,6 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
       return;
     }
     const applicationRepository = auth ? new CentinelApplicationRepository(auth.client, auth.userId) : null;
-    const approvalMatch = /^\/projects\/([a-f0-9-]+)\/check-result-approvals\/([^/]+)$/i.exec(url);
-    if (approvalMatch && (req.method === 'GET' || req.method === 'POST')) {
-      if (!auth || !applicationRepository) return json(res, 401, { error: 'Authentication required.' });
-      const [, projectId, checkId] = approvalMatch;
-      await authGateway.requireProjectMember(auth, projectId);
-      const project = await applicationRepository.getProject(projectId);
-      if (!project) return json(res, 404, { error: 'Project not found.' });
-      const action = req.method === 'POST' ? await parseJsonBody(req, 5000) : undefined;
-      const target = Object.fromEntries(['mode', 'reviewId', 'autoTestId'].map(key => [key, requestUrl.searchParams.get(key)]));
-      const approval = await checkResultApproval(auth, projectId, checkId, project.ownerId === auth.userId, target, action);
-      return json(res, approval.status, approval.body);
-    }
     const checkTitleMatch = /^\/projects\/([a-f0-9-]+)\/check-title$/i.exec(url);
     if (checkTitleMatch && req.method === 'POST') {
       if (!auth) return json(res, 401, { error: 'Authentication required.' });
@@ -2390,12 +2377,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
       try {
         const body = await parseJsonBody(req).catch(() => ({} as Record<string, unknown>));
         const reviewId = typeof body.reviewId === 'string' && body.reviewId.trim() ? body.reviewId.trim() : undefined;
-        const check = body.check && typeof body.check === 'object' ? body.check as Record<string, unknown> : null;
-        const loadedApproval = reviewId && check?.reviewId === reviewId && typeof check.id === 'string'
-          ? await checkResultApproval(auth!, rMatch.projectId, check.id, false, check) : null;
-        const checkApproval = loadedApproval?.body && 'approval' in loadedApproval.body ? loadedApproval.body.approval : null;
-        const result = await generateProjectReport(rMatch.projectId, ownerId, accessToken, { reviewId, actorEmail: auth!.user.email ?? null,
-          ...(checkApproval && loadedApproval?.body && 'revision' in loadedApproval.body ? { checkApproval: { ...checkApproval, revision: loadedApproval.body.revision } } : {}) });
+        const result = await generateProjectReport(rMatch.projectId, ownerId, accessToken, { reviewId, actorEmail: auth!.user.email ?? null });
         return json(res, 200, result);
       } catch (e) {
         return json(res, 400, { error: String(e) });

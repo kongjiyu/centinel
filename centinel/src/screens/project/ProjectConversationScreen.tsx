@@ -678,7 +678,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
         placeholder: base ? 'How should this test change?' : 'Ask Centinel to test or change something',
         setPermission: mode => setMode(project.id, mode),
       }} />}
-    sidebar={<ProjectSidePanel project={project} approvalCheck={panelRecord} latest={panelLatest} onOpen={openLatest} checkLabel={panelRecord ? panelRecord.title || focusData?.review?.name || checkName(panelRecord) : undefined} open={sideOpen} onToggle={() => toggleSide(!sideOpen)}
+    sidebar={<ProjectSidePanel project={project} latest={panelLatest} onOpen={openLatest} checkLabel={panelRecord ? panelRecord.title || focusData?.review?.name || checkName(panelRecord) : undefined} open={sideOpen} onToggle={() => toggleSide(!sideOpen)}
       live={focusData?.live} loadError={focusData?.loadError}
       artifacts={artifacts} onSourcesChanged={loadArtifacts} codeFiles={codeFiles} mode={prefs.mode}
       accountGiven={prefs.accountReminderShown} checks={checks} onNavigate={onNavigate} onRunFullCheck={() => { runFullCheck(); }} onRunAgain={runAgain} onOpenCheck={openCheck} onAsk={askAbout} evidenceAssessment={focusData?.evidenceAssessment} />}>

@@ -75,7 +75,6 @@ export function StartScreen({ projects, aiSettings, initialCreate = false, initi
   const [addingSource, setAddingSource] = useState<CheckSourceChoice | null>(null);
   const [readingDocuments, setReadingDocuments] = useState(false);
   const [focus, setFocus] = useState(() => initialDraft?.focus ?? '');
-  const [approvalRequired, setApprovalRequired] = useState(false);
   const [mode, setMode] = useState<CheckMode>(() => initialDraft?.mode ?? 'both');
   const [menu, setMenu] = useState<'add' | 'projects' | null>(null);
   const [repoOpen, setRepoOpen] = useState(false);
@@ -382,7 +381,6 @@ export function StartScreen({ projects, aiSettings, initialCreate = false, initi
       ...(attached.kind === 'project' ? { projectId: attached.id }
         : attached.kind === 'folder' ? { folder: attached.path } : { githubUrl: attached.url }),
       documents, focus, mode,
-      ...(approvalRequired ? { approvalRequired: true } : {}),
       ...(mode !== 'code' ? { startupPermission: attached.kind === 'project' ? projectPrefs.mode : draftPermission ?? 'auto' } : {}),
       ...(mode !== 'code' && focus.trim() ? { browserRequest: focus.trim() } : {}),
       ...(references.length ? { referenceCheckIds: references.map(check => check.id) } : {}),
@@ -551,7 +549,6 @@ export function StartScreen({ projects, aiSettings, initialCreate = false, initi
             </div>
           </div>
           {attached && <button type="button" className="ck-project-clear" aria-label={`Remove ${projectLabel}`} onClick={() => { setAttached(null); setReferences([]); }}><Icon icon={X} /></button>}
-          <label className="ck-approval-option"><input type="checkbox" checked={approvalRequired} onChange={event => setApprovalRequired(event.currentTarget.checked)} /> Require result approval</label>
           <Select aria-label="Check mode" className="ck-mode-select" animated value={mode} options={CHECK_MODES} onChange={value => setMode(value as CheckMode)} />
         </div>
         </div>

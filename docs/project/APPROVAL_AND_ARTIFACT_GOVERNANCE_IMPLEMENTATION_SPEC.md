@@ -1,8 +1,14 @@
 # Human Approval Gateway and Artifact Governance implementation
 
+> The Human Approval Gateway was retired on 9 December 2026. Its specification and original run evidence below are historical. The current local end-to-end script verifies Artifact Governance and the absence of result confirmation on New Check, Project, and saved checks.
+
 **Status:** Specified 8 December 2026
 
 **Requirements:** [Human Approval Gateway and Artifact Governance requirements](./APPROVAL_AND_ARTIFACT_GOVERNANCE_REQUIREMENTS.md)
+
+## Verification after retirement
+
+On 9 December 2026, the local end-to-end run verified that New Check, Project, and saved Code, Browser, and combined results display no result confirmation. The renderer re-opened saved checks with the legacy opt-in flag and made no approval requests. The retired endpoint returned HTTP 404 on GET and POST. Project displayed coding-standard conformance and a design deviation backed by the selected source, and the exported report included Document-related concerns. The run used a local model fixture and the real sidecar, Supabase, and Browser smoke check.
 
 ## 1. Human Approval Gateway
 
@@ -69,7 +75,7 @@ The approval store is in memory and the governance verdicts are supplied by a mo
 
 ## Centinel application verification — 8 December 2026
 
-Run `node scripts/approval-governance-e2e.cjs` from the repository root with this worktree's Centinel development renderer, sidecar, and **local** Supabase running. Apply the additive `202612080001_check_result_approvals.sql` migration locally first. The script creates a disposable test account and project in the local stack and configures a loopback model fixture for that account. It does not use a hosted provider. The Code Review and Browser smoke test run through their real sidecar routes. The script seeds device-local Check links to the actual saved child records so the renderer can open the exact results.
+Run `node scripts/approval-governance-e2e.cjs` from the repository root with this worktree's Centinel development renderer, sidecar, and **local** Supabase running. The script creates a disposable test account and project in the local stack and configures a loopback model fixture for that account. It does not use a hosted provider. The Code Review and Browser smoke test run through their real sidecar routes. The script seeds device-local Check links to the actual saved child records so the renderer can open the exact results.
 
 | Application scenario | Outcome |
 |---|---|
