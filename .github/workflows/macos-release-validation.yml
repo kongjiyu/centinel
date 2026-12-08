@@ -70,8 +70,12 @@ jobs:
           open -n "$mounted_app"
           for attempt in $(seq 1 60); do
             if curl -fsS --max-time 2 http://localhost:37701/health; then
-              pgrep -f "^$mounted_app/Contents/MacOS/$exe$"
-              lsof -a -c centinel -iTCP:37701 -sTCP:LISTEN
+              echo
+              sidecar_pid=$(lsof -a -t -c centinel-node -iTCP:37701 -sTCP:LISTEN)
+              app_pid=$(ps -p "$sidecar_pid" -o ppid= | tr -d ' ')
+              app_command=$(ps -p "$app_pid" -o comm=)
+              test "${app_command##*/}" = "$exe"
+              echo "Centinel launched its bundled sidecar (PID $sidecar_pid)."
               exit 0
             fi
             sleep 1
