@@ -30,6 +30,7 @@ const publicChecks: Record<string, { focus: string; result: string }> = {
   select_sources: { focus: 'Select the files within the Review scope.', result: 'The source selection was recorded.' },
   freeze_manifest: { focus: 'Freeze the selected inputs so evidence can be reopened later.', result: 'The source snapshot was saved.' },
   read_source: { focus: 'Read the selected files from the saved source.', result: 'Source content was read.' },
+  detect_requirements: { focus: 'Detect requirements in new or changed documents.', result: 'Requirement detection finished for the selected document versions.' },
   load_grounding: { focus: 'Load confirmed requirements and coding rules for comparison.', result: 'The available rules and requirements were loaded.' },
   index_sources: { focus: 'Prepare source search for the selected files.', result: 'Source search preparation finished.' },
   retrieve_context: { focus: 'Gather relevant source and rules for the behaviour checks.', result: 'The context search finished.' },

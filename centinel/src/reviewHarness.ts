@@ -23,7 +23,8 @@ export type ReviewAnalysisMap = {
     entryPointStatus?: 'resolved' | 'unresolved' | 'external_boundary';
     entryPoints: Array<{ artifactId: string; filePath: string; lineNumber: number; sourceVersion: string | null }>;
     paths: Array<{ id: string; kind: string; label: string; status: string; evidence: Array<{ artifactId: string; filePath: string; lineNumber: number; sourceVersion: string | null }> }>;
-    assessments: Array<{ domain: 'security' | 'business' | 'technical' | 'personnel'; status: 'assessed' | 'unverified'; outcome: string; summary: string }>;
+    assessments: Array<{ domain: 'security' | 'business' | 'technical' | 'personnel'; status: 'assessed' | 'unverified'; outcome: string; summary: string;
+      evidence?: Array<{ artifactId: string; filePath: string; lineNumber: number; sourceVersion: string | null }> }>;
     unresolved: Array<{ reason: string }>;
   }>;
 };

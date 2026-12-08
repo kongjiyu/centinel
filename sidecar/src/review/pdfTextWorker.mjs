@@ -21,6 +21,6 @@ try {
   }
   const hasText = textItems > 0 && pages.some(page => page.replace(/\[Page \d+\]/g, '').trim());
   if (!hasText && !workerData.allowImageOnly) throw Error();
-  parentPort.postMessage({ text: 'PDF extracted text. Visual content requires a separate page review.\n' + (hasText ? pages.join('\n\n') : 'This PDF has no extractable text.'), pageCount: pdf.numPages });
+  parentPort.postMessage({ text: 'PDF extracted text. Visual content requires a separate page review.\n' + (hasText ? pages.join('\n\n') : 'This PDF has no extractable text.'), pageCount: pdf.numPages, hasExtractableText: hasText });
 } catch { parentPort.postMessage({ error: 'pdf_text_unavailable' }); }
 finally { await task.destroy(); }

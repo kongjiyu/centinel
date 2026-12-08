@@ -35,6 +35,7 @@ const REVIEW_REPOSITORY_METHOD_FLAGS: Record<keyof StaticReviewRepository | keyo
   saveRequirementLinkSuggestions: true, saveFinding: true, updateProgress: true, recordModelAttempt: true, getModelAttemptCount: true,
   recordAudit: true, recordAudits: true,
   saveRequirementCandidates: true, listRequirementCandidates: true, confirmRequirementCandidate: true,
+  listRequirementDetectionReceipts: true, saveRequirementDetectionReceipt: true,
   rejectRequirementCandidate: true, saveStandardRules: true, listStandardRules: true,
   setStandardRuleEnabled: true, listConfirmedRequirements: true,
 };

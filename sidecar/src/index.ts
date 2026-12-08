@@ -120,6 +120,7 @@ import { SourceIndexJournalError, SupabaseSourceIndexJobStore } from './review/s
 import { LocalRepositoryReconciliationCoordinator } from './integrations/localRepositoryReconciliation.js';
 import { optionalValidatedBatchCache } from './review/batchCheckpoint.js';
 import { createGroundingModelProvider } from './review/groundingProvider.js';
+import { verifiedSourceText as verifiedRequirementSourceText } from './review/sourceText.js';
 import { runStaticAnalysis } from './staticEngine.js';
 import { REVIEW_HARNESS } from './review/harness.js';
 import { handlePhase2ReviewRoute, isPhase2ReviewRoutePath } from './review/phase2Routes.js';
@@ -427,6 +428,7 @@ async function reviewRuntime(auth: AuthenticatedRequest, indexes: SourceIndexCoo
   const staticRuntime = createRefreshableStaticReviewRuntime(authRuntime);
   const orchestrator = createStaticReviewOrchestrator({
     ...staticRuntime.dependencies,
+    requirementDetectionProvider: createGroundingModelProvider(() => authRuntime.client, auth.userId),
     batchCache: optionalValidatedBatchCache(() => authRuntime.client, auth.userId),
     cacheOwnerId: auth.userId,
     codeReviewQueue,
@@ -1127,11 +1129,12 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
         readBody: () => parseJsonBody(req),
       }, {
         actorId: ownerId,
-        repository: reviewRepository(auth.client),
+        repository: new SupabaseStaticReviewRepository(auth.client, ownerId),
         orchestrator: await reviewRuntime(auth, sourceIndexes, reviewRuntimes, codeReviewQueue),
         requireProjectMember: projectId => authGateway.requireProjectMember(auth, projectId),
         getArtifact: artifactId => getClientArtifact(auth.client, ownerId, artifactId),
         readArtifactContent: artifactId => readClientArtifactContent(auth.client, ownerId, artifactId),
+        readRequirementText: async artifact => (await verifiedRequirementSourceText(artifact, await readClientArtifactBytes(auth.client, ownerId, artifact))).text,
         modelProvider: createGroundingModelProvider(auth.client, ownerId),
         presentReview: toClientStaticSession,
         onReviewCompletion: (completion, label) => {
