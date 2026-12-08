@@ -351,14 +351,14 @@ function ProblemRow({ problem, open, onToggle, check, onExplain }: {
         <Icon icon={open ? ChevronUp : ChevronDown} className="ck-chevron" />
       </button>
       {open && (
-        <div className="ck-row-body" id={bodyId}>
+        <div className="ck-row-body ck-problem-body" id={bodyId}>
           <div className={`ck-pair${problem.codeSummary && problem.browserChecks ? '' : ' is-single'}`}>
             {problem.codeSummary && (
               <div className="ck-evidence">
-                <small className="ci-pair"><Icon icon={Code} /><span className="ci-text">In the code{problem.location ? ` · ${problem.location}` : ''}</span></small>
+                <small className="ci-pair"><Icon icon={Code} /><span className="ci-text">In the code</span></small>
                 <p><InlineText text={problem.codeSummary} /></p>
                 {problem.codeEvidence && <pre className="ck-excerpt">{problem.codeEvidence}</pre>}
-                {problem.recommendation && <p className="ck-fix"><strong>Suggested fix.</strong> <InlineText text={problem.recommendation} /></p>}
+                {problem.recommendation && <div className="ck-fix"><strong>Suggested fix</strong><p><InlineText text={problem.recommendation} /></p></div>}
                 {problem.needsCitationCheck && <p className="ck-col-note"><Icon icon={Info} />The location of this problem could not be matched exactly. Check it in the code.</p>}
               </div>
             )}
@@ -597,7 +597,6 @@ function ResultView({ check, data, onNavigate, header, onExplain }: {
           {check.projectId && (
             <nav className="ck-details" aria-label="Details">
               <span>Details</span>
-              <button type="button" className="ck-link" onClick={() => onNavigate({ name: 'requirements', projectId: check.projectId! })}><Icon icon={ListX} />Requirements</button>
               <button type="button" className="ck-link" onClick={() => onNavigate({ name: 'project-detail', projectId: check.projectId! })}><Icon icon={Folder} />Project<Icon icon={ArrowRight} /></button>
             </nav>
           )}

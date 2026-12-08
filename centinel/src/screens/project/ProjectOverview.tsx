@@ -40,6 +40,14 @@ function withCode(text: string) {
 }
 
 const RISK_ORDER = ['critical', 'high', 'medium', 'low'] as const;
+const reviewedDateTime = new Intl.DateTimeFormat('en-US', {
+  day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function formatReviewedDateTime(timestamp: number) {
+  const parts = Object.fromEntries(reviewedDateTime.formatToParts(timestamp).map(({ type, value }) => [type, value]));
+  return `${parts.day} ${parts.month} ${parts.year} ${parts.hour}:${parts.minute}`;
+}
 
 /** The review's harness record, read once the panel is expanded (coverage and duration). */
 export function useReviewTrace(projectId: string, reviewId: string | null) {
@@ -371,17 +379,18 @@ export function ProjectOverviewRail({ latest, trace, children }: { latest: Lates
     // An incomplete saved record shows dashes rather than breaking the panel.
     try { return buildReviewNarrative({ session: review, trace, findings }); } catch { return null; }
   }, [review, trace, findings]);
-  const scope = (() => { try { return review ? (JSON.parse(review.configJson || '{}') as { scopeMode?: string }).scopeMode : undefined; } catch { return undefined; } })();
+  const reviewedAt = review ? Date.parse(review.createdAt) : NaN;
   return (
     <div className="pc-ov-rail">
       {review && (
         <section aria-label="Review">
           <h3>Review</h3>
           <dl>
-            <div><dt>Scope</dt><dd>{scope === 'focused' ? 'Focused review' : 'Full review'}</dd></div>
             <div><dt>Duration</dt><dd>{narrative?.timing.duration || '–'}</dd></div>
             <div><dt>Source reviewed</dt><dd>{narrative?.reviewedSourceCount != null ? `${narrative.reviewedSourceCount} files` : '–'}</dd></div>
-            <div><dt>Reviewed</dt><dd>{new Date(review.createdAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</dd></div>
+            <div><dt>Reviewed</dt><dd>{Number.isFinite(reviewedAt)
+              ? <time className="pc-reviewed-time" dateTime={review.createdAt}>{formatReviewedDateTime(reviewedAt)}</time>
+              : '–'}</dd></div>
           </dl>
         </section>
       )}

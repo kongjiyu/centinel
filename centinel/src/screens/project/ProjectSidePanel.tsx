@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, LayoutList, LoaderCircle, Lock, Play, RotateCcw, Globe, ShieldCheck } from 'lucide-react';
+import { ChevronRight, Download, LayoutList, LoaderCircle, Lock, Play, RotateCcw, Globe, ShieldCheck } from 'lucide-react';
 import { api } from '../../api/client';
 import { checkProblemSummary } from '../../check/result';
 import { problemCountTone, ProblemCountIcon } from '../../components/ProblemCountIcon';
@@ -181,9 +181,11 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
                   <ul>
                     {checks.slice(0, 5).map(check => (
                       <li key={check.id}>
-                        <button type="button" className="ck-link pc-check-link" onClick={() => onOpenCheck ? onOpenCheck(check) : onNavigate({ name: 'check', checkId: check.id })}>
+                        <button type="button" className="pc-check-link" title={check.title || undefined} onClick={() => onOpenCheck ? onOpenCheck(check) : onNavigate({ name: 'check', checkId: check.id })}>
                           {check.phase === 'done' ? <ProblemCountIcon summary={check} /> : <Icon icon={LoaderCircle} />}
-                          {new Date(check.createdAt).toLocaleDateString(undefined, DAY)} · <span className={check.phase === 'done' ? `problem-count-tone is-${problemCountTone(check)}` : undefined}>{check.phase === 'done' ? `${check.problemCount ?? 0} problems` : check.phase === 'failed' ? 'did not start' : 'running'}</span>
+                          <time dateTime={check.createdAt}>{new Date(check.createdAt).toLocaleDateString(undefined, DAY)}</time>
+                          <span className={check.phase === 'done' ? `problem-count-tone is-${problemCountTone(check)}` : undefined}>{check.phase === 'done' ? `${check.problemCount ?? 0} ${check.problemCount === 1 ? 'problem' : 'problems'}` : check.phase === 'failed' ? 'Did not start' : 'Running'}</span>
+                          <Icon icon={ChevronRight} className="pc-check-link-chevron" />
                         </button>
                       </li>
                     ))}

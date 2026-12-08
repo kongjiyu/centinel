@@ -206,7 +206,9 @@ describe('Check screen', () => {
   it('switches to Result when both parts finish, opens the top problem and records the outcome', async () => {
     saveCheck(record());
     vi.mocked(api.getStaticSession).mockResolvedValue(reviewSession('completed') as never);
-    vi.mocked(api.listStaticFindings).mockResolvedValue([finding] as never);
+    vi.mocked(api.listStaticFindings).mockResolvedValue([{
+      ...finding, evidenceText: 'return orders.get(id)', recommendation: 'Check the order owner.',
+    }] as never);
     vi.mocked(api.autoTest).mockResolvedValue(autoSession('completed') as never);
     vi.mocked(api.dynamicRunSteps).mockResolvedValue({
       runId: 'run-1', state: 'finished', verdict: 'failed', reason: null, truncated: false, finalScreenshot: true,
@@ -227,12 +229,20 @@ describe('Check screen', () => {
     const details = within(screen.getByRole('navigation', { name: 'Details' }));
     expect(details.queryByRole('button', { name: 'Code review' })).not.toBeInTheDocument();
     expect(details.queryByRole('button', { name: 'Browser tests' })).not.toBeInTheDocument();
-    expect(details.getByRole('button', { name: 'Requirements' })).toBeInTheDocument();
+    expect(details.queryByRole('button', { name: 'Requirements' })).not.toBeInTheDocument();
+    expect(details.getByRole('button', { name: 'Project' })).toBeInTheDocument();
     expect(onNavigate).not.toHaveBeenCalled();
 
     const code = screen.getByRole('region', { name: 'Found in code' });
     expect(within(code).getByText('Critical')).toBeInTheDocument();
     expect(within(code).queryByText('Browser')).not.toBeInTheDocument();
+    const problem = within(code).getByRole('button', { name: /Orders open without sign-in/ });
+    await userEvent.click(problem);
+    expect(problem).toHaveAttribute('aria-expanded', 'true');
+    expect(within(code).getAllByText('server.js:76')).toHaveLength(1);
+    expect(within(code).getByText('return orders.get(id)', { selector: 'pre' })).toBeInTheDocument();
+    expect(within(code).getByText('Suggested fix')).toBeInTheDocument();
+    expect(within(code).getByText('Check the order owner.')).toBeInTheDocument();
     expect(getCheck('c1')).toMatchObject({ phase: 'done', problemCount: 2 });
   });
 

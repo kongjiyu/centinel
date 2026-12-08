@@ -1,20 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Code, FileText, Folder, GitBranch, LoaderCircle, Minus, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Check, Code, FileText, Folder, GitBranch, LoaderCircle, Minus, Pencil, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { Icon } from '../../components/Icon';
 import { SourceIndexStatus } from '../../components/SourceIndexStatus';
-import { readCheckDocuments } from '../check/CheckDocumentPicker';
-
-const DOCUMENT_ACCEPT = '.md,.markdown,.txt,.pdf,.json,.csv,.yaml,.yml,.doc,.docx';
-import { documentType, folderName } from '../../check/runner';
+import { folderName } from '../../check/runner';
 import type { RequirementTally } from '../../check/result';
 import type { Artifact, ConnectedSource, Project, Requirement, RequirementCandidate } from '../../types';
 import { userFacingError } from '../../utils/userFacingError';
 
 /**
  * Managing a project from the expanded side panel (user decision, 16 Nov 2026),
- * in place of the older project and requirements pages: sources can be added,
- * synced and removed, and requirements come only from the project's documents.
+ * in place of the older project and requirements pages: sources can be synced
+ * and removed, and requirements come only from the project's documents.
  */
 
 /** Asks the model to list requirements in each document; nothing is kept until a person keeps it. */
@@ -31,7 +28,6 @@ export function SourcesSection({ project, artifacts, onChanged }: { project: Pro
   const [busy, setBusy] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const fileInput = useRef<HTMLInputElement | null>(null);
   const documents = artifacts.filter(artifact => artifact.source === 'documents');
   const codeFiles = artifacts.filter(artifact => artifact.source === 'repository').length;
   const versionKey = artifacts.map(artifact => artifact.contentHash).sort().join(',');
@@ -60,22 +56,6 @@ export function SourcesSection({ project, artifacts, onChanged }: { project: Pro
     loadConnected();
     return `${source.name} is up to date.`;
   }, `${source.name} could not be synced. Try again.`);
-
-  const addDocuments = (files: FileList) => run('add', async () => {
-    const { accepted, message: notAdded } = await readCheckDocuments(Array.from(files, file => ({ file, path: file.webkitRelativePath || file.name })));
-    const added: Artifact[] = [];
-    for (const document of accepted) {
-      added.push(await api.uploadArtifact(project.id, { fileName: document.name, content: document.base64, type: documentType(document.name) }));
-    }
-    const failed = added.length ? await findRequirements(project.id, added) : 0;
-    const parts = [
-      added.length ? `Added ${added.map(item => item.fileName).join(', ')}.` : '',
-      added.length && !failed ? 'Requirements found in them are listed under Requirements.' : '',
-      failed ? 'Requirements could not be read from every document. Use Find requirements to try again.' : '',
-      notAdded ?? '',
-    ];
-    return parts.filter(Boolean).join(' ') || null;
-  }, 'The documents could not be added. Try again.');
 
   const remove = (document: Artifact) => run(`remove:${document.id}`, async () => {
     await api.deleteArtifact(project.id, document.id);
@@ -110,8 +90,6 @@ export function SourcesSection({ project, artifacts, onChanged }: { project: Pro
         ))}
       </ul>
       {confirming && <p className="pc-empty pc-manage-note">Removing a document deletes it from this project. Earlier reviews keep what they recorded.</p>}
-      <input ref={fileInput} type="file" multiple hidden accept={DOCUMENT_ACCEPT} onChange={event => { if (event.target.files?.length) void addDocuments(event.target.files); event.target.value = ''; }} />
-      <button type="button" className="ck-link pc-manage-add" disabled={!!busy} onClick={() => fileInput.current?.click()}><Icon icon={busy === 'add' ? LoaderCircle : Plus} className={busy === 'add' ? 'ci-spin' : undefined} />{busy === 'add' ? 'Adding…' : 'Add documents'}</button>
       <SourceIndexStatus projectId={project.id} sourceVersionKey={versionKey} />
       {message && <p className="pc-empty pc-manage-note" role="status">{message}</p>}
     </section>
@@ -231,7 +209,7 @@ export function RequirementsSection({ projectId, requirements, tally, documents,
               <RequirementDetail text={tally?.notMetNames.includes(name) ? 'Not met.' : 'Met.'} checkedBy={checkedBy(name)} /></li>
           ))}
         </ul>
-        <p className="pc-empty pc-manage-note">Named in the project folder's documents and checked by browser tests. Add the document under Sources to keep and edit them.</p>
+        <p className="pc-empty pc-manage-note">Named in the project folder's documents and checked by browser tests. Add the document from the message box to keep and edit these requirements.</p>
       </>}
       {candidates.length > 0 && <>
         <p className="pc-manage-sub">Found in your documents · {candidates.length}</p>
@@ -248,7 +226,7 @@ export function RequirementsSection({ projectId, requirements, tally, documents,
         </ul>
       </>}
       {!requirements.length && !candidates.length && !tested.length && (
-        <p className="pc-empty">{documents.length ? 'No requirements kept from your documents.' : 'No document lists requirements, so there are none. Add a document under Sources.'}</p>
+        <p className="pc-empty">{documents.length ? 'No requirements kept from your documents.' : 'No requirements documents yet. Add a document from the message box.'}</p>
       )}
       {documents.length > 0 && (
         <button type="button" className="ck-link pc-manage-add" disabled={!!busy} onClick={() => void find()}>

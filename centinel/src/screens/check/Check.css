@@ -742,18 +742,20 @@
   cursor: pointer;
 }
 .ck-row-head:hover { background: var(--color-surface-subtle); }
-.ck-row-title { flex: 1; min-width: 0; }
+.ck-row-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ck-chevron { color: var(--color-text-muted); }
 .ck-row-body { padding: 0 var(--space-4) var(--space-4); }
-.ck-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3); }
+.ck-problem-body { padding-block-start: var(--space-3); border-block-start: 1px solid var(--color-border); }
+.ck-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4) var(--space-6); }
 .ck-pair.is-single { grid-template-columns: minmax(0, 1fr); }
-.ck-evidence { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-3); border-radius: var(--radius-inner); background: var(--color-surface-subtle); font-size: 14px; }
-.ck-evidence > small { color: var(--color-text-muted); font-size: 12px; }
+.ck-evidence { display: grid; gap: var(--space-2); align-content: start; min-inline-size: 0; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.ck-evidence > small { color: var(--color-text-muted); font-size: 12px; font-weight: 600; }
 .ck-excerpt { max-height: 160px; overflow: auto; padding: var(--space-2) var(--space-3); border-radius: var(--space-2); background: var(--color-surface); font: 12px/1.5 var(--font-technical); white-space: pre-wrap; word-break: break-word; }
-.ck-fix { color: var(--color-text-muted); }
+.ck-evidence .ck-excerpt { border: 1px solid var(--color-border); background: var(--color-surface-subtle); }
+.ck-fix { display: grid; gap: var(--space-1); padding-block-start: var(--space-2); border-block-start: 1px solid var(--color-border); }
 .ck-code { padding: 1px var(--space-1); border-radius: 4px; background: var(--color-surface); border: 1px solid var(--color-border); font: 0.88em var(--font-technical); }
 .ck-method-notes { display: grid; gap: var(--space-1); }
-.ck-fix strong { color: var(--color-text); font-weight: 600; }
+.ck-fix strong { font-size: 12px; font-weight: 600; }
 .ck-expect { display: grid; gap: var(--space-2); }
 .ck-expect + .ck-expect { padding-top: var(--space-2); border-top: 1px solid var(--color-border); }
 .ck-expect dt { color: var(--color-text-muted); font-size: 12px; }

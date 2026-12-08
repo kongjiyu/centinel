@@ -113,6 +113,30 @@ it('moves Stop to the composer while Centinel works and keeps the draft through 
   expect(draft).toHaveValue('Keep this draft');
 });
 
+it('opens an earlier check in the panel and formats its reviewed time in local time', async () => {
+  const original = await api.getStaticSession(project.id, reviewId);
+  const earlier = { ...original, id: 'earlier-review', name: 'Earlier catalog review',
+    configJson: '{"scopeMode":"focused"}', createdAt: new Date(2026, 8, 3, 0, 4).toISOString() };
+  vi.mocked(api.getStaticSession).mockImplementation(async (_, id) => id === earlier.id ? earlier : original);
+  saveCheck({ id: 'earlier-check', projectId: project.id, projectName: project.name, title: earlier.name,
+    reviewId: earlier.id, createdAt: earlier.createdAt, updatedAt: earlier.createdAt,
+    mode: 'code', phase: 'done', problemCount: 1, documents: [], focus: '', notes: [] });
+
+  const user = userEvent.setup();
+  render(<ProjectConversationScreen project={project} projects={[project]} onNavigate={vi.fn()} />);
+  const panel = within(await screen.findByRole('complementary', { name: 'What Centinel knows' }));
+  const history = within(await panel.findByRole('region', { name: 'Checks' }));
+  const earlierCheck = history.getByRole('button', { name: /3.*1 problem$/ });
+  earlierCheck.focus();
+  await user.keyboard('{Enter}');
+
+  const review = within(await panel.findByRole('region', { name: 'Review' }));
+  expect(await review.findByText('03 Sep 2026 00:04')).toHaveAttribute('datetime', earlier.createdAt);
+  expect(review.queryByText('Scope')).not.toBeInTheDocument();
+  expect(review.queryByText('Focused review')).not.toBeInTheDocument();
+  expect(panel.getByText(earlier.name)).toBeInTheDocument();
+});
+
 it('expands an attached saved Check inline without a device-local Check index entry', async () => {
   const historicalReviewId = '44444444-4444-4444-8444-444444444444';
   const historical = { id: historicalReviewId, projectId: project.id, name: 'Earlier catalogue review', status: 'completed',
@@ -276,6 +300,10 @@ it('lists a PDF by filename and attaches it through @ for an explanation in Brow
   vi.mocked(api.sendConversationRequest).mockImplementation(async (_projectId, input) => accepted(input));
   const user = userEvent.setup();
   render(<Workspace />);
+  const sources = within(await screen.findByRole('region', { name: 'Sources' }));
+  expect(await sources.findByText('report.pdf')).toBeInTheDocument();
+  expect(sources.getByRole('button', { name: 'Remove report.pdf' })).toBeInTheDocument();
+  expect(sources.queryByRole('button', { name: 'Add documents' })).not.toBeInTheDocument();
   await returnToConversation(user);
   await user.click(screen.getByRole('button', { name: `Project sources for ${project.name}` }));
   vi.mocked(api.getArtifactContent).mockResolvedValue({ versionId: 'v1', content: btoa('%PDF-fixture'), contentHash: 'fixture', mimeType: 'application/pdf' });
