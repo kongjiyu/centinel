@@ -6,7 +6,7 @@ export const REVIEW_HARNESS = {
   version: 'centinel-harness-v1',
   reference: 'https://github.com/alibaba/open-code-review',
   stages: [
-    { id: 'freezing_sources', label: 'Freeze and validate sources', steps: ['select_sources', 'freeze_manifest', 'inspect_source', 'read_source', 'load_grounding', 'load_traceability', 'capture_traceability', 'load_dispositions', 'assess_evidence', 'check_source_support', 'plan_assessment_batches', 'save_assessment'] },
+    { id: 'freezing_sources', label: 'Freeze and validate sources', steps: ['select_sources', 'freeze_manifest', 'inspect_source', 'read_source', 'detect_requirements', 'load_grounding', 'load_traceability', 'capture_traceability', 'load_dispositions', 'assess_evidence', 'check_source_support', 'plan_assessment_batches', 'save_assessment'] },
     { id: 'indexing_context', label: 'Build review context', steps: ['index_sources', 'retrieve_context'] },
     { id: 'deterministic_analysis', label: 'Run deterministic checks', steps: ['run_rules', 'check_rule'] },
     { id: 'model_analysis', label: 'Review with configured model', steps: ['map_feature_paths', 'build_request', 'resolve_provider', 'run_model', 'validate_response', 'validate_grounding', 'validate_source_evidence', 'challenge_support', 'validate_support'] },

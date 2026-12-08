@@ -237,12 +237,15 @@ dependencies = [
 name = "centinel"
 version = "0.3.5"
 dependencies = [
+ "base64 0.22.1",
  "dunce",
+ "open",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-deep-link",
+ "tempfile",
 ]
 
 [[package]]

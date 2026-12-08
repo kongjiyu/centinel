@@ -3,6 +3,8 @@
     windows_subsystem = "windows"
 )]
 
+use base64::{engine::general_purpose::STANDARD, Engine};
+use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -28,6 +30,9 @@ fn is_auth_callback(url: &str) -> bool {
 }
 
 struct PendingAuthCallback(Mutex<Option<String>>);
+
+#[derive(Default)]
+struct OpenedRequirementFiles(Mutex<Vec<tempfile::TempPath>>);
 
 /// The local service (sidecar) started by this app, if any.
 #[derive(Default)]
@@ -71,6 +76,46 @@ fn open_workspace_folder(folder: String) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|_| "The file manager could not open.".into())
+}
+
+#[tauri::command]
+async fn open_requirement_file(
+    app: tauri::AppHandle,
+    extension: String,
+    content: String,
+) -> Result<(), String> {
+    if !matches!(
+        extension.as_str(),
+        "md" | "markdown" | "txt" | "pdf" | "json" | "csv" | "yaml" | "yml" | "doc" | "docx"
+    ) {
+        return Err("This document type cannot be opened from Requirements.".into());
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let suffix = format!(".{extension}");
+        let mut file = tempfile::Builder::new()
+            .prefix("centinel-requirement-")
+            .suffix(&suffix)
+            .tempfile()
+            .map_err(|_| "Could not prepare the requirement document.")?;
+        let bytes = STANDARD
+            .decode(content)
+            .map_err(|_| "The saved document could not be read.")?;
+        file.write_all(&bytes)
+            .map_err(|_| "Could not write the requirement document.")?;
+        let path = file.into_temp_path();
+        let state = app.state::<OpenedRequirementFiles>();
+        open::that(path.as_os_str())
+            .map_err(|_| "The default app could not open the requirement document.")?;
+        state
+            .0
+            .lock()
+            .map_err(|_| "Could not retain the requirement document.")?
+            .push(path);
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Could not open the requirement document.")?
 }
 
 #[tauri::command]
@@ -222,6 +267,7 @@ fn main() {
     tauri_plugin_deep_link::prepare("com.centinel.app");
     let app = tauri::Builder::default()
         .manage(PendingAuthCallback(Mutex::new(None)))
+        .manage(OpenedRequirementFiles::default())
         .manage(SidecarProcess::default())
         .setup(|app| {
             let startup_handle = app.handle();
@@ -255,7 +301,7 @@ fn main() {
                 });
             }
         })
-        .invoke_handler(tauri::generate_handler![app_data_dir, open_workspace_folder, take_auth_callback, stop_sidecar, ensure_sidecar])
+        .invoke_handler(tauri::generate_handler![app_data_dir, open_workspace_folder, open_requirement_file, take_auth_callback, stop_sidecar, ensure_sidecar])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 

@@ -17,6 +17,7 @@ import { summarizeTraceability } from './traceabilitySummary.js';
 import { isConfirmedMappingStatus, SUGGESTED_MAPPING_STATUS, type RequirementLinkSuggestion } from './requirementLinkSuggestions.js';
 import { mergeEvidenceSufficiencyAssessments, type EvidenceSufficiencyAssessment, type EvidenceContradictionDisposition } from './evidenceSufficiency.js';
 import type { FindingCorrelation, FindingCorrelationSnapshot, CorrelationAmbiguity, FindingResolutionEligibility } from './correlation.js';
+import { REQUIREMENT_DETECTION_EVENT, requirementDetectionKey } from './grounding.js';
 import type {
   ConfirmedRequirement,
   GroundingRepository,
@@ -1141,6 +1142,20 @@ export class SupabaseStaticReviewRepository implements StaticReviewRepository, G
     if (!review || !['blocked', 'failed', 'cancelled', 'pending_approval', 'completed', 'approved', 'changes_requested'].includes(review.status)) return null;
     const analysisMap = analysisMapFromEvents(await this.getHarnessEvents(review.projectId, reviewId));
     return analysisMap ? { reviewId, projectId: review.projectId, analysisMap, findings: await this.listReviewFindings(reviewId) } : null;
+  }
+
+  async listRequirementDetectionReceipts(projectId: string, signal?: AbortSignal): Promise<Set<string>> {
+    const rows = await this.allRows('audit_events', 'requirement detection receipts', query => query.select('entity_id,payload')
+      .eq('project_id', projectId).eq('entity_type', 'requirement_detection').eq('event_type', REQUIREMENT_DETECTION_EVENT).order('id'), signal);
+    return new Set(rows.map(row => requirementDetectionKey(text(row, 'entity_id'), text(objectValue(row.payload), 'sourceHash'))));
+  }
+
+  async saveRequirementDetectionReceipt(projectId: string, artifactId: string, sourceHash: string): Promise<void> {
+    await this.externalRequest('requirement detection receipt save', () => this.from('audit_events').upsert({
+      id: stableUuid(JSON.stringify([REQUIREMENT_DETECTION_EVENT, projectId, artifactId, sourceHash])),
+      project_id: projectId, actor_id: this.actorId ?? null, entity_type: 'requirement_detection', entity_id: artifactId,
+      event_type: REQUIREMENT_DETECTION_EVENT, payload: { sourceHash },
+    }, { onConflict: 'id', ignoreDuplicates: true }));
   }
 
   async saveRequirementCandidates(drafts: RequirementCandidateDraft[]): Promise<RequirementCandidate[]> {

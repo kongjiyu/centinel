@@ -9,8 +9,13 @@ const env=Object.fromEntries(fs.readFileSync('.env','utf8').split(/\r?\n/).filte
 assert.match(env.SUPABASE_URL,/^http:\/\/(localhost|127\.0\.0\.1):54321/);
 const output=path.join(process.cwd(),'evidence','approval-governance-e2e');
 fs.mkdirSync(output,{recursive:true});
-const api='http://localhost:37701';
-const app='http://localhost:1420';
+const localUrl=(value,fallback)=>{
+  const port=value??fallback;
+  assert.match(port,/^\d{1,5}$/);
+  return 'http://localhost:'+port;
+};
+const api=localUrl(process.env.CENTINEL_SIDECAR_PORT,'37701');
+const app=localUrl(process.env.CENTINEL_E2E_RENDERER_PORT,'1420');
 const guard='export function orderQuantity(quantity: number): number { return quantity; }';
 const standard='Exported TypeScript functions must declare a return type.';
 const design='The order module must reject quantities outside the range one through ten before returning the order quantity.';
@@ -32,6 +37,8 @@ const provider=http.createServer(async(req,res)=>{
         {kind:'design',presence:'provided',quality:'clear',items:[{document:find(design),code:find(guard),verdict:'deviates'}]},
       ]};
       assessments++;
+    } else if(system.startsWith('Extract only requirements and acceptance criteria')) {
+      result={requirements:[],acceptanceCriteria:[]};
     } else if(system.includes('classificationEvidence')) {
       result={};
     }

@@ -18,6 +18,7 @@ export type Phase2RouteDependencies = {
   requireProjectMember(projectId: string): Promise<void>;
   getArtifact(artifactId: string): Promise<Artifact | null>;
   readArtifactContent(artifactId: string): Promise<string>;
+  readRequirementText?(artifact: Artifact): Promise<string>;
   modelProvider: Parameters<typeof extractRequirementCandidates>[1];
   presentReview?(review: StaticReviewRecord): unknown;
   onReviewCompletion?(completion: Promise<StaticReviewRecord>, label: string): void;
@@ -104,12 +105,15 @@ export async function handlePhase2ReviewRoute(
       if (!artifactId) throw new Phase2RouteError(400, 'artifactId is required');
       const artifact = await deps.getArtifact(artifactId);
       if (!artifact || artifact.projectId !== projectId) throw new Phase2RouteError(404, 'Artifact not found');
-      const content = await deps.readArtifactContent(artifact.id);
+      const requestedVersion = string(body.sourceVersion);
+      if (requestedVersion && requestedVersion !== artifact.contentHash && requestedVersion !== artifact.versionId) {
+        throw new Phase2RouteError(409, 'The document version changed. Refresh the project sources and try again.');
+      }
+      const content = await (deps.readRequirementText?.(artifact) ?? deps.readArtifactContent(artifact.id));
       const saved = await extractRequirementCandidates({
         projectId,
         artifact,
         content,
-        ...(string(body.sourceVersion) ? { sourceVersion: string(body.sourceVersion) } : {}),
       }, deps.modelProvider, deps.repository);
       return { status: 201, body: saved };
     }

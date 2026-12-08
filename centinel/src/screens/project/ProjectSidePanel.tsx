@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Download, LayoutList, LoaderCircle, Lock, Play, RotateCcw, Globe, ShieldCheck } from 'lucide-react';
 import { api } from '../../api/client';
 import { checkProblemSummary } from '../../check/result';
+import { isRequirementDiscoverySource } from '../../check/requirementGroups';
 import { problemCountTone, ProblemCountIcon } from '../../components/ProblemCountIcon';
 import { Icon } from '../../components/Icon';
 import { CornersIn, CornersOut } from '../../components/cornerIcons';
@@ -48,7 +49,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
   const [exporting, setExporting] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const retryRequest = useRef<{ reviewId: string; key: string }>();
-  const documents = artifacts.filter(artifact => artifact.source === 'documents');
+  const documents = artifacts.filter(isRequirementDiscoverySource);
   const [message, setMessage] = useState<string | null>(null);
   const { result, review } = latest;
   const problems = result ? [...result.proven, ...result.foundInCode] : [];
@@ -169,7 +170,11 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
           </section>
           <section className="pc-side-col pc-side-extra">
             <ProjectOverviewRail latest={latest} trace={trace}>
-              <RequirementsSection projectId={project.id} requirements={latest.requirements} tally={tally} documents={documents} tests={latest.autoTest?.tests ?? []} onChanged={latest.reload} />
+              <RequirementsSection key={project.id} projectId={project.id} requirements={latest.requirements} tally={tally} documents={documents}
+                reviewStatusKey={review ? `${review.id}:${review.status}` : undefined}
+                analysisMap={review && trace?.review.id === review.id ? trace.analysisMap : null}
+                findings={latest.findings.filter(finding => finding.sessionId === review?.id)}
+                tests={latest.autoTest?.tests ?? []} onChanged={latest.reload} />
               <SourcesSection project={project} artifacts={artifacts} onChanged={onSourcesChanged} />
               <section aria-label="How it is tested">
                 <h3>How it is tested</h3>

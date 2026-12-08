@@ -1,5 +1,5 @@
 import { boundedSourceRead, retryTimedOutSourceRead } from './abort.js';
-import { isPdfSource, registerVerifiedSourceTexts, type VerifiedSourceText } from './sourceText.js';
+import { isPdfSource, registerVerifiedSourceTexts, verifiedTextForReader, type VerifiedSourceText } from './sourceText.js';
 import { verifiedSourceText } from './sourceText.js';
 import { inspectPdfVisuals, MAX_PDF_PAGES_PER_REVIEW, PDF_VISUAL_SCHEMA, type PdfVisualCoverage } from './pdfVisual.js';
 import { isAssessmentHeld } from './assessmentHold.js';
@@ -159,7 +159,8 @@ import { assessEvidenceSufficiency, withEvidenceSufficiencyGap, type EvidenceArt
 import type { FindingCorrelationSnapshot } from './correlation.js';
 import { correlateProjectReview } from './projectCorrelation.js';
 import { deriveReviewAnalysisMap, linkFindingToAnalysis, reviewAnalysisMapForAudit, type ReviewAnalysisMap } from './featurePathAnalysis.js';
-import type { GroundingRepository, ConfirmedRequirement, StandardRule, RequirementCandidate } from './grounding.js';
+import { extractRequirementCandidates, hasRequirementFileName, isRequirementDetectionDocument, requirementDetectionKey,
+  type GroundingRepository, type ConfirmedRequirement, type StandardRule, type RequirementCandidate, type RequirementCandidateModel } from './grounding.js';
 import type { ReviewTraceabilityRecord } from './evidenceTypes.js';
 import { sourcePacketReferencesFromBatch, type ReviewLogicalPhase, type ReviewRequestUsageContext } from './usageContext.js';
 import { compactCanonicalJson } from '../report/canonical.js';
@@ -215,6 +216,7 @@ export type DeterministicAnalysisResult = {
 export type StaticReviewOrchestratorDependencies = {
   repository: StaticReviewRepository;
   groundingRepository?: GroundingRepository;
+  requirementDetectionProvider?: RequirementCandidateModel;
   artifacts?: (projectId: string, signal?: AbortSignal) => Promise<Artifact[]>;
   readArtifactBytes?: (artifact: Artifact, signal?: AbortSignal) => Promise<Uint8Array>;
   pdfVisualProvider?: (projectId: string, signal: AbortSignal) => Promise<Pick<ResolvedModelProviderChain, 'primaryProvider' | 'primaryMetadata'>>;
@@ -855,6 +857,41 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
       };
       registerVerifiedSourceTexts(frozenReader, verifiedTexts);
 
+      const detectionRepository = this.deps.groundingRepository;
+      const detectionProvider = this.deps.requirementDetectionProvider;
+      const documents = review.reviewType === 'code_review' ? artifacts.filter(isRequirementDetectionDocument)
+        .sort((a, b) => Number(hasRequirementFileName(b.fileName)) - Number(hasRequirementFileName(a.fileName))) : [];
+      if (documents.length && detectionRepository && detectionProvider) {
+        await harness.step('freezing_sources', 'detect_requirements', { documentCount: documents.length }, async () => {
+          const receipts = await detectionRepository.listRequirementDetectionReceipts(review.projectId, signal);
+          const existing = await detectionRepository.listRequirementCandidates(review.projectId, undefined, signal);
+          // Older successful runs left candidates but had no way to record an empty result.
+          for (const candidate of existing) if (candidate.sourceLocator?.artifactId && candidate.sourceVersion) {
+            receipts.add(requirementDetectionKey(candidate.sourceLocator.artifactId, candidate.sourceVersion));
+          }
+          let detected = 0;
+          for (const artifact of documents) {
+            checkCancelled(signal);
+            if (receipts.has(requirementDetectionKey(artifact.id, artifact.contentHash))
+              || artifact.versionId && receipts.has(requirementDetectionKey(artifact.id, artifact.versionId))) continue;
+            if (isAssessmentHeld(review.projectId)) throw new EvidenceInsufficientError('Requirement detection is needed before this Code Review and model assessments are paused. Resume assessments and retry.');
+            const frozen = verifiedSources.get(artifact.id);
+            if (!frozen || frozen.state && frozen.state !== 'available' || typeof frozen.content !== 'string'
+              || isPdfSource(artifact) && verifiedTextForReader(frozenReader, artifact, signal)?.hasExtractableText === false) {
+              throw new EvidenceInsufficientError(`Requirement detection could not read the frozen document ${artifact.fileName}. Restore readable text and retry.`);
+            }
+            try {
+              await extractRequirementCandidates({ projectId: review.projectId, artifact, content: frozen.content }, detectionProvider, detectionRepository, signal);
+            } catch (error) {
+              if (signal.aborted || isAbortLike(error) || reviewProviderPause(error)) throw error;
+              throw new Error(`Requirement detection could not complete for ${artifact.fileName}. Check the document and model settings, then retry.`, { cause: error });
+            }
+            detected += 1;
+          }
+          return { detected, reused: documents.length - detected };
+        }, counts => counts);
+      }
+
       const reuseFromReviewId = sourceManifestMode === 'reuse' ? review.iteration?.parentReviewId ?? review.lineage.parentReviewId ?? undefined : undefined;
       const reusedTraceability = reuseFromReviewId ? await this.deps.repository.getTraceabilitySnapshot(reuseFromReviewId) : null;
       if (reuseFromReviewId) {
@@ -867,6 +904,13 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
           confirmedRequirements = await groundingRepository.listConfirmedRequirements(review.projectId, review.scope.requirementIds, signal);
           checkCancelled(signal);
           pendingRequirementCandidates = await groundingRepository.listRequirementCandidates(review.projectId, 'pending_confirmation', signal);
+          if (detectionProvider) {
+            const frozenArtifacts = new Map(artifacts.map(artifact => [artifact.id, artifact]));
+            pendingRequirementCandidates = pendingRequirementCandidates.filter(candidate => {
+              const artifact = frozenArtifacts.get(candidate.sourceLocator?.artifactId);
+              return artifact && (candidate.sourceVersion === artifact.contentHash || candidate.sourceVersion === artifact.versionId);
+            });
+          }
           checkCancelled(signal);
           const scopedRules = await groundingRepository.listStandardRules(review.projectId, review.scope.standardIds, signal);
           checkCancelled(signal);
