@@ -309,7 +309,7 @@ function CodeIssue({ problem, finding, behavior, projectId, category, onAsk, sou
               <IssueSourceContext projectId={projectId} reviewId={sourceReviewId ?? finding?.latestOccurrence?.reviewId ?? finding?.sessionId ?? null} referencesJson={JSON.stringify(refs)} />
             </div>
           ))}
-          {open && !files.size && evidenceUnavailable && <p className="pc-ov-prose" role="status">The original source excerpt is unavailable.</p>}
+          {open && evidenceUnavailable && !limitations.includes('The original source excerpt is unavailable.') && <p className="pc-ov-prose" role="status">The original source excerpt is unavailable.</p>}
           {overview && <p className="pc-ov-prose"><b>Issue overview.</b> {withCode(overview)}</p>}
           {next && <p className="pc-ov-prose"><b>What to do.</b> {withCode(next)}</p>}
           {!!limitations.length && <ul className="pc-evidence-limitations">{limitations.map((limit, index) => <li key={index}>{limit}</li>)}</ul>}

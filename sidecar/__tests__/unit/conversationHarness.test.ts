@@ -554,6 +554,34 @@ describe('conversation request harness', () => {
     expect(deps.execute).not.toHaveBeenCalled();
   });
 
+  it('answers a question about the current repository from the active project, independently of history', async () => {
+    const { input, runtime, deps, store } = fixture();
+    vi.mocked(deps.resolve).mockResolvedValue([{ id: 'project:project', text: '{"name":"Sample Shop"}', hash: 'inventory' }]);
+    vi.mocked(deps.plan).mockRejectedValue(new Error('provider unavailable'));
+    await runtime.accept('project', { ...input, text: 'Which repo am I working on?' }, deps);
+    expect(await waitFor(store, input.id, 'completed')).toMatchObject({
+      reply: 'Sample Shop', replyOrigin: 'saved_evidence', citations: ['project:project'],
+    });
+    expect(store.listEarlierTurns).not.toHaveBeenCalled();
+    expect(deps.plan).not.toHaveBeenCalled();
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+
+  it('discloses a missing original excerpt from an attached saved finding without model planning', async () => {
+    const { input, runtime, deps, store } = fixture();
+    const reviewId = randomUUID();
+    const findingId = randomUUID();
+    vi.mocked(deps.resolve).mockResolvedValue([{ id: 'finding:' + findingId, hash: 'saved', unavailable: true,
+      text: JSON.stringify({ reviewId, title: 'Order quantity validation', path: 'orders.ts', excerpt: null }) }]);
+    await runtime.accept('project', { ...input, text: 'Can you show the original source excerpt?',
+      references: [{ reviewId, findingId }] }, deps);
+    expect(await waitFor(store, input.id, 'completed')).toMatchObject({
+      reply: expect.stringContaining('The original source excerpt is unavailable.'), replyOrigin: 'saved_evidence',
+      explanation: { sections: [expect.objectContaining({ problem: expect.objectContaining({ evidenceUnavailable: true }) })] },
+    });
+    expect(deps.plan).not.toHaveBeenCalled();
+  });
+
   it('answers exact project-name recall from saved context even when planning is unavailable', async () => {
     const { input, runtime, deps, store } = fixture();
     const priorId = randomUUID();
