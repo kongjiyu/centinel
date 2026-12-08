@@ -9,3 +9,11 @@ These are the problems planted in [`sample-shop`](sample-shop). This file lives 
 | REQ-4 Order privacy | `GET /api/orders/:id` returns any order, including another user's shipping address, to any signed-in user. |
 
 Behaviour that works correctly, for browser tests: the product list, sign-in with the demo account, and placing a normal order with the `WELCOME10` discount.
+
+## Artifact governance expectations
+
+| Document | Expected observation |
+| --- | --- |
+| Requirements | REQ-5 gives observable confirmation criteria. REQ-6 says “interrupted” and “soon” without defining the failure conditions, retry timing or whether retrying could create a duplicate order. |
+| Design specification | The checkout design shows a pre-discount subtotal for REQ-5, while the requirement asks for the amount charged. The design gives no retry flow or failure decision for REQ-6. |
+| Coding standards | The same JavaScript string literals are required to use both single and double quotes. The syntax check is concrete and does not enforce indentation or quotes. |

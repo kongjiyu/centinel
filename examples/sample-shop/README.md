@@ -1,6 +1,12 @@
 # Sample Shop
 
-A tiny web shop for trying Centinel. It has sign-in, a product list, a cart and checkout, plus a short [requirements document](docs/requirements.md).
+A tiny web shop for trying Centinel. It has sign-in, a product list, a cart and checkout.
+
+Use the three documents together when assessing project artifacts. If your installed Sample Shop copy predates these fixtures, select this repository folder to use the current requirements.
+
+- [Product requirements](docs/requirements.md)
+- [Design specification](docs/design.md)
+- [Coding standards](docs/coding-standards.md)
 
 > **It has bugs on purpose.** Sample Shop is a practice target. Do not reuse its code.
 

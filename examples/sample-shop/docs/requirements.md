@@ -24,3 +24,12 @@ These are the product requirements Centinel checks the code against.
 
 - A signed-in user can only see their own orders.
 - Opening another user's order must return "Order not found." and must not reveal any of its details.
+
+## REQ-5 Order confirmation
+
+- After a successful checkout, the shop must show the order number and the final amount charged in US dollars with two decimal places.
+- Once the confirmation appears, the cart must be empty.
+
+## REQ-6 Checkout retry
+
+- If checkout is interrupted, the shopper should be able to retry soon.

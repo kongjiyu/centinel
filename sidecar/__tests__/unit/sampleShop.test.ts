@@ -29,7 +29,11 @@ describe('bundled Sample Shop', () => {
     const home = tempDir();
     const target = installSampleShop(sampleShopSource({}), home);
     expect(target).toBe(path.join(home, 'samples', 'sample-shop'));
-    expect(fs.existsSync(path.join(target, 'docs', 'requirements.md'))).toBe(true);
+    const docs = path.join(target, 'docs');
+    expect(fs.readFileSync(path.join(docs, 'requirements.md'), 'utf8')).toContain('REQ-6 Checkout retry');
+    expect(fs.existsSync(path.join(docs, 'design.md'))).toBe(true);
+    expect(fs.existsSync(path.join(docs, 'coding-standards.md'))).toBe(true);
+    expect(fs.existsSync(path.join(target, 'sample-shop-answers.md'))).toBe(false);
     fs.writeFileSync(path.join(target, 'server.js'), '// edited');
     installSampleShop(sampleShopSource({}), home);
     expect(fs.readFileSync(path.join(target, 'server.js'), 'utf8')).toBe('// edited');
