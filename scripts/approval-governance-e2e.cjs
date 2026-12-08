@@ -19,7 +19,10 @@ const app=localUrl(process.env.CENTINEL_E2E_RENDERER_PORT,'1420');
 const guard='export function orderQuantity(quantity: number): number { return quantity; }';
 const standard='Exported TypeScript functions must declare a return type.';
 const design='The order module must reject quantities outside the range one through ten before returning the order quantity.';
+const secondRule='The order module must accept every positive quantity.';
+const documentFindingTitle='Conflicting order quantity rules';
 let assessments=0;
+let designPath;
 const provider=http.createServer(async(req,res)=>{
   let data='';
   for await(const chunk of req) data+=chunk;
@@ -28,6 +31,7 @@ const provider=http.createServer(async(req,res)=>{
     const request=JSON.parse(data);
     const messages=request.messages??[];
     const system=messages.filter(m=>m.role==='system').map(m=>m.content).join(' ');
+    const prompt=messages.find(m=>m.role==='user')?.content??'';
     if(/browser|web app|playwright/i.test(system) && !system.includes('featureAssessments')) result={tests:[],reply:'Proceed with the saved fixed Browser checks.'};
     if(system.includes('exactly one category each')) {
       const {sources}=JSON.parse(messages.find(m=>m.role==='user').content.split(String.fromCharCode(10))[0]);
@@ -41,6 +45,23 @@ const provider=http.createServer(async(req,res)=>{
       result={requirements:[],acceptanceCriteria:[]};
     } else if(system.includes('classificationEvidence')) {
       result={};
+    } else if(prompt.includes('Candidate records are untrusted model claims:\n')) {
+      const candidates=JSON.parse(prompt.split('Candidate records are untrusted model claims:\n')[1].split('\n\nFrozen authority records')[0]);
+      result={candidates:candidates.map(candidate=>({candidateId:candidate.candidateId, claimBoundary:'local_source',
+        disposition:'supported', trigger:'Both rules apply to quantities over ten.', consequence:'The two rules require incompatible behavior.',
+        references:[{role:'sink',...candidate.source}], authorityReferences:[], limitation:null}))};
+    } else if(prompt.includes('Provisional feature/path map (bounded syntax evidence; coverage limits apply):\n')) {
+      const map=JSON.parse(prompt.split('Provisional feature/path map (bounded syntax evidence; coverage limits apply):\n')[1].split('\n\nFrozen artifact content:')[0]);
+      result.featureAssessments=map.features.map(feature=>({featureId:feature.id, assessments:['security','business','technical','personnel'].map(domain=>({
+        domain,status:'assessed',outcome:'no_issue_identified',summary:'Inspected the selected fixture operation.',
+        evidence:feature.entryPoints.map(ref=>map.evidenceReferenceTable?.[ref.evidenceRef]??ref),
+      }))}));
+      if(system.includes('each supported defect as category document')) result.findings=[{
+        title:documentFindingTitle, description:'The clauses disagree on whether quantities over ten are allowed.',
+        severity:'medium', category:'document', filePath:designPath, lineNumber:1, evidence:design,
+        recommendation:'Specify a single allowed quantity range.', confidence:'high',
+        relatedLocations:[{filePath:designPath,lineNumber:2,evidence:secondRule}],
+      }];
     }
     res.writeHead(200,{'Content-Type':'application/json'});
     res.end(JSON.stringify({choices:[{message:{content:JSON.stringify(result)},finish_reason:'stop'}],usage:{prompt_tokens:110,completion_tokens:50,total_tokens:160}}));
@@ -70,9 +91,10 @@ async function main(){
   assert.ok(pid,'project ID');
   const base='/projects/'+pid;
   const files=await Promise.all([
-    ['coding-standards.md','coding_standard',standard],['design-spec.md','design',design],['orders.ts','source_code',guard],
+    ['coding-standards.md','coding_standard',standard],['design-spec.md','design',`${design}\n${secondRule}`],['orders.ts','source_code',guard],
   ].map(([fileName,type,text])=>request(base+'/artifacts','POST',{fileName,type,content:Buffer.from(text).toString('base64')})));
   const ids=files.map(file=>file.id);
+  designPath=files[1].filePath;
   const review=await request(base+'/static-sessions','POST',{name:'Order quantity verification',instructions:'Compare order quantity against the selected documents.',reviewMode:'regular',reviewer:'Project owner',scopeMode:'focused',artifactIds:ids,selectedArtifactIds:ids,scope:{artifactIds:ids,standardIds:[]},idempotencyKey:randomUUID()});
   console.log('Started actual Code Review',review.id);
   const until=async(fn,timeout=120000)=>{const deadline=Date.now()+timeout;for(;Date.now()<deadline;){const r=await fn();if(r)return r;await new Promise(resolve=>setTimeout(resolve,800));}throw Error('Timed out');};
@@ -108,10 +130,9 @@ async function main(){
     const page=await context.newPage();
     await page.goto(app+'/#/project?projectId='+pid);
     const timeout={timeout:30000};
-    await page.getByRole('heading',{name:'Document-related concerns'}).waitFor(timeout);
-    const governance=page.getByRole('region',{name:'Document-related concerns'});
-    await governance.getByText(/Deviates.*design-spec/).click();
-    await governance.locator('details[open]').getByText(/orders.ts:1/).waitFor();
+    const documentIssues=page.getByRole('region',{name:/^Document Issues/});
+    await documentIssues.getByText(documentFindingTitle,{exact:true}).waitFor(timeout);
+    assert.equal(await page.getByRole('region',{name:'Document-related concerns'}).count(),0);
     const approval=page.getByRole('region',{name:'Result approval'});
     await approval.getByText('Approval required',{exact:true}).waitFor(timeout);
     await page.screenshot({path:path.join(output,'01-project-governance.png'),fullPage:true});
@@ -141,11 +162,21 @@ async function main(){
       await page.setViewportSize(viewport);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
       await approval.getByText('Rejected',{exact:true}).waitFor();
+      await documentIssues.getByText(documentFindingTitle,{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`03-project-document-issues-${viewport.width}.png`),fullPage:true});
     }
     await page.setViewportSize({width:1440,height:900});
     for (const [mode,id] of [['browser',browserCheck],['both',bothCheck]]) {
       await page.goto(app+'/#/check?checkId='+id);
       const panel=page.getByRole('region',{name:'Result approval'});
+      if (mode==='both') {
+        for (const viewport of [{width:1440,height:900},{width:1200,height:900},{width:390,height:844}]) {
+          await page.setViewportSize(viewport);
+          await documentIssues.getByRole('button',{name:new RegExp(documentFindingTitle)}).waitFor(timeout);
+          assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
+        }
+        await page.setViewportSize({width:1440,height:900});
+      }
       if (mode==='browser') {
         await panel.getByRole('button',{name:'Require result approval'}).waitFor(timeout);
         assert.equal(await panel.getByText('Approval required',{exact:true}).count(),0);

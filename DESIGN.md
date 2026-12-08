@@ -106,7 +106,7 @@ Layout, top to bottom:
 
 1. **Header:** "Checking *project*", then a clock icon and the elapsed time in tabular numbers on the heading's baseline, and **Stop** at the right.
 2. **Stage strip:** Read the project → Start the app → Find and prove problems → Result. Finished stages show a check mark; the current stage is a dark ink pill with a turning loader; later stages are quiet, and Result has a flag.
-3. **Full-width sections** in this order: Code review, Found in the code, then Proving in the browser. Show only sections that apply to the check.
+3. **Full-width sections** in this order: Code review, Found in the code, Document Issues, then Proving in the browser. Show only sections that apply to the check.
 
 **Code review:**
 
@@ -114,6 +114,7 @@ Layout, top to bottom:
 
 **Found in the code:**
 - A list of problems, newest at the bottom, added the moment each one passes validation. A problem never appears before validation and never disappears afterwards.
+- Put validated document defects under **Document Issues**. Show the category only when it contains a finding. Unchecked standards and design coverage remain in saved evidence and exports.
 - Each problem shows its title, its location (`file:line`) and one status, drawn like an evidence mark (§5) with no filled background:
   - the **Code** mark (grey) once it is found,
   - a small dot and **Proving in browser N…** in that browser's lane colour while a browser works on it, then
@@ -148,9 +149,10 @@ Layout, top to bottom:
 1. **Context line:** a folder icon and the project name, a clock icon and how long the check took. **Export** sits at the right of this block.
 2. **Verdict:** one sentence at verdict size, for example "5 problems found. 3 proven in the browser."
 3. **Three numbers:** Proven in the browser, Found in code, Requirements not met. Each label has its icon.
-4. **Problem list** in two groups, in this order:
+4. **Problem list** in this order:
    - **Proven in the browser**
    - **Found in code**
+   - **Document Issues**, when the saved review has document findings
 5. **Footer lines:** anything that was not checked, the count of items checked in the browser that showed no problem, and the link to Details.
 
 Every problem row shows the title, its location and its evidence marks (§5). Within a group, order by saved risk level, highest first, and show the level as one word with its icon (Critical, High, Medium, Low). Each row ends with a disclosure chevron. Do not show separate Severity and Priority labels on this screen.
@@ -683,6 +685,7 @@ Before accepting a screen:
 
 Decision log (user-approved unless noted):
 
+- 2026-12-09 (user request): Show validated document defects in Document Issues on Live, Result, and Project Overview. Keep unchecked standards and design coverage in the saved evidence and exports (§4.2–4.4).
 - 2026-12-08 (user request): Remove Add documents from Sources in the expanded Project Overview.
 - 2026-12-08 (user request): Show five requirement groups before overflow. Give behaviors matching cards and put shortened document links in the group heading and behavior footer. Open the saved document in its default app and move Detect Requirements to the section heading (§4.4).
 - 2026-12-08 (user request): Group discovered requirements by feature in the expanded project panel. Show six groups first, prioritize dedicated requirements documents, and show the source locations and saved code evidence inside each group. Flag reviewed code with no matching discovered requirement as possibly undocumented (§4.4).

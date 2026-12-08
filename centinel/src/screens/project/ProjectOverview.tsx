@@ -1,4 +1,3 @@
-import { ArtifactGovernance } from '../check/ArtifactGovernance';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Check, ChevronRight, Code, Info, MessageCircle, MonitorCheck, Minus, OctagonAlert, RotateCcw, Sparkles, TriangleAlert, X } from 'lucide-react';
 import { api } from '../../api/client';
@@ -120,7 +119,7 @@ export function ProjectOverviewMain({ projectId, latest, trace, onReplay, onAsk,
     )}
     {summaryMode !== 'browser' && result.codeGaps.length > 0 && <div className="pc-ov-gaps"><GapNotes items={result.codeGaps} /></div>}
     {groups.map(group => (
-      <IssueGroup key={group.category} title={`${group.category} issues`} count={group.items.length}>
+      <IssueGroup key={group.category} title={group.category === 'Document' ? 'Document Issues' : `${group.category} issues`} count={group.items.length}>
         {group.items.map(({ problem, finding }) => summaryMode
           ? <IssueSummary key={problem.key} problem={{ ...problem, title: shortReviewIssueTitle(problem.title) }} mark={<RiskMark risk={problem.risk} />} />
           : <CodeIssue key={problem.key} problem={problem} finding={finding} behavior={finding ? behaviorOf(finding) : null} projectId={projectId} category={group.category} onAsk={ask(problem)} />)}
@@ -161,7 +160,6 @@ export function ProjectOverviewMain({ projectId, latest, trace, onReplay, onAsk,
         <ul className="ck-method-notes">{result.notes.map(note => <li key={note}>{note}</li>)}</ul>
       </details>
     )}
-    <ArtifactGovernance governance={evidenceAssessment?.governance} />
     <PdfVisualCoverage assessment={evidenceAssessment} />
     </>}
   </>;

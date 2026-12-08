@@ -174,6 +174,11 @@ const sourceKey = (source: AssessmentSourceSegment) => `${source.artifact.id}:${
   + (source.lineWindow ? `utf16:${source.lineWindow.startOffset}:${source.lineWindow.endOffsetExclusive}:${source.lineWindow.originalLineLength}` : 'full');
 const sourceSize = (sources: AssessmentSourceSegment[]) => sources.reduce((sum, source) => sum + source.content.length, 0);
 
+export function isAssessmentDocument({ artifact }: EvidenceArtifact): boolean {
+  return ['requirement', 'design', 'coding_standard'].includes(artifact.type)
+    || artifact.type !== 'source_code' && /\.(?:md|pdf|docx?|txt|rst)$/i.test(artifact.filePath);
+}
+
 function packetSources(
   artifacts: EvidenceArtifact[],
   selections: ReturnType<typeof selectEvidencePackets>['byArtifactId'],
@@ -238,7 +243,8 @@ function packetDiagnostics(
 }
 
 /** Inventory feature checks and independent source sweeps, including files with no mapped operation. */
-export function planAssessmentBatches(map: ReviewAnalysisMap, artifacts: EvidenceArtifact[], context?: RetrievedContext | null): AssessmentBatch[] {
+export function planAssessmentBatches(map: ReviewAnalysisMap, artifacts: EvidenceArtifact[], context?: RetrievedContext | null,
+  featureBatchSize = REVIEW_FEATURE_BATCH_SIZE): AssessmentBatch[] {
   const parserExcludedConfigurationIds = new Set(map.coverage.unsupportedArtifacts
     .filter(item => item.parserExclusion === 'configuration').map(item => item.artifactId));
   const textLogicIds = new Set(map.features.filter(feature => feature.analysisKind === 'plain_text_logic').flatMap(feature => feature.entryPoints.map(ref => ref.artifactId)));
@@ -304,8 +310,8 @@ export function planAssessmentBatches(map: ReviewAnalysisMap, artifacts: Evidenc
     group.push(feature);
     relatedFeatures.set(key, group);
   }
-  for (const features of relatedFeatures.values()) for (let index = 0; index < features.length; index += REVIEW_FEATURE_BATCH_SIZE) {
-    addFeatureGroup(features.slice(index, index + REVIEW_FEATURE_BATCH_SIZE));
+  for (const features of relatedFeatures.values()) for (let index = 0; index < features.length; index += featureBatchSize) {
+    addFeatureGroup(features.slice(index, index + featureBatchSize));
   }
   // Each text unit retains its entire exact segment. Independent units from
   // different files can share one bounded request without changing coverage.
@@ -332,7 +338,7 @@ export function planAssessmentBatches(map: ReviewAnalysisMap, artifacts: Evidenc
       ...(window ? { lineWindow: window } : {}),
       lineStart: range.lineStart, lineEnd: range.lineEnd };
     if (segment.content.length > REVIEW_SOURCE_BATCH_CHARACTERS) throw contextLimit();
-    if (textFeatures.length === REVIEW_FEATURE_BATCH_SIZE
+    if (textFeatures.length === featureBatchSize
       || textSources.length && sourceSize([...textSources, segment]) > REVIEW_SOURCE_BATCH_CHARACTERS) {
       add(textFeatures, textSources);
       textFeatures = [];
@@ -351,9 +357,8 @@ export function planAssessmentBatches(map: ReviewAnalysisMap, artifacts: Evidenc
     sweep.push(source);
   }
   add([], sweep);
-  const isDocument = (source: AssessmentSourceSegment) => /\.(?:md|pdf|docx?|txt|rst)$/i.test(source.artifact.filePath);
-  const remaining = all.filter(source => source.artifact.type !== 'source_code' && !textLogicIds.has(source.artifact.id) && (isDocument(source) || !covered.has(sourceKey(source))));
-  for (const sources of [remaining.filter(isDocument), remaining.filter(source => !isDocument(source))]) {
+  const remaining = all.filter(source => source.artifact.type !== 'source_code' && !textLogicIds.has(source.artifact.id) && (isAssessmentDocument(source) || !covered.has(sourceKey(source))));
+  for (const sources of [remaining.filter(isAssessmentDocument), remaining.filter(source => !isAssessmentDocument(source))]) {
     sweep = [];
     for (const source of sources) {
       if (sweep.length && sourceSize([...sweep, source]) > REVIEW_SOURCE_BATCH_CHARACTERS) { add([], sweep); sweep = []; }
