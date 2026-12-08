@@ -53,9 +53,9 @@ function normalizePath(path: string): string {
 /** A document name decides only the source type label; it never changes what is checked. */
 export function documentType(name: string): ArtifactType {
   const lower = name.toLowerCase();
+  if (/design|architecture|\badr\b/.test(lower)) return 'design';
   if (/requirement|\breq\b|\bprd\b|user[-_ ]?stor|spec/.test(lower)) return 'requirement';
   if (/standard|guideline|style|convention|lint/.test(lower)) return 'coding_standard';
-  if (/design|architecture|\badr\b/.test(lower)) return 'design';
   return 'other';
 }
 
@@ -92,6 +92,7 @@ export function startCheck(input: StartCheckInput, deps: RunnerDeps): CheckRecor
     documents: input.documents.map(document => document.name),
     focus: input.focus.trim(),
     mode: input.mode,
+    ...(input.approvalRequired ? { approvalRequired: true } : {}),
     phase: 'preparing',
     prepStep: 'project',
     notes: [],
@@ -254,11 +255,12 @@ async function startReview(api: Api, projectId: string, name: string, focus: str
   const selected = new Set([...sources, ...uploadedIds]);
   const available = new Set(active.map(artifact => artifact.id));
   if (sources.some(id => !available.has(id))) throw new Error('An attached source is no longer available. Select it again from the library.');
-  const files = active.filter(artifact => artifact.type !== 'coding_standard');
+  const files = active;
   const focused = sources.length > 0;
   const artifactIds = (focused ? files.filter(artifact => selected.has(artifact.id)) : files).map(artifact => artifact.id);
-  if (focused && !artifactIds.length) throw new Error('Attach at least one source file or document alongside coding standards.');
-  const standardIds = active.filter(artifact => artifact.type === 'coding_standard').map(artifact => artifact.id);
+  if (focused && !files.some(artifact => selected.has(artifact.id) && artifact.type !== 'coding_standard')) throw new Error('Attach at least one source file or document alongside coding standards.');
+  // Attached standards enter the frozen artifact scope. Registered standards use their own IDs.
+  const standardIds: string[] = [];
   const requirementIds = requirements.map(requirement => requirement.id);
   const payload: CreateStaticSessionPayload = {
     name,

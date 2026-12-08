@@ -75,18 +75,19 @@ export async function generateProjectReport(
   projectId: string,
   actorId: string | null,
   accessToken?: string | null,
-  options: { reviewId?: string; actorEmail?: string | null } = {},
+  options: { reviewId?: string; actorEmail?: string | null; checkApproval?: ProjectReportSnapshot['checkApproval'] } = {},
 ): Promise<ProjectReportExportResult> {
   const client = createSupabaseClient(accessToken);
   if (!client) throw new Error('Supabase is required for private report export.');
 
   const authenticatedUserId = actorId ?? (accessToken ? await getSupabaseUserId(accessToken) : null);
   if (!authenticatedUserId) throw new Error('An authenticated Supabase user is required for private report export.');
-  const snapshot = await buildProjectReportSnapshot(projectId, {
+  const scopedSnapshot = await buildProjectReportSnapshot(projectId, {
     ...reportContext(authenticatedUserId),
     ...options,
     source: createSupabaseReportSnapshotSource(client, authenticatedUserId),
   });
+  const snapshot = options.checkApproval ? { ...scopedSnapshot, checkApproval: options.checkApproval } : scopedSnapshot;
   const rendered = await renderProjectReportFiles(snapshot);
   const persisted = await persistReportPackage(client, snapshot, rendered);
   return {

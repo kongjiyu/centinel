@@ -1,3 +1,4 @@
+import { ArtifactGovernance } from '../check/ArtifactGovernance';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Check, ChevronRight, Code, Info, MessageCircle, MonitorCheck, Minus, OctagonAlert, RotateCcw, Sparkles, TriangleAlert, X } from 'lucide-react';
 import { api } from '../../api/client';
@@ -152,6 +153,7 @@ export function ProjectOverviewMain({ projectId, latest, trace, onReplay, onAsk,
         <ul className="ck-method-notes">{result.notes.map(note => <li key={note}>{note}</li>)}</ul>
       </details>
     )}
+    <ArtifactGovernance governance={evidenceAssessment?.governance} />
     <PdfVisualCoverage assessment={evidenceAssessment} />
     </>}
   </>;

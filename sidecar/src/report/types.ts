@@ -161,6 +161,7 @@ export type ReportReviewSession = {
   failureReason: string | null;
   /** Completed with gaps: bounded, safe descriptions of unverified parts. */
   coverage?: import('../review/coverageGaps.js').ReviewCoverageProgress;
+  governanceNotes?: string[];
   attachmentCoverageWarnings?: string[];
 };
 
@@ -216,7 +217,16 @@ export type ReportBrowserTests = {
   limitations: string[];
 };
 
+export type ReportCheckApproval = {
+  decision: string | null;
+  reason: string | null;
+  actor: string | null;
+  at: string | null;
+  revision: string;
+};
+
 export type ProjectReportSnapshot = {
+  checkApproval?: ReportCheckApproval;
   metadata: ReportMetadata;
   project: Project;
   riskAssessment: {
