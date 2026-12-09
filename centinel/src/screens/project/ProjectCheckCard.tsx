@@ -4,7 +4,6 @@ import { api } from '../../api/client';
 import { LoadingSkeleton } from '../../components/LoadingSkeleton';
 import { Icon } from '../../components/Icon';
 import { useCheckData } from '../../check/useCheckData';
-import { reviewCoverageGaps } from '../../reviewCoverage';
 import { checkName } from '../../check/checkName';
 import { attachConversationCheck } from '../../check/conversation';
 import { animateCheckTransition, rememberCheckTransition } from '../../check/checkTransition';
@@ -71,10 +70,8 @@ export function ProjectCheckCard({ check, onNavigate, onOpen, showOutcome, saved
     onNavigate({ name: 'check', checkId: check.id });
   };
   const count = data?.findings.length ?? 0;
-  const savedReview = data?.review;
-  const codeHasGaps = result?.codeGaps.length || (savedReview && reviewCoverageGaps(savedReview));
   const codeOutcome = result?.codeState === 'done'
-      ? `I finished the Code Review and saved ${count === 1 ? 'one finding' : `${count} findings`}.${codeHasGaps ? ' Some scope remains unverified.' : ''}`
+      ? `I finished the Code Review and saved ${count === 1 ? 'one finding' : `${count} findings`}.`
       : result?.codeState === 'paused' ? 'The Code Review paused.'
         : 'I couldn’t finish the Code Review.';
   const browserOutcome = result?.browserState === 'done'

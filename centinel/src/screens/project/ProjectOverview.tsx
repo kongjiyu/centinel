@@ -12,7 +12,7 @@ import { PdfVisualCoverage } from '../../components/PdfVisualCoverage';
 import type { EvidenceSufficiencyAssessment } from '../../types';
 import { TEST_KIND_LABEL } from '../../autotest/types';
 import { UnitTestsSummary } from '../check/UnitTestsSummary';
-import { FindingCitationNotice } from '../check/FindingCitationNotice';
+import { reviewCoverageGaps } from '../../reviewCoverage';
 import { RunTimeline } from '../check/RunTimeline';
 import { GapNotes } from '../check/CheckScreen';
 import { findingSourceReferences } from '../../findingGroups';
@@ -312,10 +312,9 @@ function CodeIssue({ problem, finding, behavior, projectId, category, onAsk, sou
             {currentStatus && <span>Current status: {currentStatus}</span>}
             {currentStatusUnavailable && <span>Current status: Unavailable</span>}
           </p>
-          {open && problem.citationWarning && <FindingCitationNotice warning={problem.citationWarning} />}
           {open && [...files].map(([path, refs]) => (
             <div key={path} className="pc-ov-code">
-              <p className="pc-ov-file"><Icon icon={Code} /><span>{path}</span><small>{problem.citationWarning ? 'Highlighted: saved source references' : 'Highlighted: where the problem is'}</small></p>
+              <p className="pc-ov-file"><Icon icon={Code} /><span>{path}</span></p>
               <IssueSourceContext projectId={projectId} reviewId={sourceReviewId ?? finding?.latestOccurrence?.reviewId ?? finding?.sessionId ?? null} referencesJson={JSON.stringify(refs)} />
             </div>
           ))}
@@ -370,7 +369,8 @@ export function SavedProjectProblem({ problem, projectId, limitations = [] }: {
 export function ReviewState({ review }: { review: LatestResult['review'] }) {
   if (!review) return null;
   const lifecycle = reviewLifecycleState(review);
-  const state = lifecycle === 'Need Approval' ? 'Completed' : lifecycle;
+  const hasTimeout = reviewCoverageGaps(review)?.parts.some(part => part.reason === 'model_timeout');
+  const state = lifecycle === 'Need Approval' || (lifecycle === 'Completed with gaps' && !hasTimeout) ? 'Completed' : lifecycle;
   return <span className={`pc-ov-state${state === 'Completed' ? ' is-done' : ''}`} aria-label={`Code review: ${state}`}>{state}</span>;
 }
 

@@ -18,7 +18,7 @@ vi.mock('@tauri-apps/api/fs', () => ({ writeTextFile: vi.fn() }));
 vi.mock('../../api/client', () => ({ api: {
   autoTests: vi.fn(), getConnectedSourceStatus: vi.fn().mockResolvedValue({ connected: true, sources: [] }), autoTest: vi.fn(), listArtifacts: vi.fn(), getArtifactContent: vi.fn(), listStaticSessions: vi.fn(), listStaticFindings: vi.fn(),
   listRequirements: vi.fn(), listConnectedSources: vi.fn(), getStaticSession: vi.fn(), getReviewHarness: vi.fn(), conversationRequests: vi.fn(), retryStaticSession: vi.fn(),
-  sendConversationRequest: vi.fn(), conversationRequest: vi.fn(), confirmConversationRequest: vi.fn(), cancelConversationRequest: vi.fn(), answerConversationQuestion: vi.fn(), startAutoTest: vi.fn(), exportProjectReport: vi.fn(), getReviewTraceability: vi.fn(),
+  sendConversationRequest: vi.fn(), conversationRequest: vi.fn(), confirmConversationRequest: vi.fn(), cancelConversationRequest: vi.fn(), skipConversationQuestion: vi.fn(), answerConversationQuestion: vi.fn(), startAutoTest: vi.fn(), exportProjectReport: vi.fn(), getReviewTraceability: vi.fn(),
 } }));
 const project: Project = { id: '11111111-1111-4111-8111-111111111111', name: 'Sample shop', description: '', workspacePath: '/shop', createdAt: '', updatedAt: '' };
 const reviewId = '22222222-2222-4222-8222-222222222222';
@@ -303,6 +303,7 @@ it('keeps a saved question above the composer and adds the answer only after sav
   render(<Workspace />);
   await returnToConversation(user);
   const card = await screen.findByRole('region', { name: 'What should I verify in the order flow?' });
+  expect(screen.getAllByText(/what should I verify in the order flow\?/i)).toHaveLength(1);
   expect(within(card).getByRole('radio', { name: 'Review the code (Recommended)' })).toBeVisible();
   expect(within(card).getByRole('radio', { name: 'Test in the browser' })).toBeVisible();
   expect(within(card).queryByText(/Centinel has a question|For:|Choose this answer|I need one detail/)).not.toBeInTheDocument();
@@ -311,7 +312,7 @@ it('keeps a saved question above the composer and adds the answer only after sav
   const composer = screen.getByRole('textbox', { name: 'Message to Centinel' });
   await user.type(composer, 'Draft while answering');
   expect(composer).toHaveValue('Draft while answering');
-  const others = within(card).getByRole('radio', { name: 'Others' });
+  const others = within(card).getByRole('radio', { name: 'Other option' });
   await user.click(others);
   const preference = within(card).getByRole('textbox', { name: 'Your preference' });
   expect(others.parentElement).toContainElement(preference);
@@ -321,7 +322,7 @@ it('keeps a saved question above the composer and adds the answer only after sav
   expect(within(card).getByRole('button', { name: 'Send' })).toBeEnabled();
   await user.click(within(card).getByRole('radio', { name: 'Test in the browser' }));
   expect(preference).not.toBeInTheDocument();
-  await user.click(within(card).getByRole('button', { name: 'Send' }));
+  await user.keyboard('{Enter}');
   expect(await screen.findByRole('alert')).toHaveTextContent('The answer could not be saved.');
   expect(screen.queryByLabelText('Quoted question')).toBeNull();
   await user.click(within(card).getByRole('button', { name: 'Send' }));
@@ -335,6 +336,98 @@ it('keeps a saved question above the composer and adds the answer only after sav
     revision: legacy.revision, questionId: question.id, answer: { kind: 'option', selectedOption: 1 }, askFirst: false,
   });
   expect(api.confirmConversationRequest).not.toHaveBeenCalled();
+});
+
+it('renders the agent’s contextual choices and a custom answer for attached evidence', async () => {
+  const text = 'What should I do about the sign-in evidence?';
+  const question = { id: 'evidence-question', createdAt: '2026-11-18T02:00:00Z', text,
+    options: ['Explain the sign-in error', 'Suggest safer error handling', 'Plan a signed-out Browser check'] };
+  const record = { ...accepted({ id: 'evidence-request', text: 'Run a browser check for this issue.',
+    mode: 'both', permission: 'ask', references: [{ reviewId, findingId }] }),
+    state: 'completed' as const, action: 'clarify' as const, reply: text, pendingQuestionId: question.id, questions: [question] };
+  const answer = { kind: 'custom' as const, text: 'Summarize the evidence.' };
+  vi.mocked(api.conversationRequests).mockResolvedValue([record]);
+  vi.mocked(api.answerConversationQuestion).mockResolvedValue({ ...record, revision: record.revision + 1, pendingQuestionId: undefined,
+    questions: [{ ...question, answer: { ...answer, automatic: false, answeredAt: '2026-11-18T02:01:00Z' } }] });
+  const user = userEvent.setup();
+  render(<Workspace />);
+  await returnToConversation(user);
+  const card = within(await screen.findByRole('region', { name: text }));
+  expect(card.getAllByRole('radio')).toEqual([
+    card.getByRole('radio', { name: 'Explain the sign-in error (Recommended)' }),
+    card.getByRole('radio', { name: 'Suggest safer error handling' }),
+    card.getByRole('radio', { name: 'Plan a signed-out Browser check' }),
+    card.getByRole('radio', { name: 'Other option' }),
+  ]);
+  await user.click(card.getByText('Other option'));
+  const field = card.getByRole('textbox', { name: 'Your preference' });
+  expect(field).toHaveAttribute('type', 'text');
+  expect(field).toHaveFocus();
+  expect(card.getByRole('button', { name: 'Send' })).toBeDisabled();
+  await user.keyboard('{Enter}');
+  expect(api.answerConversationQuestion).not.toHaveBeenCalled();
+  await user.keyboard('Summarize the evidence.{Enter}');
+  expect(api.answerConversationQuestion).toHaveBeenCalledOnce();
+  expect(api.answerConversationQuestion).toHaveBeenCalledWith(project.id, record.id, expect.objectContaining({ questionId: question.id, answer }));
+  expect(api.sendConversationRequest).not.toHaveBeenCalled();
+});
+
+it('closes the question and sends a fresh message even if the old service cannot save the skip', async () => {
+  const text = 'Which sign-in behavior should I verify?';
+  const question = { id: 'skip-question', createdAt: '2026-11-18T02:00:00Z', text, options: ['Check sign-in', 'Check sign-out'] };
+  const record = { ...accepted({ id: 'skip-request', text: 'Check sign-in.', mode: 'both', permission: 'ask', references: [] }),
+    state: 'completed' as const, action: 'clarify' as const, reply: text, pendingQuestionId: question.id, questions: [question] };
+  let rejectSkip!: (error: Error) => void;
+  vi.mocked(api.conversationRequests).mockResolvedValue([record]);
+  vi.mocked(api.skipConversationQuestion).mockImplementationOnce(() => new Promise((_, reject) => { rejectSkip = reject; }));
+  vi.mocked(api.sendConversationRequest).mockImplementation(async (_, input) => ({
+    ...accepted(input), createdAt: '2026-11-18T02:01:00Z', updatedAt: '2026-11-18T02:01:00Z',
+  }));
+  const user = userEvent.setup();
+  render(<Workspace />);
+  await returnToConversation(user);
+  const card = await screen.findByRole('region', { name: text });
+  const composer = screen.getByRole('textbox', { name: 'Message to Centinel' });
+  const send = within(composer.closest('form')!).getByRole('button', { name: 'Send' });
+  const message = 'order page conduct review will do no need browser check';
+  await user.type(composer, message);
+  expect(card).toBeVisible();
+  expect(api.skipConversationQuestion).not.toHaveBeenCalled();
+  await user.click(send);
+  await waitFor(() => expect(screen.queryByRole('region', { name: text })).not.toBeInTheDocument());
+  expect(api.skipConversationQuestion).toHaveBeenLastCalledWith(project.id, record.id, question.id, record.revision);
+  expect(api.sendConversationRequest).toHaveBeenCalledOnce();
+  expect(api.sendConversationRequest).toHaveBeenCalledWith(project.id, expect.objectContaining({
+    text: message, mode: 'code', references: [],
+  }));
+  rejectSkip(Object.assign(new Error('Not found'), { status: 404 }));
+  expect(api.answerConversationQuestion).not.toHaveBeenCalled();
+  expect(composer).toHaveValue('');
+  expect(screen.queryByText(/could not skip the question/)).not.toBeInTheDocument();
+  expect(await screen.findByText(message)).toBeVisible();
+});
+
+it.each(['question', 'chat'])('starts a focused full check when explicitly requested from %s', async source => {
+  const text = 'What should the browser verify?';
+  const question = { id: 'full-check-question', createdAt: '2026-11-18T02:00:00Z', text, options: [] };
+  const record = { ...accepted({ id: 'full-check-request', text: 'Check the ordering flow.', mode: 'browser', permission: 'ask', references: [] }),
+    state: 'completed' as const, action: 'clarify' as const, reply: text, pendingQuestionId: question.id, questions: [question] };
+  vi.mocked(api.conversationRequests).mockResolvedValue([record]);
+  vi.mocked(api.skipConversationQuestion).mockResolvedValue({ ...record, revision: record.revision + 1, pendingQuestionId: undefined,
+    questions: [{ ...question, skippedAt: '2026-11-18T02:01:00Z' }] });
+  const user = userEvent.setup();
+  render(<Workspace />);
+  await returnToConversation(user);
+  const card = within(await screen.findByRole('region', { name: text }));
+  if (source === 'question') await user.click(card.getByRole('radio', { name: 'Other option' }));
+  else await user.click(screen.getByRole('textbox', { name: 'Message to Centinel' }));
+  await user.keyboard('Run a full check for the product catalog and cart flow{Enter}');
+  await waitFor(() => expect(listChecks()).toEqual(expect.arrayContaining([expect.objectContaining({
+    projectId: project.id, mode: 'both', focus: 'the product catalog and cart flow',
+  })])));
+  expect(api.skipConversationQuestion).toHaveBeenCalledWith(project.id, record.id, question.id, record.revision);
+  expect(api.answerConversationQuestion).not.toHaveBeenCalled();
+  expect(api.sendConversationRequest).not.toHaveBeenCalled();
 });
 
 it('keeps a safe response failure and its next step in the originating turn', async () => {
@@ -637,7 +730,7 @@ it('asks about a problem from the expanded panel and attaches it to the project 
   const panelElement = screen.getByRole('complementary', { name: 'What Centinel knows' });
   const panel = within(panelElement);
   expect(panelElement).toHaveClass('is-open');
-  await user.click(await panel.findByText('Order ownership check is missing'));
+  await user.click(await panel.findByText('Order ownership check is missing', { selector: 'summary .pc-ov-title' }));
   await user.click(panel.getByRole('button', { name: 'Ask about this problem' }));
   expect(await screen.findByRole('button', { name: 'Remove problem Order ownership check is missing' })).toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Message to Centinel' })).toHaveValue('Explain the attached problem.');

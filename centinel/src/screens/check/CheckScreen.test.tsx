@@ -163,7 +163,7 @@ describe('Check screen', () => {
     expect(screen.queryByText(/Unchecked.*design\.md/)).not.toBeInTheDocument();
   });
 
-  it('warns on the affected finding and lists only verified supporting quotes in Check and Project', async () => {
+  it('keeps saved findings available without a verification warning in Check and Project', async () => {
     saveCheck(record({ mode: 'code', autoTestId: undefined }));
     vi.mocked(api.getStaticSession).mockResolvedValue(reviewSession('pending_approval', { coverage: 'partial' }) as never);
     const citation = (referenceIndex: number, filePath: string, lineNumber: number, match: string, score: number) =>
@@ -187,22 +187,15 @@ describe('Check screen', () => {
     const check = within(await screen.findByRole('region', { name: 'Found in code' }));
     const issue = await check.findByRole('button', { name: /Orders open without sign-in/ });
     if (issue.getAttribute('aria-expanded') === 'false') await user.click(issue);
-    verifyWarning(check);
+    expect(check.getByText('Review evidence')).toBeVisible();
+    expect(check.queryByText(/needs verification/i)).not.toBeInTheDocument();
     await user.click(check.getByRole('button', { name: /Finding with verified citation/ }));
     expect(check.queryByText('Source reference needs verification')).not.toBeInTheDocument();
 
     const panel = within(screen.getByRole('complementary', { name: 'What Centinel knows' }));
     await user.click(panel.getByRole('button', { name: 'Show the whole project' }));
     await user.click(panel.getByText('Orders open without sign-in'));
-    verifyWarning(panel);
-
-    function verifyWarning(section: typeof check) {
-      expect(section.getByText('Source reference needs verification')).toBeVisible();
-      expect(section.getByText('src/orders.js:30')).toBeVisible();
-      const supporting = within(section.getByRole('list', { name: 'Verified supporting references' }));
-      expect(supporting.getAllByRole('listitem').map(item => item.textContent))
-        .toEqual(['src/orders.js:37', 'server.js:76', 'server.js:78']);
-    }
+    expect(panel.queryByText(/needs verification/i)).not.toBeInTheDocument();
   });
 
   it('keeps the document category hidden when the saved review has only unchecked governance', async () => {

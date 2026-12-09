@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { readPrefs } from './projectPrefs';
 import { setVisibleTimeout } from '../hooks/usePageVisible';
+import { requestsExplicitCodeCheck } from '../../../sidecar/src/conversation/intent';
 import type { ConversationQuestion, ConversationRequest } from './conversationTypes';
 import type { Project, Screen } from '../types';
 
 type PendingQuestion = { request: ConversationRequest; question: ConversationQuestion };
-type TimerState = { key: string; initialDeadline: number; countdownDeadline?: number; cancelled: boolean; submitted: boolean; updatedAt: number };
+type TimerState = { key: string; initialDeadline: number; countdownDeadline?: number; cancelled: boolean; submitted: boolean; updatedAt: number; dismissed?: boolean };
 type Countdown = { projectId: string; deadlineAt: number; progress: number };
 const TIMER_STORAGE_PREFIX = 'centinel:conversation-question-timers:';
 const MAX_TIMER_RECORDS = 100;
@@ -25,6 +26,17 @@ function questionFor(request: ConversationRequest): ConversationQuestion | undef
 
 function timerKey(item: PendingQuestion, accountId?: string | null) {
   return `${accountId ?? ''}:${item.request.projectId}:${item.request.id}:${item.question.id}`;
+}
+
+export function isConversationQuestionDismissed(request: ConversationRequest, questionId: string) {
+  return readTimerStates(request.ownerId).get(`${request.ownerId}:${request.projectId}:${request.id}:${questionId}`)?.dismissed === true;
+}
+
+export function dismissConversationQuestion(request: ConversationRequest, questionId: string) {
+  const key = `${request.ownerId}:${request.projectId}:${request.id}:${questionId}`;
+  const now = Date.now();
+  persistTimerState(request.ownerId, { key, initialDeadline: now, cancelled: true, submitted: false, updatedAt: now, dismissed: true });
+  announceConversationQuestions();
 }
 
 function readTimerStates(accountId?: string | null): Map<string, TimerState> {
@@ -130,7 +142,10 @@ export function useConversationQuestionQueue(projects: Project[], screen: Screen
         if (active) cancelTimer = setVisibleTimeout(() => { void refresh(); }, delay);
       }
     };
-    const refreshNow = () => { if (!running) { cancelTimer(); void refresh(); } };
+    const refreshNow = () => {
+      setRecords(current => current.filter(row => !row.pendingQuestionId || !isConversationQuestionDismissed(row, row.pendingQuestionId)));
+      if (!running) { cancelTimer(); void refresh(); }
+    };
     window.addEventListener(QUESTIONS_CHANGED_EVENT, refreshNow);
     setLoaded(false);
     void refresh();
@@ -139,7 +154,7 @@ export function useConversationQuestionQueue(projects: Project[], screen: Screen
 
   const queue = useMemo(() => records.filter(request => !!accountId && request.ownerId === accountId).flatMap(request => {
     const question = questionFor(request);
-    return question ? [{ request, question }] : [];
+    return question && !isConversationQuestionDismissed(request, question.id) ? [{ request, question }] : [];
   }).sort((left, right) => left.question.createdAt.localeCompare(right.question.createdAt)
     || left.request.createdAt.localeCompare(right.request.createdAt) || left.request.id.localeCompare(right.request.id)), [accountId, records]);
   queueRef.current = queue;
@@ -163,9 +178,9 @@ export function useConversationQuestionQueue(projects: Project[], screen: Screen
 
   const acceptUpdatedRequest = useCallback((updated: ConversationRequest) => {
     setRecords(current => {
-      const next = current.filter(item => item.id !== updated.id);
-      if (questionFor(updated)) next.push(updated);
-      return next;
+      const previous = current.find(item => item.id === updated.id);
+      if (previous && previous.revision > updated.revision) return current;
+      return [...current.filter(item => item.id !== updated.id), updated];
     });
   }, []);
 
@@ -176,6 +191,8 @@ export function useConversationQuestionQueue(projects: Project[], screen: Screen
       setNow(timestamp);
       const activeHead = queueRef.current[0];
       if (!activeHead) { setCountdown(undefined); return; }
+      if (isConversationQuestionDismissed(activeHead.request, activeHead.question.id)) { setCountdown(undefined); return; }
+      if (requestsExplicitCodeCheck(activeHead.request.input.text)) { setCountdown(undefined); return; }
       const key = timerKey(activeHead, accountId);
       let state = timerRef.current;
       if (!state || state.key !== key) {

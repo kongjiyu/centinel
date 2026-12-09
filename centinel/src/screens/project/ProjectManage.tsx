@@ -4,8 +4,9 @@ import { api } from '../../api/client';
 import { Icon } from '../../components/Icon';
 import { SourceIndexStatus } from '../../components/SourceIndexStatus';
 import { folderName } from '../../check/runner';
-import { groupProjectRequirements, isRequirementsDocument, type RequirementGroup } from '../../check/requirementGroups';
-import type { RequirementTally } from '../../check/result';
+import { groupProjectRequirements, isRequirementsDocument, linkRequirementTests, type RequirementGroup } from '../../check/requirementGroups';
+import { browserProblem, type CheckProblem } from '../../check/result';
+import type { AutoTestEntry } from '../../autotest/types';
 import { featureDisplayName } from '../../reviewFeatures';
 import type { ReviewAnalysisMap } from '../../reviewHarness';
 import type { Artifact, ConnectedSource, Finding, Project, Requirement, RequirementCandidate, SourceLocator } from '../../types';
@@ -102,19 +103,43 @@ export function SourcesSection({ project, artifacts, onChanged }: { project: Pro
 
 type Draft = { id: string; title: string; description: string };
 
-/** What a requirement says and what checked it, shown when the row is hovered or focused. */
-function RequirementDetail({ text, checkedBy }: { text: string; checkedBy: Array<{ name: string; state: string }> }) {
-  return (
-    <div className="pc-req-detail" role="tooltip">
-      <p>{text}</p>
-      {checkedBy.length > 0 && <p className="pc-req-source">Checked in the browser by {checkedBy.map(test => `“${test.name}” (${test.state})`).join(', ')}</p>}
-    </div>
-  );
+function requirementState(tests: AutoTestEntry[], problems: CheckProblem[] = []) {
+  if (problems.length || tests.some(test => test.state === 'failed')) return 'Not met';
+  if (tests.length && tests.every(test => test.state === 'passed')) return 'Met';
+  return 'Not checked';
+}
+
+function RequirementStatus({ tests = [], problems = [] }: { tests?: AutoTestEntry[]; problems?: CheckProblem[] }) {
+  const id = useId();
+  const [pinned, setPinned] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const state = requirementState(tests, problems);
+  if (state !== 'Not met') return <span className="pc-req-status"><Icon icon={state === 'Met' ? Check : Minus} />{state}</span>;
+  return <span className="pc-req-status-wrap" data-pinned={pinned} data-dismissed={dismissed}
+    onPointerLeave={() => setDismissed(false)} onBlur={() => { setPinned(false); setDismissed(false); }}>
+    <button type="button" className="pc-req-status pc-req-status-trigger" aria-describedby={id}
+      onClick={() => { setPinned(!pinned); setDismissed(pinned); }}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || dismissed) return;
+        event.stopPropagation();
+        setPinned(false);
+        setDismissed(true);
+      }}>
+      <Icon icon={X} className="pc-bad" />Not met
+    </button>
+    <span id={id} className="pc-req-detail" role="tooltip">
+      {tests.filter(test => test.state === 'failed').map(test => <span key={test.id}>
+        <strong>{test.name}</strong>
+        {browserProblem(test).browserChecks?.map(({ expected, observed }, index) => <span key={index}>Expected {expected} Observed {observed}</span>)}
+      </span>)}
+      {problems.map(problem => <span key={problem.key}><strong>{problem.title}</strong><span>{problem.codeSummary}</span></span>)}
+    </span>
+  </span>;
 }
 
 const VISIBLE_REQUIREMENT_GROUPS = 5;
 
-function RequirementCard({ title, source, children }: { title: string; source?: ReactNode; children: ReactNode }) {
+function RequirementCard({ title, source, status, children }: { title: string; source?: ReactNode; status?: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   return <div className="pc-requirement-card">
@@ -124,15 +149,15 @@ function RequirementCard({ title, source, children }: { title: string; source?: 
       </button>
       {source}
     </div>
-    <div id={id} className="pc-requirement-group-body" hidden={!open}>{children}</div>
+    <div id={id} className="pc-requirement-group-body" hidden={!open}>{status}{children}</div>
   </div>;
 }
 
-export function RequirementsSection({ projectId, requirements, tally, documents, analysisMap, findings, reviewStatusKey, tests = [], onChanged }: {
-  projectId: string; requirements: Requirement[]; tally: RequirementTally | null; documents: Artifact[];
+export function RequirementsSection({ projectId, requirements, documents, analysisMap, findings, reviewStatusKey, tests = [], problems = [], onChanged }: {
+  projectId: string; requirements: Requirement[]; documents: Artifact[];
   analysisMap?: ReviewAnalysisMap | null; findings?: Finding[]; reviewStatusKey?: string;
   /** The latest full check's browser tests, to say which ones checked a requirement. */
-  tests?: Array<{ name: string; state: string; requirementRef?: string | null }>; onChanged(): void;
+  tests?: AutoTestEntry[]; problems?: CheckProblem[]; onChanged(): void;
 }) {
   const [candidates, setCandidates] = useState<RequirementCandidate[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -177,12 +202,18 @@ export function RequirementsSection({ projectId, requirements, tally, documents,
     return `${requirement.title} was removed.`;
   }, 'The requirement could not be removed. Try again.');
 
-  const norm = (value: string) => value.trim().toLowerCase().replace(/[\s_]+/g, '-');
-  const checkedBy = (title: string) => tests.filter(test => test.requirementRef && (norm(title) === norm(test.requirementRef) || norm(title).startsWith(norm(test.requirementRef))) && ['passed', 'failed'].includes(test.state))
-    .map(test => ({ name: test.name, state: test.state }));
-  const tested = tally ? [...tally.notMetNames, ...(tally.metNames ?? [])] : [];
-  const stateOf = (title: string) => tally?.notMetNames.includes(title) ? 'not met' : tally?.metNames?.includes(title) ? 'met' : 'not checked';
-  const heading = tally && tally.total > 0 ? `Requirements · ${tally.notMet} of ${tally.total} not met` : 'Requirements';
+  const linked = linkRequirementTests(groups, sourceByRequirementId, tests);
+  const problemsByRequirement = new Map<string, CheckProblem[]>();
+  for (const problem of problems) {
+    if (!problem.requirementRef || problem.citationWarning) continue;
+    const siblings = problemsByRequirement.get(problem.requirementRef) ?? [];
+    siblings.push(problem);
+    problemsByRequirement.set(problem.requirementRef, siblings);
+  }
+  const failedItems = new Set([...linked.byItem].filter(([, rows]) => requirementState(rows) === 'Not met').map(([key]) => key));
+  for (const requirement of requirements) if (problemsByRequirement.has(requirement.id)) failedItems.add(requirement.id);
+  const failed = failedItems.size + [...linked.unmatched.values()].filter(rows => requirementState(rows) === 'Not met').length;
+  const heading = failed ? `Requirements · ${failed} not met` : 'Requirements';
   const renderSource = (source: SourceLocator, header = false) => <RequirementSourceLink source={source} header={header}
     artifact={documents.find(document => document.id === source.artifactId)} onError={setMessage} />;
 
@@ -203,17 +234,15 @@ export function RequirementsSection({ projectId, requirements, tally, documents,
         </li>
       );
     }
-    const state = stateOf(requirement.title);
     const source = sourceByRequirementId.get(requirement.id);
     return (
-      <li key={requirement.id} className="pc-req pc-requirement-subitem" tabIndex={0} aria-label={`${requirement.title}: ${state}`}>
-        {state === 'not met' ? <Icon icon={X} className="pc-bad" /> : state === 'met' ? <Icon icon={Check} /> : <Icon icon={Minus} />}
+      <li key={requirement.id} className="pc-requirement-subitem">
         <div className="pc-requirement-entry">
           <strong>{requirement.title}</strong>
+          <RequirementStatus tests={linked.byItem.get(requirement.id)} problems={problemsByRequirement.get(requirement.id)} />
           {requirement.description && <p>{requirement.description}</p>}
           {source && renderSource(source)}
         </div>
-        <RequirementDetail text={`${state[0].toUpperCase()}${state.slice(1)}.`} checkedBy={checkedBy(requirement.title)} />
         {confirming === requirement.id ? (
           <span className="pc-confirm">
             <button type="button" className="ck-link is-danger" disabled={!!busy} onClick={() => void remove(requirement)}>Remove</button>
@@ -228,13 +257,15 @@ export function RequirementsSection({ projectId, requirements, tally, documents,
   };
 
   const renderGroup = (group: RequirementGroup, fromCode = false) => (
-    <RequirementCard key={group.key} title={group.title} source={group.source && renderSource(group.source, true)}>
+    <RequirementCard key={group.key} title={group.title} source={group.source && renderSource(group.source, true)}
+      status={linked.byItem.has(`group:${group.key}`) ? <RequirementStatus tests={linked.byItem.get(`group:${group.key}`)} /> : undefined}>
         {(group.requirements.length > 0 || group.candidates.length > 0) && <ul>
           {group.requirements.map(renderRequirement)}
           {group.candidates.map(candidate => (
             <li key={candidate.id} className="pc-requirement-subitem">
               <div className="pc-requirement-entry">
                 <strong>{candidate.title}</strong>
+                <RequirementStatus tests={linked.byItem.get(candidate.id)} />
                 {candidate.statement !== candidate.title && <p>{candidate.statement}</p>}
                 {renderSource(candidate.sourceLocator)}
               </div>
@@ -272,15 +303,16 @@ export function RequirementsSection({ projectId, requirements, tally, documents,
           <div className="pc-requirement-groups">{groups.slice(VISIBLE_REQUIREMENT_GROUPS).map(group => renderGroup(group))}</div>
         </details>}
       </div>}
-      {!requirements.length && tested.length > 0 && <>
-        {/* No saved records: these IDs were named by browser tests that read the project folder's own documents. */}
+      {linked.unmatched.size > 0 && <>
+        <p className="pc-empty pc-manage-note">Browser results without a matching requirement</p>
         <ul>
-          {tested.map(name => (
-            <li key={name} className="pc-req" tabIndex={0} aria-label={`${name}: ${tally?.notMetNames.includes(name) ? 'not met' : 'met'}`}>{tally?.notMetNames.includes(name) ? <Icon icon={X} className="pc-bad" /> : <Icon icon={Check} />}<span>{name}</span>
-              <RequirementDetail text={tally?.notMetNames.includes(name) ? 'Not met.' : 'Met.'} checkedBy={checkedBy(name)} /></li>
+          {[...linked.unmatched].map(([ref, rows]) => (
+            <li key={ref} className="pc-requirement-subitem"><div className="pc-requirement-entry">
+              <strong>{/^req-\d+$/.test(ref) ? ref.toUpperCase() : rows[0].requirementRef}</strong>
+              <RequirementStatus tests={rows} />
+            </div></li>
           ))}
         </ul>
-        <p className="pc-empty pc-manage-note">Named in the project folder's documents and checked by browser tests. Add the document from the message box to see its requirement details.</p>
       </>}
       {unmatched.length > 0 && <details className="pc-requirement-group pc-requirement-more">
         <summary><Icon icon={ChevronRight} /><span>{hasBasis ? 'Possibly undocumented' : 'Code features awaiting comparison'} · {unmatched.length}</span></summary>
@@ -289,7 +321,7 @@ export function RequirementsSection({ projectId, requirements, tally, documents,
           {unmatched.map(group => renderGroup(group, true))}
         </div>
       </details>}
-      {!groups.length && !tested.length && (
+      {!groups.length && !linked.unmatched.size && (
         <p className="pc-empty">{documents.length ? 'No requirements detected in your documents.' : 'No requirements documents yet. Add a document from the message box.'}</p>
       )}
     </section>

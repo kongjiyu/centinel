@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronRight, Download, LayoutList, LoaderCircle, Lock, Play, RotateCcw, Globe, ShieldCheck } from 'lucide-react';
+import { ChevronRight, Download, Info, LayoutList, LoaderCircle, Lock, Play, RotateCcw, Globe, ShieldCheck } from 'lucide-react';
 import { api } from '../../api/client';
 import { checkProblemSummary } from '../../check/result';
 import { isRequirementDiscoverySource } from '../../check/requirementGroups';
@@ -14,6 +14,7 @@ import { ProjectOverviewMain, ProjectOverviewRail, ReviewState, problemLook, use
 import { RequirementsSection, SourcesSection } from './ProjectManage';
 import { rememberRetriedReview, useChecks } from '../../check/store';
 import { parseReviewProgress } from '../../reviewViewModel';
+import { reviewCoverageGaps } from '../../reviewCoverage';
 import { projectLocalFolder } from '../../check/projectWorkspace';
 import type { CheckData } from '../../check/useCheckData';
 import type { CheckRecord } from '../../check/types';
@@ -49,6 +50,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
   const { result, review } = latest;
   const problems = result ? [...result.proven, ...result.foundInCode] : [];
   const problemSummary: Partial<ReturnType<typeof checkProblemSummary>> = result ? checkProblemSummary(result) : {};
+  const partialCompletion = !!review && !!reviewCoverageGaps(review) && !problems.length && !problemSummary.coverageIncomplete;
   const running = !!result && !result.finished;
   const reviewDone = !!review && result?.codeState === 'done';
   const tally = result?.requirements ?? null;
@@ -104,8 +106,8 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
     : !result ? <p className="pc-empty">No check has run yet. Use Run a full check.</p>
     : <>
       <p className={`pc-latest-verdict${!running && problems.length ? ` problem-count-tone is-${problemCountTone(problemSummary)}` : ''}`}>
-        {running ? <Icon icon={LoaderCircle} className="ci-spin" /> : <ProblemCountIcon summary={problemSummary} />}
-        <span>{running ? 'A check is running' : problems.length ? `${problems.length} problem${problems.length === 1 ? '' : 's'}` : problemSummary.coverageIncomplete ? 'Check incomplete' : 'No problems found'}{open && !running && result.proven.length > 0 ? `. ${result.proven.length} proven in the browser.` : ''}</span>
+        {running ? <Icon icon={LoaderCircle} className="ci-spin" /> : partialCompletion ? <Icon icon={Info} /> : <ProblemCountIcon summary={problemSummary} />}
+        <span>{running ? 'A check is running' : problems.length ? `${problems.length} problem${problems.length === 1 ? '' : 's'}` : problemSummary.coverageIncomplete ? 'Check incomplete' : partialCompletion ? 'Check complete' : 'No problems found'}{open && !running && result.proven.length > 0 ? `. ${result.proven.length} proven in the browser.` : ''}</span>
       </p>
       {!open && !running && result.proven.length > 0 && <p className="pc-latest-sub">{result.proven.length} proven in the browser</p>}
       {!running && (
@@ -162,11 +164,11 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
           </section>
           <section className="pc-side-col pc-side-extra">
             <ProjectOverviewRail latest={latest} trace={trace}>
-              <RequirementsSection key={project.id} projectId={project.id} requirements={latest.requirements} tally={tally} documents={documents}
+              <RequirementsSection key={project.id} projectId={project.id} requirements={latest.requirements} documents={documents}
                 reviewStatusKey={review ? `${review.id}:${review.status}` : undefined}
                 analysisMap={review && trace?.review.id === review.id ? trace.analysisMap : null}
                 findings={latest.findings.filter(finding => finding.sessionId === review?.id)}
-                tests={latest.autoTest?.tests ?? []} onChanged={latest.reload} />
+                tests={latest.autoTest?.tests ?? []} problems={result?.foundInCode} onChanged={latest.reload} />
               <SourcesSection project={project} artifacts={artifacts} onChanged={onSourcesChanged} />
               <section aria-label="How it is tested">
                 <h3>How it is tested</h3>

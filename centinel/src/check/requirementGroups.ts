@@ -1,6 +1,7 @@
 import { featureDisplayName, groupReviewFeatures, type ReviewFeature } from '../reviewFeatures';
 import type { ReviewAnalysisMap } from '../reviewHarness';
 import type { Artifact, Finding, Requirement, RequirementCandidate, SourceLocator } from '../types';
+import type { AutoTestEntry } from '../autotest/types';
 import { documentType } from './runner';
 
 export function isRequirementsDocument(artifact: Artifact) {
@@ -22,6 +23,62 @@ export type RequirementGroup = {
   implementation: ReviewFeature[];
   possibleImplementation?: ReviewFeature[];
 };
+
+const normalizeRequirementRef = (value: string) => value.trim().toLowerCase().replace(/[\s_]+/g, '-');
+const documentedRef = (value: string) => value.match(/^\s*#*\s*(REQ[-_\s]?\d+)\b/i)?.[1]?.replace(/^REQ[-_\s]?/i, 'REQ-');
+
+function requirementAliases(value: string) {
+  const ref = documentedRef(value);
+  return [normalizeRequirementRef(value), ...(ref ? [normalizeRequirementRef(ref)] : [])];
+}
+
+/** A saved test can count once. Ambiguous references stay visible without assigning them to a sibling. */
+export function linkRequirementTests(groups: RequirementGroup[], sources: Map<string, SourceLocator>, tests: AutoTestEntry[]) {
+  const byItem = new Map<string, AutoTestEntry[]>();
+  const unmatched = new Map<string, AutoTestEntry[]>();
+  const index = new Map<string, Set<string>>();
+  const addAliases = (key: string, aliases: string[]) => {
+    for (const alias of aliases) {
+      if (!alias) continue;
+      const keys = index.get(alias) ?? new Set<string>();
+      keys.add(key);
+      index.set(alias, keys);
+    }
+  };
+  for (const group of groups) {
+    for (const row of group.requirements) addAliases(row.id, [normalizeRequirementRef(row.id), ...requirementAliases(row.title)]);
+    for (const row of group.candidates) addAliases(row.id, requirementAliases(row.title));
+  }
+  const headings = new Map<string, Set<string>>();
+  for (const group of groups) {
+    const rows = [
+      ...group.requirements.map(row => ({ id: row.id, source: sources.get(row.id) })),
+      ...group.candidates.filter(row => row.kind === 'requirement').map(row => ({ id: row.id, source: row.sourceLocator })),
+    ];
+    const refs = new Set([...rows.map(row => row.source), group.source].flatMap(source => {
+      const ref = documentedRef(source?.section ?? '');
+      return ref ? [normalizeRequirementRef(ref)] : [];
+    }));
+    for (const ref of refs) {
+      const keys = headings.get(ref) ?? new Set<string>();
+      const matchingRows = rows.filter(row => normalizeRequirementRef(documentedRef(row.source?.section ?? '') ?? '') === ref);
+      keys.add(matchingRows.length === 1 ? matchingRows[0].id : `group:${group.key}`);
+      headings.set(ref, keys);
+    }
+  }
+  for (const test of tests) {
+    if (test.kind === 'unit' || !test.requirementRef?.trim()) continue;
+    const ref = normalizeRequirementRef(documentedRef(test.requirementRef) ?? test.requirementRef);
+    const keys = index.get(ref) ?? headings.get(ref);
+    if (keys?.size !== 1 && test.state !== 'failed' && test.state !== 'passed') continue;
+    const target = keys?.size === 1 ? byItem : unmatched;
+    const key = keys?.size === 1 ? [...keys][0] : ref;
+    const linked = target.get(key);
+    if (linked) linked.push(test);
+    else target.set(key, [test]);
+  }
+  return { byItem, unmatched };
+}
 
 function sectionTitle(locator: SourceLocator) {
   const section = locator.section?.trim().replace(/^#+\s*/, '');

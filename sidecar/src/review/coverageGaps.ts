@@ -73,8 +73,9 @@ export function coverageProgress(parts: ReviewUnverifiedPart[]): ReviewCoverageP
     const count = Math.max(existing.count ?? 0, part.count ?? 0);
     if (count > 0) existing.count = count;
   }
-  const unique_ = [...merged.values()];
-  return { coverage: 'partial', unverifiedParts: unique_.slice(0, MAX_UNVERIFIED_PARTS), unverifiedPartCount: unique_.length };
+  // Keep terminal provider timeouts visible even if verification notes fill the saved list.
+  const sorted = [...merged.values()].sort((a, b) => Number(b.reason === 'model_timeout') - Number(a.reason === 'model_timeout'));
+  return { coverage: 'partial', unverifiedParts: sorted.slice(0, MAX_UNVERIFIED_PARTS), unverifiedPartCount: sorted.length };
 }
 
 /** Defensive reader for persisted progress JSON (reports, older rows). */

@@ -31,7 +31,7 @@ const HISTORY_PAGE_SIZE = 10;
 export function draftContentSignature(draft: ConversationDraft) {
   return JSON.stringify([draft.text, draft.mode, draft.checkIds, draft.problems, draft.documents ?? [], draft.sourceIds ?? [], draft.replyToTurnId]);
 }
-export { asksForProjectStatus, asksForUnscopedBrowserCheck, asksForUnscopedReview, conversationApproval, conversationQuestionOptions, isCodeReviewChoice, namedReviewScope, requestsFullCheck } from '../../../sidecar/src/conversation/intent';
+export { asksForProjectStatus, conversationApproval, conversationQuestionOptions, isCodeReviewChoice, namedReviewScope, requestsFullCheck } from '../../../sidecar/src/conversation/intent';
 export function eligibleReplySource(request: ConversationRequest, projectId: string, ownerId: string | null) {
   return request.projectId === projectId && request.ownerId === ownerId && request.state === 'completed'
     && typeof request.reply === 'string' && !!request.reply.trim() && request.reply.length <= 6000;
@@ -82,7 +82,7 @@ export async function recoverConversationRequest(projectId: string, id: string) 
     throw error;
   }
 }
-export async function sendConversationDraft(projectId: string, input: Omit<ConversationInput, 'id'>, draftId?: string) {
+export async function sendConversationDraft(projectId: string, input: Omit<ConversationInput, 'id'>, draftId: string, submittedDraft: string) {
   const scope = projectKey(projectId);
   const current = readConversationDraft(projectId, draftId);
   const requestSignature = JSON.stringify({ focus: input.text, mode: input.mode, permission: input.permission,
@@ -93,8 +93,7 @@ export async function sendConversationDraft(projectId: string, input: Omit<Conve
   }
   if (scope !== projectKey(projectId)) throw new Error('Sign in again to send this draft.');
   const id = current.requestSignature === requestSignature && current.requestId ? current.requestId : crypto.randomUUID();
-  writeConversationDraft(projectId, { ...readConversationDraft(projectId, draftId), requestId: id, requestSignature,
-    submittedDraft: draftContentSignature(current) }, draftId);
+  writeConversationDraft(projectId, { ...readConversationDraft(projectId, draftId), requestId: id, requestSignature, submittedDraft }, draftId);
   const accepted = await api.sendConversationRequest(projectId, { id, ...input });
   if (accepted?.id !== id || accepted.projectId !== projectId) throw new Error('The local service did not acknowledge the send. Your draft is saved.');
   return accepted;

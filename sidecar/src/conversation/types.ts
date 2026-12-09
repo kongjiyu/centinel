@@ -123,7 +123,9 @@ export type ConversationQuestion = {
   createdAt: string;
   text: string;
   options: string[];
+  purpose?: 'code_scope';
   answer?: ConversationQuestionAnswer;
+  skippedAt?: string;
 };
 
 export type ConversationRequest = {

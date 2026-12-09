@@ -24,8 +24,8 @@ import { findCheckMention } from './checkMention';
 import { rankMentionChecks, rankMentionProjects, useMentionSelection } from './checkMentionSelection';
 import { CheckAttachmentCount } from './CheckAttachmentCount';
 import { CheckComposerNotices } from './CheckComposerNotices';
-import { namedReviewCheckMode } from '../../../../sidecar/src/conversation/intent';
-import { acknowledgeConversationDraft, asksForProjectStatus, checkReference, conversationApproval, draftContentSignature, loadConversationReplySource, mentionedCheckCandidates, namedReviewScope, readConversationDraft, recoverConversationRequest, rememberAcknowledgedRequest, requestsFullCheck, sendConversationDraft, writeConversationDraft, type ProblemAttachment } from '../../check/conversation';
+import { fullCheckFocus, namedReviewCheckMode, requestsCodeReviewWithoutBrowser, requestsExplicitCodeCheck } from '../../../../sidecar/src/conversation/intent';
+import { acknowledgeConversationDraft, asksForProjectStatus, checkReference, conversationApproval, draftContentSignature, loadConversationReplySource, mentionedCheckCandidates, namedReviewScope, readConversationDraft, recoverConversationRequest, rememberAcknowledgedRequest, sendConversationDraft, writeConversationDraft, type ProblemAttachment } from '../../check/conversation';
 import type { ConversationRequest } from '../../check/conversationTypes';
 import { useProblemMentions } from '../../check/problemMentions';
 import { ConversationAttachment } from './ConversationAttachment';
@@ -56,6 +56,7 @@ type ConversationComposer = {
   runFullCheck?(message: string): boolean;
   chooseCheck?(options: CheckRecord[], select: (check: CheckRecord) => void, clarify: (text: string) => void): void;
   onSent?(): void;
+  skipQuestion?(): void;
   setPermission?(mode: PermissionMode): void;
 };
 
@@ -366,6 +367,7 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
   const revisionHasAttachments = !!conversation?.editing && (documents.length > 0 || sources.length > 0 || attachedChecks.length > 0);
   const replyTargetBlocksSend = !!replyToTurnId && (!!conversation?.editing || typeof api.sendConversationRequest !== 'function');
   const canSend = !replyTargetBlocksSend && project && draft.trim() && !sending && !readingDocuments && !conversation?.sending && !libraryRequiresCode && !revisionHasAttachments && !mention;
+  const stop = conversation?.skipQuestion && draft.trim() ? undefined : conversation?.stop;
   const candidates = [...recent, ...(conversation?.savedChecks ?? []).filter(item => !recent.some(existing => existing.id === item.id ||
     item.reviewId && existing.reviewId === item.reviewId || item.autoTestId && existing.autoTestId === item.autoTestId))];
   const problemOptions = useProblemMentions(check.projectId, [...attachedChecks, ...candidates.filter(item => !attachedChecks.some(attached => attached.id === item.id))], addOpen);
@@ -407,11 +409,18 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
   </div>}
   <form ref={composer} className={`ck-composer ck-follow-up${expanded ? ' is-expanded' : ''}${addOpen ? ' is-attachment-menu-open' : ''}`} onSubmit={async event => {
     event.preventDefault();
-    if (!canSend || conversation?.stop) return;
+    if (!canSend || stop) return;
     const focus = draft.trim();
+    const submittedDraft = draftContentSignature(readConversationDraft(project.id, check.id));
+    const draftUnchanged = () => submittedDraft === draftContentSignature(readConversationDraft(project.id, check.id));
+    conversation?.skipQuestion?.();
+    const fullFocus = fullCheckFocus(focus);
     if (conversation?.runFullCheck && !conversation.editing && !replyToTurnId && !attachedChecks.length && !attachedProblems.length
-      && !documents.length && !sources.length && requestsFullCheck(focus)) {
-      if (conversation.runFullCheck(focus)) { resetDraft(); conversation.onSent?.(); }
+      && !documents.length && !sources.length && fullFocus !== undefined) {
+      if (conversation.runFullCheck(fullFocus)) {
+        if (draftUnchanged()) resetDraft();
+        conversation.onSent?.();
+      }
       return;
     }
     const moduleReview = namedReviewScope(focus);
@@ -479,15 +488,16 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
             const confirmed = await api.confirmConversationRequest(project.id, previous.id, previous.revision);
             if (owner !== sessionStorage.getItem('centinel:supabase-user-id')) return;
             rememberAcknowledgedRequest(project.id, confirmed);
-            if (mounted.current && draftContentSignature(current) === draftContentSignature(readConversationDraft(project.id, check.id))) resetDraft();
+            if (mounted.current && draftUnchanged()) resetDraft();
             if (mounted.current) setAttachmentMessage(null);
             return;
           }
         }
-        const requestedMode = !replyToTurnId && !references.length ? namedReviewCheckMode(focus, effectiveMode, prefs.mode) : undefined;
+        const requestedMode = !replyToTurnId && (!references.length || requestsExplicitCodeCheck(focus) || requestsCodeReviewWithoutBrowser(focus))
+          ? namedReviewCheckMode(focus, effectiveMode, prefs.mode) : undefined;
         const sendMode = requestedMode ?? effectiveMode;
         const accepted = await sendConversationDraft(project.id, { text: focus, mode: sendMode, permission: prefs.mode, references,
-          ...(replyToTurnId ? { replyToTurnId } : {}) }, check.id);
+          ...(replyToTurnId ? { replyToTurnId } : {}) }, check.id, submittedDraft);
         if (owner !== sessionStorage.getItem('centinel:supabase-user-id')) return;
         const clear = acknowledgeConversationDraft(project.id, accepted, check.id);
         if (!mounted.current) return;
@@ -517,10 +527,12 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
       ...(sources.length ? { sourceArtifactIds: sources.map(source => source.id) } : {}) };
     if (conversation) {
       conversation.send(request);
-      setDraft('');
-      setDocuments([]);
-      setSourceIds([]);
-      setAttachedChecks([]);
+      if (draftUnchanged()) {
+        setDraft('');
+        setDocuments([]);
+        setSourceIds([]);
+        setAttachedChecks([]);
+      }
       setAttachmentMessage(null);
       conversation.onSent?.();
       return;
@@ -582,8 +594,8 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
         options={CHECK_MODES.map(option => ({ ...option, disabled: !hasFolder && (conversation ? option.value === 'both' : option.value !== 'code') }))}
         onChange={value => { setModeChangedByOrin(false); setMode(value as CheckMode); }} />
       {modeChangedByOrin && <span className="visually-hidden" role="status">Centinel changed Check mode to {effectiveMode === 'both' ? 'Code and Browser' : 'Code'}.</span>}
-      {conversation?.stop ? <button type="button" aria-label="Stop Centinel" title="Stop Centinel" className="ck-round ck-follow-up-send"
-        disabled={conversation.stop.busy} onClick={conversation.stop.run}><Icon icon={Square} /></button>
+      {stop ? <button type="button" aria-label="Stop Centinel" title="Stop Centinel" className="ck-round ck-follow-up-send"
+        disabled={stop.busy} onClick={stop.run}><Icon icon={Square} /></button>
         : <button type="submit" aria-label={conversation ? "Send" : "Send follow-up"} className="ck-round ck-follow-up-send" disabled={!canSend}><Icon icon={ArrowUp} /></button>}
     </div>
     {addOpen && <div ref={addMenu} className="ck-menu ck-attachment-menu ck-follow-up-menu" role="dialog" aria-label="Add to check"

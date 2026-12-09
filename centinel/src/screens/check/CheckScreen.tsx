@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronDown, ChevronUp, Clock, Code, Download, FileText, Flag, Folder, Image, Info, ListX, LoaderCircle, MessageCircle, MonitorCheck, OctagonAlert, Plus, Sparkles, Square, TriangleAlert } from 'lucide-react';
 import { UnitTestsSummary } from './UnitTestsSummary';
-import { FindingCitationNotice } from './FindingCitationNotice';
 import { CodeReviewFile, CodeReviewWorkers } from './CodeReviewWorkers';
 import { RunScreenshotButton, RunTimeline } from './RunTimeline';
 import { api } from '../../api/client';
@@ -366,11 +365,10 @@ function ProblemRow({ problem, open, onToggle, check, onExplain }: {
       </button>
       {open && (
         <div className="ck-row-body ck-problem-body" id={bodyId}>
-          {problem.citationWarning && <FindingCitationNotice warning={problem.citationWarning} />}
           <div className={`ck-pair${problem.codeSummary && problem.browserChecks ? '' : ' is-single'}`}>
             {problem.codeSummary && (
               <div className="ck-evidence">
-                <small className="ci-pair"><Icon icon={problem.documentIssue ? FileText : Code} /><span className="ci-text">{problem.documentIssue ? 'Review evidence' : 'In the code'}</span></small>
+                <small className="ci-pair"><Icon icon={problem.documentIssue ? FileText : Code} /><span className="ci-text">{problem.documentIssue || problem.citationWarning ? 'Review evidence' : 'In the code'}</span></small>
                 <p><InlineText text={problem.codeSummary} /></p>
                 {problem.codeEvidence && <pre className="ck-excerpt">{problem.codeEvidence}</pre>}
                 {problem.recommendation && <div className="ck-fix"><strong>Suggested fix</strong><p><InlineText text={problem.recommendation} /></p></div>}

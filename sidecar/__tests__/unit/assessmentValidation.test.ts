@@ -157,13 +157,14 @@ describe('Assessment acceptance boundary', () => {
   it('rejects a title-only observation rather than inventing Medium risk', async () => {
     const repository = new InMemoryStaticReviewRepository();
     const run = await service(repository, provider(request => ({ findings: [{ title: 'Placeholder' }], featureAssessments: assessments(request) }))).start({ projectId: 'project', reviewType: 'code_review', artifacts: [artifact] });
-    expect((await run.completion).status).toBe('failed');
+    expect(await run.completion).toMatchObject({ status: 'pending_approval', modelStatus: 'partial',
+      progress: { coverage: 'partial', unverifiedParts: expect.arrayContaining([expect.objectContaining({ reason: 'finding_shape' })]) } });
     expect(repository.findings).toHaveLength(0);
   });
   it('does not retain source-valid but unchallenged siblings when another observation has invalid shape', async () => {
     const repository = new InMemoryStaticReviewRepository();
     const run = await service(repository, provider(request => ({ findings: [issue, { title: 'Malformed sibling' }], featureAssessments: assessments(request) }))).start({ projectId: 'project', reviewType: 'code_review', artifacts: [artifact] });
-    expect(await run.completion).toMatchObject({ status: 'failed', modelStatus: 'partial', modelFindingCount: 0 });
+    expect(await run.completion).toMatchObject({ status: 'pending_approval', modelStatus: 'partial', modelFindingCount: 0 });
     expect(repository.findings).toHaveLength(0);
     expect(repository.findingCorrelations.size).toBe(0);
   });

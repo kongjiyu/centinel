@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import { api } from '../../api/client';
 import { rememberAcknowledgedRequest } from '../../check/conversation';
 import { readPrefs } from '../../check/projectPrefs';
-import { isCheckModeQuestion } from '../../../../sidecar/src/conversation/intent';
+import { fullCheckFocus, isCheckModeQuestion } from '../../../../sidecar/src/conversation/intent';
 import type { ConversationQuestion as SavedQuestion, ConversationRequest } from '../../check/conversationTypes';
 
 type AnswerChoice = { kind: 'option'; selectedOption: number } | { kind: 'custom'; text: string };
@@ -17,22 +17,23 @@ function currentQuestion(request: ConversationRequest, supplied?: SavedQuestion,
   return undefined;
 }
 
-export function ConversationQuestion({ request, question, options, deadlineAt, onAnswered }: {
+export function ConversationQuestion({ request, question, options, deadlineAt, onAnswered, onFullCheck }: {
   request: ConversationRequest;
   question?: SavedQuestion;
   /** Compatibility for request rows saved before question identities were added. */
   options?: string[];
   deadlineAt?: number;
   onAnswered?: (updated: ConversationRequest) => void;
+  onFullCheck?: (focus: string) => Promise<void>;
 }) {
   const id = useId();
   const active = useMemo(() => currentQuestion(request, question, options), [request, question, options]);
-  const choices = active?.options ?? options ?? [];
   const [choice, setChoice] = useState<string>('');
   const [custom, setCustom] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!active || active.answer) return null;
+  if (!active || active.answer || active.skippedAt) return null;
+  const choices = active.options;
   const checkModeQuestion = isCheckModeQuestion(active.text, choices);
   const customSelected = !checkModeQuestion && choice === 'custom';
   const canSend = customSelected ? !!custom.trim() : /^option:\d+$/.test(choice) && Number(choice.slice(7)) < choices.length;
@@ -41,6 +42,11 @@ export function ConversationQuestion({ request, question, options, deadlineAt, o
     setSaving(true);
     setError(null);
     try {
+      const focus = answer.kind === 'custom' && !request.input.replyToTurnId ? fullCheckFocus(answer.text) : undefined;
+      if (focus !== undefined && onFullCheck) {
+        await onFullCheck(focus);
+        return;
+      }
       const updated = await api.answerConversationQuestion(request.projectId, request.id, {
         revision: request.revision,
         questionId: active.id,
@@ -58,7 +64,17 @@ export function ConversationQuestion({ request, question, options, deadlineAt, o
 
   const prompt = active.text.trim().replace(/^I can [^?\n]+, but I need one detail:\s+([a-z])([^\n]+\?)$/i,
     (_, first: string, rest: string) => first.toUpperCase() + rest);
-  return <section className="pc-card pc-chat-card pc-question-panel" aria-labelledby={`${id}-question`}>
+  return <form className="pc-card pc-chat-card pc-question-panel" role="region" aria-labelledby={`${id}-question`}
+    onSubmit={event => {
+      event.preventDefault();
+      if (saving || !canSend) return;
+      void send(customSelected ? { kind: 'custom', text: custom } : { kind: 'option', selectedOption: Number(choice.slice('option:'.length)) });
+    }}
+    onKeyDown={event => {
+      if (event.key !== 'Enter' || event.nativeEvent.isComposing || !(event.target instanceof HTMLInputElement) || event.target.type !== 'radio') return;
+      event.preventDefault();
+      event.currentTarget.requestSubmit();
+    }}>
     <div id={`${id}-question`} className="pc-markdown pc-question-copy">
       <ReactMarkdown skipHtml disallowedElements={['img']} components={{ a: ({ children }) => <span>{children}</span> }}>{prompt}</ReactMarkdown>
     </div>
@@ -71,18 +87,17 @@ export function ConversationQuestion({ request, question, options, deadlineAt, o
       </label>)}
       {!checkModeQuestion && <div className="pc-question-answer-choice pc-question-custom-choice">
         <input id={`${id}-others`} type="radio" name={`${id}-answer`} value="custom" checked={customSelected} onChange={() => setChoice('custom')} />
-        <label className="pc-question-answer-title" htmlFor={`${id}-others`}>Others</label>
-        {customSelected && <textarea className="pc-question-custom-input" aria-label="Your preference" rows={1} maxLength={2000}
+        <label className="pc-question-answer-title" htmlFor={`${id}-others`}>Other option</label>
+        {customSelected && <input type="text" className="pc-question-custom-input" aria-label="Your preference" autoFocus maxLength={2000}
           value={custom} onChange={event => setCustom(event.target.value)} placeholder="Say Anything" />}
       </div>}
     </fieldset>
     <div className="pc-question-actions">
       {secondsRemaining !== undefined && <p className="pc-question-countdown" role="status">Automatic answer in <span>{secondsRemaining}</span> seconds</p>}
-      <button type="button" className="ck-button is-small is-primary" disabled={saving || !canSend}
-        onClick={() => void send(customSelected ? { kind: 'custom', text: custom } : { kind: 'option', selectedOption: Number(choice.slice('option:'.length)) })}>
+      <button type="submit" className="ck-button is-small is-primary" disabled={saving || !canSend}>
         {saving ? 'Sending…' : 'Send'}
       </button>
     </div>
     {error && <p role="alert">{error}</p>}
-  </section>;
+  </form>;
 }

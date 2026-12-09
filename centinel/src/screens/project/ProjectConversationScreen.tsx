@@ -33,6 +33,7 @@ import { BrowserWorkSection } from './CheckWorkActivity';
 import { ConversationMessage, copyConversationText, MessageTime } from './ConversationMessage';
 import { eligibleReplySource, type ProblemAttachment, readConversationDraft, rememberAcknowledgedRequest, replyExcerpt, conversationQuestionOptions, useConversationRequests, writeConversationDraft } from '../../check/conversation';
 import type { ConversationRequest } from '../../check/conversationTypes';
+import { dismissConversationQuestion, isConversationQuestionDismissed } from '../../check/conversationQuestionQueue';
 import { ConversationQuestion } from './ConversationQuestion';
 import { consumeConversationReturn } from '../../check/projectNavigation';
 import './ProjectConversation.css';
@@ -262,6 +263,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string>();
+  const [dismissedQuestionId, setDismissedQuestionId] = useState<string>();
   const [error, setError] = useState<string | null>(null);
   const quoteTurn = (turnId: string) => {
     setBase(null);
@@ -476,7 +478,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
 
   const runFullCheck = (message = '') => {
     if (!hasFolder) {
-      if (message) addNote(project.id, 'A full check needs the project folder on this computer.');
+      addNote(project.id, 'A full check needs the project folder on this computer.');
       return false;
     }
     startCheck({ projectId: project.id, documents: [], focus: message, mode: 'both', startupPermission: prefs.mode }, { api, projects: () => projects });
@@ -659,8 +661,12 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
   const startupSession = sessions.find(session => !!session.startupQuestion);
   const latestRequest = latestAction && 'request' in latestAction ? latestAction.request : undefined;
   const owner = sessionStorage.getItem('centinel:supabase-user-id');
+  const visibleQuestion = (request: ConversationRequest) => {
+    const id = request.pendingQuestionId ?? request.id;
+    return request.ownerId === owner && id !== dismissedQuestionId && !isConversationQuestionDismissed(request, id);
+  };
   const localPendingQuestion = conversationRequests.records.flatMap<PendingConversationQuestion>(request => {
-    if (request.ownerId !== owner) return [];
+    if (!visibleQuestion(request)) return [];
     const current = request.pendingQuestionId ? request.questions?.find(item => item.id === request.pendingQuestionId && !item.answer) : undefined;
     if (current) return [{ request, question: current, at: current.createdAt }];
     const legacyOptions = conversationQuestionOptions(request);
@@ -668,9 +674,36 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
       ? [{ request, options: legacyOptions, at: request.createdAt }]
       : [];
   }).sort((left, right) => left.at.localeCompare(right.at) || left.request.createdAt.localeCompare(right.request.createdAt))[0];
-  const pendingQuestion: PendingConversationQuestion | undefined = pendingQuestionRequest?.projectId === project.id
+  const pendingQuestion: PendingConversationQuestion | undefined = pendingQuestionRequest?.projectId === project.id && visibleQuestion(pendingQuestionRequest)
     ? { request: pendingQuestionRequest, question: pendingQuestionRequest.questions?.find(item => item.id === pendingQuestionRequest.pendingQuestionId && !item.answer), at: pendingQuestionRequest.createdAt }
     : questionQueueReady ? undefined : localPendingQuestion;
+  const skipQuestion = (pending: PendingConversationQuestion) => {
+    const request = pending.request;
+    const questionId = pending.question?.id ?? request.pendingQuestionId ?? request.id;
+    setDismissedQuestionId(questionId);
+    dismissConversationQuestion(request, questionId);
+    void (async () => {
+      let updated: ConversationRequest;
+      try {
+        updated = await api.skipConversationQuestion(project.id, request.id, questionId, request.revision);
+      } catch (error) {
+        if (!(error instanceof Error) || !('status' in error) || error.status !== 409) return;
+        const current = await api.conversationRequest(project.id, request.id);
+        if (current.ownerId !== owner || owner !== sessionStorage.getItem('centinel:supabase-user-id') || current.pendingQuestionId !== questionId) return;
+        updated = await api.skipConversationQuestion(project.id, request.id, questionId, current.revision);
+      }
+      if (updated.id === request.id && updated.projectId === project.id && updated.ownerId === owner
+        && owner === sessionStorage.getItem('centinel:supabase-user-id') && updated.pendingQuestionId !== questionId) {
+        rememberAcknowledgedRequest(project.id, updated);
+        onQuestionAnswered?.(updated);
+      }
+    })().catch(() => undefined);
+  };
+  const runFullCheckFromQuestion = async (pending: PendingConversationQuestion, focus: string) => {
+    if (!hasFolder) return;
+    skipQuestion(pending);
+    runFullCheck(focus);
+  };
   const latestActionWorking = !!latestAction && ('request' in latestAction
     ? ['accepted', 'planning', 'running'].includes(latestAction.request.state)
     : 'session' in latestAction ? isActive(latestAction.session)
@@ -710,8 +743,10 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
         inputRef, sending, send, runFullCheck, savedChecks, onFocus: () => setSideChoice({ scope: panelScope, open: false }), onSent: jumpToLatest,
         answeredMode: answeredMode?.projectId === project.id && answeredMode.ownerId === historyOwner ? answeredMode : undefined,
         stop: stoppable ? { busy: stopping, run: () => void stopWork() } : undefined,
+        skipQuestion: pendingQuestion ? () => skipQuestion(pendingQuestion) : undefined,
         question: pendingQuestion ? <ConversationQuestion key={pendingQuestion.request.pendingQuestionId ?? pendingQuestion.request.id} request={pendingQuestion.request} question={'question' in pendingQuestion ? pendingQuestion.question : undefined}
-          options={'options' in pendingQuestion ? pendingQuestion.options : undefined} deadlineAt={questionDeadlineAt} onAnswered={updated => {
+          options={'options' in pendingQuestion ? pendingQuestion.options : undefined} deadlineAt={questionDeadlineAt}
+          onFullCheck={hasFolder ? focus => runFullCheckFromQuestion(pendingQuestion, focus) : undefined} onAnswered={updated => {
             if (updated.resolvedCheckMode && updated.ownerId === historyOwner) {
               setAnsweredMode({ projectId: updated.projectId, ownerId: updated.ownerId, mode: updated.resolvedCheckMode });
             }
@@ -802,6 +837,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
                 <ProjectCheckCard check={item.check} onNavigate={onNavigate} onOpen={openCheck} showOutcome />
               </div>
               : 'request' in item ? <ConversationTurn key={item.key} anchorKey={item.key} request={item.request}
+                questionShown={pendingQuestion?.request.id === item.request.id && pendingQuestion.request.reply === item.request.reply}
                 artifacts={artifacts}
                 executionCard={item.executionCard && (renderProgress => <ProjectCheckCard check={item.executionCard!} onNavigate={onNavigate} onOpen={openCheck}
                   showOutcome={item.request.state === 'completed'} savedOutcome={item.request.executionReply} renderProgress={renderProgress}

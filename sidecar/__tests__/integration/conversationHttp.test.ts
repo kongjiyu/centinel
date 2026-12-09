@@ -105,6 +105,35 @@ it('pages owner history across timestamps shared by multiple turns', async () =>
   expect((await fetch(base + path + '?limit=51', auth)).status).toBe(400);
   expect((await fetch(base + path + '?before=' + foreign, auth)).status).toBe(404);
 });
+it('skips a saved question once, rejects late answers, and accepts the next message independently', async () => {
+  plan.mockResolvedValueOnce({ action: 'clarify', reply: 'Which page should I check?', questionOptions: ['Cart', 'Orders'], citations: [], scope: [] });
+  const path = '/projects/' + projectId + '/conversation-requests';
+  const id = randomUUID();
+  const input = { id, text: 'Check the page', mode: 'both', permission: 'auto', references: [] };
+  expect((await post(path, input)).status).toBe(202);
+  await vi.waitFor(() => expect(rows.get(id)?.pendingQuestionId).toBeTruthy());
+  const { pendingQuestionId: questionId, revision } = rows.get(id)!;
+  const operation = path + '/' + id + '/skip-question';
+  expect((await post(operation, { questionId, revision: revision - 1 })).status).toBe(409);
+  expect((await post(operation, { questionId, revision }, false)).status).toBe(401);
+  const skipped = await post(operation, { questionId, revision });
+  expect(skipped.status).toBe(200);
+  const saved: ConversationRequest = await skipped.json();
+  expect(saved.pendingQuestionId).toBeUndefined();
+  expect(saved.questions?.[0]).toMatchObject({ id: questionId, text: 'Which page should I check?', skippedAt: expect.any(String) });
+  expect(saved.questions?.[0].answer).toBeUndefined();
+  expect(await (await post(operation, { questionId, revision })).json()).toEqual(saved);
+  const queue = await fetch(base + '/conversation-questions?projectId=' + projectId, { headers: { Authorization: 'Bearer fixture' } });
+  expect(await queue.json()).toEqual([]);
+  expect((await post(path + '/' + id + '/answer', { revision, questionId, answer: { kind: 'option', selectedOption: 0 }, automatic: true })).status).toBe(409);
+  const next = { ...input, id: randomUUID(), text: 'Explain the saved evidence.' };
+  expect((await post(path, next)).status).toBe(202);
+  await vi.waitFor(() => expect(rows.get(next.id)).toMatchObject({ state: 'completed', action: 'explain' }));
+  expect(plan).toHaveBeenCalledTimes(2);
+  expect(plan.mock.calls[1][1]).toMatchObject({ input: { text: next.text } });
+  expect(plan.mock.calls[1][1].continuation).toBeUndefined();
+});
+
 it('lists only authorized pending questions and resumes a saved turn from a custom answer', async () => {
   plan.mockResolvedValueOnce({ action: 'clarify', reply: 'Which page should I check?', questionOptions: [], citations: [], scope: [] });
   const path = '/projects/' + projectId + '/conversation-requests';
@@ -235,15 +264,26 @@ it('records a safe reason when an explicit Review produces a plan with no eligib
   } finally { logger.mockRestore(); }
 });
 
-it.each(['Proceed with Code only first', 'Conduct a review'])('asks for scope directly for %s', async text => {
+it('asks for scope directly for an approval without an available plan', async () => {
   const path = '/projects/' + projectId + '/conversation-requests';
   const id = randomUUID();
-  expect((await post(path, { id, text, mode: 'code', permission: 'ask', references: [] })).status).toBe(202);
+  expect((await post(path, { id, text: 'Proceed with Code only first', mode: 'code', permission: 'ask', references: [] })).status).toBe(202);
   await vi.waitFor(() => expect(rows.get(id)).toMatchObject({ state: 'completed', action: 'clarify', reply: expect.stringMatching(/Which (?:repository )?folder/) }));
   expect(plan).not.toHaveBeenCalled();
   expect(resolveEvidence).not.toHaveBeenCalled();
   expect(rows.get(id)).not.toHaveProperty('reviewId');
   expect(rows.get(id)).not.toHaveProperty('autoTestId');
+});
+
+it('uses the agent’s scope decision for a free-form review request', async () => {
+  const path = '/projects/' + projectId + '/conversation-requests';
+  const id = randomUUID();
+  plan.mockResolvedValueOnce({ action: 'clarify', nextStep: 'code_scope', reply: 'Which files should I inspect?', citations: [], scope: [] });
+  expect((await post(path, { id, text: 'Could you look through the implementation for me?', mode: 'code', permission: 'ask', references: [] })).status).toBe(202);
+  await vi.waitFor(() => expect(rows.get(id)).toMatchObject({ state: 'completed', action: 'clarify',
+    reply: expect.stringContaining('repository folder or file'), questions: [{ purpose: 'code_scope' }] }));
+  expect(plan).toHaveBeenCalledOnce();
+  expect(rows.get(id)).not.toHaveProperty('reviewId');
 });
 
 it('saves only a valid revision-bound option without dispatching a check', async () => {

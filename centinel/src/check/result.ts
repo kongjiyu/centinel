@@ -287,14 +287,9 @@ export function buildCheckResult(input: {
   }
   if (codeState === 'cancelled') codeGaps.push('The code review was stopped.');
   if (codeState === 'paused') codeGaps.push('The code review is paused because the AI provider reached a limit. Resume it from Details.');
-  // Parts the review could not confirm ("Completed with gaps") are explained under How this was tested,
-  // not shown beside the problems (25 Nov 2026, user request). They still count as unchecked on the card.
-  const reviewLimits: string[] = [];
-  if (review) {
-    const gaps = reviewCoverageGaps(review);
-    for (const part of gaps?.parts ?? []) reviewLimits.push(`${unverifiedPartLocation(part)}: ${unverifiedPartReason(part)}`);
-    if (gaps && gaps.total > gaps.parts.length) reviewLimits.push(`${gaps.total - gaps.parts.length} more parts of the code could not be fully checked.`);
-  }
+  const reviewCoverage = review && reviewCoverageGaps(review);
+  const timeouts = reviewCoverage?.parts.filter(part => part.reason === 'model_timeout') ?? [];
+  const reviewLimits = timeouts.map(part => `${unverifiedPartLocation(part)}: ${unverifiedPartReason(part)}`);
   for (const gap of input.evidenceAssessment?.gaps ?? []) {
     if (gap.code === 'pdf_visual_content_unverified') codeGaps.push(gap.detail);
   }
@@ -346,7 +341,7 @@ export function buildCheckResult(input: {
   const total = proven.length + foundInCode.length;
   // Review limits alone are explained under How this was tested, not beside a part.
   const shownGaps = codeGaps.length + browserGaps.length + unitGaps.length + stuckTests.length > 0;
-  const LIMITS_ONLY = 'Part of the code review could not be confirmed. How this was tested, at the bottom, says which.';
+  const LIMITS_ONLY = 'The AI provider timed out during the code review. Details are below.';
   let verdict: string;
   let verdictDetail: string | null = null;
   if (check.phase === 'failed') {
@@ -363,9 +358,9 @@ export function buildCheckResult(input: {
   } else if (!total) {
     // A browser test that could not finish or was unclear is a gap too (6 Dec 2026, alpha: one stuck test still read "No problems found").
     const gaps = notChecked.length + stuckTests.length;
-    verdict = gaps ? 'The check finished with gaps.' : 'No problems found.';
+    verdict = gaps ? 'The check finished with gaps.' : reviewCoverage ? 'The check is complete.' : 'No problems found.';
     const parts = [codeState === 'done' ? 'the code' : null, browserState === 'done' ? plural(tests.length, 'browser test') : null].filter(Boolean);
-    verdictDetail = gaps ? (shownGaps ? 'Some parts were not checked. They are listed below.' : LIMITS_ONLY) : parts.length ? `Centinel checked ${parts.join(' and ')}.` : null;
+    verdictDetail = gaps ? (shownGaps ? 'Some parts were not checked. They are listed below.' : LIMITS_ONLY) : !reviewCoverage && parts.length ? `Centinel checked ${parts.join(' and ')}.` : null;
   } else if (proven.length) {
     verdict = `${plural(total, 'problem')} found. ${proven.length} proven in the browser.`;
   } else {
@@ -387,7 +382,7 @@ export function buildCheckResult(input: {
     codeGaps,
     browserGaps,
     notes: [
-      ...(reviewLimits.length ? ['The code review finished with gaps: some of what the AI proposed could not be confirmed against the exact source lines, so it is not listed as a problem.', ...reviewLimits] : []),
+      ...reviewLimits,
       ...(autoTest?.summary?.limitations ?? []),
       ...explorationNotes,
       ...(() => {

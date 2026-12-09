@@ -117,8 +117,6 @@ function CodeWorkActivity({ data }: { data: CheckData }) {
       case 'review_assessment_batch_started': return typeof event.detail?.worker === 'number' ? []
         : [<>Started reviewing {phase ?? 'a source batch'}{number && ` · batch ${number}`}{file && <> · <code>{file}</code></>}</>];
       case 'review_analysis_batch_saved': return [batch ? <>Finished reviewing batch <code>{batch}</code></> : 'Finished reviewing a batch'];
-      case 'review_analysis_batch_unverified':
-      case 'review_batch_needs_verification': return [batch ? <>Recorded a coverage gap in batch <code>{batch}</code></> : 'Recorded a coverage gap'];
       case 'review_batch_cache_reused': return [batch ? <>Referenced the previously validated batch <code>{batch}</code></> : 'Referenced a previously validated batch'];
       default: return [];
     }

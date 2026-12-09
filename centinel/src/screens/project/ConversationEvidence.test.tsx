@@ -100,12 +100,14 @@ it('reuses the original standalone Problem renderer for a historical code occurr
   expect(api.getReviewArtifactContent).not.toHaveBeenCalled();
   const toggle = within(problem).getByText('Old source problem');
   await userEvent.click(toggle);
-  expect(await within(problem).findByText('Highlighted: where the problem is')).toBeVisible();
+  expect(await within(problem).findByText('src/orders/handler.ts')).toBeVisible();
+  expect(within(problem).queryByText(/^Highlighted:/)).not.toBeInTheDocument();
   expect(within(problem).getByText('Issue overview.')).toBeInTheDocument();
   expect(within(problem).getByText('What to do.')).toBeInTheDocument();
   expect(within(problem).getByText('Saved status: Open')).toBeInTheDocument();
   expect(within(problem).getByText('Current status: Resolved')).toBeInTheDocument();
-  expect(await within(problem).findByRole('region', { name: 'Saved source from src/orders/handler.ts' })).toHaveTextContent('const owner = order.ownerId;');
+  const source = await within(problem).findByRole('region', { name: 'Saved source from src/orders/handler.ts' });
+  expect(within(source).getByText('const owner = order.ownerId;', { selector: '.is-highlighted' })).toBeVisible();
   await userEvent.click(toggle);
   expect(problem).not.toHaveAttribute('open');
   expect(within(problem).getByText('Issue overview.')).not.toBeVisible();

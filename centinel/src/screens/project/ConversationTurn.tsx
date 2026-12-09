@@ -84,9 +84,10 @@ function messageAttachments(request: ConversationRequest, explanation: SavedConv
   return [...attachments];
 }
 
-export function ConversationTurn({ request, onQuote, replySourceExcerpt, onOpenProblem, onOpenActivity, activityCheckName, executionCard, anchorKey, artifacts = [] }: {
+export function ConversationTurn({ request, onQuote, replySourceExcerpt, onOpenProblem, onOpenActivity, activityCheckName, executionCard, anchorKey, questionShown, artifacts = [] }: {
   request: ConversationRequest;
   anchorKey?: string;
+  questionShown?: boolean;
   onQuote?: () => void;
   replySourceExcerpt?: string;
   onOpenProblem?: (evidenceId: string, browserRunId?: string) => void;
@@ -193,7 +194,7 @@ export function ConversationTurn({ request, onQuote, replySourceExcerpt, onOpenP
     answer: { text: selected, answeredAt: request.updatedAt, automatic: false },
   }];
   const failure = conversationFailureDetails(request);
-  const showReply = !failure && !!request.reply && !answers.some(item => item.question === request.reply) && (!executionCard || request.state === 'awaiting_permission')
+  const showReply = !questionShown && !failure && !!request.reply && !answers.some(item => item.question === request.reply) && (!executionCard || request.state === 'awaiting_permission')
     && (request.replyOrigin !== 'saved_evidence' || !explanation?.sections.length
       || (request.replyFormat === 'markdown' && !request.answerUnavailable));
   const continueReview = async () => {

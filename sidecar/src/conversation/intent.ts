@@ -2,7 +2,6 @@ import type { ConversationRequest } from './types.js';
 
 const reviewVerb = '(?:conduct|start|run|perform|proceed(?:\\s+with)?)';
 const namedReview = new RegExp(`^(?:(?:please|can you|could you|would you)\\s+)*(?:${reviewVerb}\\s+(?:(?:a|the)\\s+)?(?:(?:code|static)\\s+)?review\\s+(?:on|of|for)\\s+|review\\s+)(?:the\\s+)?[\x60"']?([\\w./-]+)[\x60"']?(?:\\s+module)?[.!]?$`, 'i');
-const unscopedReview = new RegExp(`^(?:(?:please|can you|could you|would you)\\s+)*${reviewVerb}\\s+(?:(?:a|the)\\s+)?(?:(?:code|static)\\s+)?review(?:\\s+check)?[.!]?$`, 'i');
 
 export function namedReviewScope(text: string) {
   const request = text.trim()
@@ -14,6 +13,7 @@ export function namedReviewScope(text: string) {
 }
 
 export function namedReviewCheckMode(text: string, mode: ConversationRequest['input']['mode'], permission: ConversationRequest['input']['permission']) {
+  if (requestsExplicitCodeCheck(text) || requestsCodeReviewWithoutBrowser(text)) return 'code';
   if (!namedReviewScope(text)) return undefined;
   if (/\bin\s+code\s+and\s+browser[.!?]?$/i.test(text.trim())) return 'both';
   if (/\b(?:code|static) review\b/i.test(text)) return 'code';
@@ -21,13 +21,20 @@ export function namedReviewCheckMode(text: string, mode: ConversationRequest['in
   return mode === 'both' ? 'both' : 'code';
 }
 
+export function requestsExplicitCodeCheck(text: string) {
+  const request = text.trim();
+  return !/\bin\s+code\s+and\s+browser[.!?]?$/i.test(request)
+    && /^(?:(?:please|can you|could you|would you)\s+)*(?:run|start|conduct|perform|rerun|re-run)\s+(?:(?:a|the|this)\s+)?(?:code|static)\s+(?:check|review|verification)(?=\s|[.!?]|$)/i.test(request);
+}
+
+export function requestsCodeReviewWithoutBrowser(text: string) {
+  return /\b(?:conduct|do|perform|run|start)\s+(?:a\s+)?(?:(?:code|static)\s+)?review\b/i.test(text)
+    && /\b(?:(?:no need(?: for)?|skip)\s+(?:a\s+|the\s+)?browser(?:\s+(?:check|test|verification))?|code(?:\s+review)?\s+only)[.!]?$/i.test(text.trim());
+}
+
 export function isCheckModeQuestion(question: string, options: readonly string[]) {
   return /^Which Check mode should I use[?]$/i.test(question.trim())
     && options.length === 2 && /^code$/i.test(options[0].trim()) && /^code and browser$/i.test(options[1].trim());
-}
-
-export function asksForUnscopedReview(text: string) {
-  return unscopedReview.test(text.trim());
 }
 
 export function asksForProjectStatus(text: string) {
@@ -48,12 +55,13 @@ export function asksForProjectCoverage(text: string) {
     && /\b(?:unchecked|coverage|(?:haven['’]?t|hasn['’]?t|weren['’]?t|not|never)\s+(?:(?:been|we|i|you)\s+){0,2}(?:check\w*|test\w*|cover\w*|verif\w*))\b/i.test(question);
 }
 
-export function requestsFullCheck(text: string) {
-  return /^(?:(?:please|can you|could you|would you)\s+)*(?:run|start|conduct)\s+(?:(?:a|the)\s+full\s+check|both(?:\s+checks)?|code\s+(?:and|\+)\s+browser(?:\s+checks?)?)[.!?]?$/i.test(text.trim());
+export function fullCheckFocus(text: string) {
+  const match = /^(?:(?:please|can you|could you|would you)\s+)*(?:run|start|conduct)\s+(?:(?:a|the)\s+full\s+check|both(?:\s+checks)?|code\s+(?:and|\+)\s+browser(?:\s+checks?)?)(?:\s+(?:for|focused on)\s+([^\r\n]+?))?[.!?]?$/i.exec(text.trim());
+  return match ? (match[1]?.trim() ?? '') : undefined;
 }
 
-export function asksForUnscopedBrowserCheck(text: string) {
-  return /^(?:(?:please|can you|could you|would you)\s+)*(?:run|start|conduct)\s+(?:(?:a|the)\s+)?browser\s+(?:check|test)[.!?]?$/i.test(text.trim());
+export function requestsFullCheck(text: string) {
+  return fullCheckFocus(text) !== undefined;
 }
 
 export function conversationApproval(text: string): 'any' | 'code' | null {
@@ -63,6 +71,7 @@ export function conversationApproval(text: string): 'any' | 'code' | null {
 export function conversationQuestionOptions(request: Pick<ConversationRequest, 'action' | 'reply' | 'questionOptions' | 'reviewContinuation' | 'questions' | 'pendingQuestionId'>) {
   const pending = request.pendingQuestionId && request.questions?.find(question => question.id === request.pendingQuestionId && !question.answer);
   if (pending) return pending.options;
+  if (request.questions?.at(-1)?.skippedAt) return [];
   if (request.reviewContinuation) return request.questionOptions ?? [];
   if (!request.reply) return [];
   if (request.action === 'clarify' && request.questionOptions?.length) return request.questionOptions;

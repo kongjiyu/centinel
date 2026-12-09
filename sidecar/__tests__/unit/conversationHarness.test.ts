@@ -54,6 +54,133 @@ async function waitFor(store: MemoryStore, id: string, state: ConversationReques
 }
 
 describe('conversation request harness', () => {
+  it('suggests a previously supplied path after unrelated turns and waits for a fresh confirmation', async () => {
+    const { input, runtime, deps, store } = fixture();
+    const oldId = randomUUID();
+    const old: ConversationRequest = { id: oldId, projectId: 'project', ownerId: 'owner', revision: 3,
+      policyVersion: 'fixture', inputHash: 'fixture', events: [], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+      state: 'completed', action: 'code', scope: ['old-version'],
+      input: { ...input, id: oldId, text: 'Inspect ordering checkout behavior' }, reply: 'The checkout implementation has a saved review.',
+      continuation: { answer: 'Review src/checkout', answerKind: 'custom', automatic: false, text: '', questionId: 'old', question: 'Which path?' } };
+    await store.create(old);
+    for (let index = 2; index < 10; index++) {
+      const createdAt = `2026-01-0${index}T00:00:00Z`;
+      await store.create({ ...old, id: randomUUID(), createdAt, updatedAt: createdAt, action: 'explain',
+        input: { ...input, text: 'Discuss the catalogue images' }, continuation: undefined, reply: 'Saved catalogue notes.' });
+    }
+    const foreign = { ...old, id: randomUUID(), ownerId: 'other-owner', continuation: { ...old.continuation!, answer: 'Review private/checkout' } };
+    deps.store.findEarlierCompleted = vi.fn().mockResolvedValue([foreign, old]);
+    vi.mocked(deps.resolve).mockResolvedValue([{ id: 'project:project', hash: 'inventory', text: '{"name":"Sample Shop"}' }]);
+    vi.mocked(deps.plan).mockResolvedValueOnce({ action: 'clarify', nextStep: 'code_scope', reply: 'Which code should I inspect?', citations: [], scope: [] });
+    await runtime.accept('project', { ...input, text: 'Could you inspect how ordering checkout works?', mode: 'browser' }, deps);
+    const saved = await waitFor(store, input.id, 'completed');
+    expect(saved.reply).toContain('Review src/checkout');
+    expect(saved.reply).not.toContain('private/checkout');
+    expect(deps.store.findEarlierCompleted).toHaveBeenCalledWith('project', 'owner', expect.any(String), expect.arrayContaining(['ordering', 'checkout']));
+    expect(vi.mocked(deps.plan).mock.calls[0][3].map(item => item.id)).toContain('conversation:' + oldId);
+    expect(saved.questions?.[0].purpose).toBe('code_scope');
+    expect(saved.scope).toEqual([]);
+    expect(deps.execute).not.toHaveBeenCalled();
+
+    vi.mocked(deps.resolve).mockResolvedValueOnce([
+      { id: 'module:project', hash: 'current-module', text: '{"roots":["src/checkout"],"rootCount":1,"count":1}' },
+      { id: 'module-source:current-source', hash: 'current', text: '{"path":"src/checkout/cart.ts"}', artifactId: 'current-source', versionId: 'current-version' },
+    ]);
+    await runtime.answerQuestion(saved, { revision: saved.revision, questionId: saved.pendingQuestionId!,
+      answer: { kind: 'custom', text: 'src/checkout' } }, deps, true);
+    const waiting = await waitFor(store, input.id, 'awaiting_permission');
+    expect(waiting).toMatchObject({ action: 'code', scope: ['current-source'], resolvedCheckMode: 'code' });
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+
+  it('lets the agent resolve an ordinary follow-up against the latest saved answer', async () => {
+    const { input, runtime, deps, store } = fixture();
+    const id = randomUUID();
+    await store.create({ id, projectId: 'project', ownerId: 'owner', revision: 0, policyVersion: 'fixture', inputHash: 'fixture',
+      createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', events: [],
+      input: { ...input, id, text: 'Explain the cart limit' }, state: 'completed', action: 'explain', reply: 'The cart holds up to five items.' });
+    vi.mocked(deps.plan).mockResolvedValue({ action: 'explain', reply: 'It means you can add five items.',
+      citations: ['conversation:' + id], claims: [{ citation: 'conversation:' + id, excerpt: 'up to five items' }], scope: [] });
+    await runtime.accept('project', { ...input, text: 'What does that mean?' }, deps);
+    expect(await waitFor(store, input.id, 'completed')).toMatchObject({ action: 'explain', citations: ['conversation:' + id] });
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+  it('keeps the checkout request in Code and uses the manually supplied folder without more planning', async () => {
+    const { input, runtime, deps, store } = fixture();
+    const inventory = { id: 'project:project', hash: 'inventory', text: '{"name":"Sample Shop"}' };
+    const scope = { id: 'module:project', hash: 'module', text: '{"roots":["src/checkout"],"rootCount":1,"count":1}' };
+    const source = { id: 'module-source:source-1', hash: 'source', artifactId: 'source-1', versionId: 'v1', text: '{"path":"src/checkout/index.ts"}' };
+    vi.mocked(deps.resolve).mockResolvedValueOnce([inventory]).mockResolvedValueOnce([scope, source]);
+    vi.mocked(deps.plan).mockResolvedValueOnce({ action: 'clarify', nextStep: 'code_scope',
+      reply: 'Which part of the checkout implementation should I inspect?', citations: [], scope: [] });
+    await runtime.accept('project', { ...input, mode: 'browser', permission: 'ask',
+      text: 'run a code check on ordering checkout flow' }, deps);
+    const saved = await waitFor(store, input.id, 'completed');
+    expect(saved).toMatchObject({ resolvedCheckMode: 'code', action: 'clarify', replyFormat: 'markdown',
+      questions: [{ options: [], purpose: 'code_scope' }] });
+    expect(deps.plan).toHaveBeenCalledOnce();
+
+    const outdated = structuredClone(saved);
+    outdated.questions![0].options = ['Browse cart to checkout completion', 'Browse the sign-in page'];
+    await expect(runtime.answerQuestion(outdated, { revision: saved.revision, questionId: saved.pendingQuestionId!,
+      answer: { kind: 'option', selectedOption: 0 }, automatic: true }, deps)).rejects.toThrow();
+
+    await runtime.answerQuestion(saved, { revision: saved.revision, questionId: saved.pendingQuestionId!,
+      answer: { kind: 'custom', text: 'Review src/checkout' } }, deps);
+    const review = await waitFor(store, input.id, 'awaiting_permission');
+    expect(review).toMatchObject({ resolvedCheckMode: 'code', action: 'code', scope: ['source-1'] });
+    expect(review.pendingQuestionId).toBeUndefined();
+    expect(deps.resolve).toHaveBeenLastCalledWith('project', [], expect.any(AbortSignal), 'Review src/checkout');
+    expect(deps.plan).toHaveBeenCalledOnce();
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+  it('honors an explicit Browser exclusion even when the composer was in Browser mode', async () => {
+    const { deps, input, runtime, store } = fixture();
+    vi.mocked(deps.plan).mockResolvedValueOnce({ action: 'browser', executionIntent: 'current_request',
+      reply: 'I will check the order page.', citations: [], scope: [] });
+    await runtime.accept('project', { ...input, mode: 'browser',
+      text: 'order page conduct review will do no need browser check' }, deps);
+    const saved = await waitFor(store, input.id, 'completed');
+    expect(saved).toMatchObject({ resolvedCheckMode: 'code', action: 'clarify', reply: expect.stringContaining('folder or file') });
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+  it('saves the agent’s contextual choices after a verification mode conflict', async () => {
+    const { deps, input, runtime, store } = fixture();
+    const options = ['Explain the sign-in error', 'Suggest safer error handling', 'Plan a signed-out Browser check'];
+    vi.mocked(deps.plan).mockResolvedValueOnce({ action: 'code', executionIntent: 'current_request',
+      reply: 'Review the sign-in code.', citations: ['finding:f1'], scope: ['source-1'],
+      claims: [{ citation: 'finding:f1', excerpt: 'Expected the generic sign-in error.' }] })
+      .mockResolvedValueOnce({ action: 'clarify', reply: 'What should I do about the sign-in issue?',
+        citations: [], scope: [], questionOptions: [...options, 'Other option'] });
+    await runtime.accept('project', { ...input, text: 'Run a browser check for this sign-in issue.',
+      references: [{ reviewId: 'r1', findingId: 'f1' }] }, deps);
+    const saved = await waitFor(store, input.id, 'completed');
+    expect(vi.mocked(deps.plan).mock.calls[1][4]).toBe('browser');
+    const prompt = conversationModelRequest(saved, evidence, [], { clarifyMode: 'browser' });
+    expect(prompt.outputSchema.properties.action.enum).toEqual(['clarify']);
+    expect(prompt.systemPrompt).toContain('requested Browser verification');
+    expect(saved).toMatchObject({ action: 'clarify', questionOptions: options,
+      questions: [{ id: saved.pendingQuestionId, options }] });
+    await runtime.answerQuestion(saved, { revision: saved.revision, questionId: saved.pendingQuestionId!,
+      answer: { kind: 'option', selectedOption: 0 } }, deps);
+    expect(await waitFor(store, input.id, 'completed')).toMatchObject({ action: 'explain',
+      questions: [{ answer: { kind: 'option', text: options[0] } }] });
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+
+  it('keeps a mode-conflict repair from dispatching a run even if the agent proposes one', async () => {
+    const { deps, input, runtime, store } = fixture();
+    vi.mocked(deps.plan).mockResolvedValue({ action: 'code', executionIntent: 'current_request',
+      reply: 'Review the sign-in code.', citations: ['finding:f1'], scope: ['source-1'],
+      claims: [{ citation: 'finding:f1', excerpt: 'Expected the generic sign-in error.' }] });
+    await runtime.accept('project', { ...input, text: 'Run a browser check for this sign-in issue.',
+      references: [{ reviewId: 'r1', findingId: 'f1' }] }, deps);
+    expect(await waitFor(store, input.id, 'completed')).toMatchObject({ action: 'clarify',
+      scope: [], questions: [{ options: [] }] });
+    expect(deps.plan).toHaveBeenCalledTimes(2);
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+
   it('uses the exact user-supplied Browser assertion after a clarification when the project inventory is the only current evidence', async () => {
     const { deps, input, runtime, store } = fixture();
     vi.mocked(deps.resolve).mockResolvedValue([{ id: 'project:project', text: '{"name":"Sample Shop"}', hash: 'project' }]);
@@ -84,7 +211,79 @@ describe('conversation request harness', () => {
       citations: [], claims: [], scope: [] });
     await runtime.accept('project', { ...input, text: 'Test that clicking Records opens the records page, and that clicking Login opens the sign-in dialog.', mode: 'browser' }, deps);
     const saved = await waitFor(store, input.id, 'completed');
-    expect(saved).toMatchObject({ action: 'clarify', reply: expect.stringContaining('Run a full check') });
+    expect(saved).toMatchObject({ action: 'explain', reply: expect.stringContaining('Run a full check') });
+    expect(saved.pendingQuestionId).toBeUndefined();
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+  it('ends an end-to-end Browser clarification and gives an actionable full-check command', async () => {
+    const { deps, input, runtime, store } = fixture();
+    vi.mocked(deps.resolve).mockResolvedValue([{ id: 'project:project', text: '{"name":"Sample Shop"}', hash: 'project' }]);
+    vi.mocked(deps.plan).mockResolvedValueOnce({ action: 'clarify', reply: 'Which page and exact text should I verify?', citations: [], scope: [] })
+      .mockResolvedValue({ action: 'clarify', nextStep: 'full_check', reply: 'This needs a full check.', citations: [], scope: [] });
+    await runtime.accept('project', { ...input, text: 'Run a browser check', mode: 'browser' }, deps);
+    const question = await waitFor(store, input.id, 'completed');
+    expect(question.reply).toContain('exact text');
+    await runtime.answerQuestion(question, { revision: question.revision, questionId: question.pendingQuestionId!,
+      answer: { kind: 'custom', text: 'Product catalog and cart flow' } }, deps);
+    const saved = await waitFor(store, input.id, 'completed');
+    expect(saved).toMatchObject({ action: 'explain', reply: expect.stringContaining('Run a full check for the checkout flow') });
+    expect(saved.pendingQuestionId).toBeUndefined();
+
+    const next = { ...input, id: randomUUID(), text: 'take it all the way to the receipt', mode: 'browser' as const };
+    await runtime.accept('project', next, deps);
+    expect(await waitFor(store, next.id, 'completed')).toMatchObject({ action: 'explain', reply: saved.reply });
+    expect(store.records.get(next.id)?.pendingQuestionId).toBeUndefined();
+    expect(deps.plan).toHaveBeenCalledTimes(3);
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+
+  it('ends a Browser clarification when a page-only answer still leaves the expected result unknown', async () => {
+    const { deps, input, runtime, store } = fixture();
+    const projectEvidence = { id: 'project:project', text: '{"name":"Sample Shop"}', hash: 'project' };
+    vi.mocked(deps.resolve).mockResolvedValue([projectEvidence]);
+    vi.mocked(deps.plan).mockResolvedValueOnce({ action: 'clarify', reply: 'Which page and expected result?', citations: [], scope: [] })
+      .mockResolvedValueOnce({ action: 'browser', executionIntent: 'custom_answer', reply: 'I will check the Order Page.',
+        citations: [projectEvidence.id], claims: [{ citation: projectEvidence.id, excerpt: 'Sample Shop' }], scope: [] });
+    await runtime.accept('project', { ...input, text: 'Check the orders page.', mode: 'browser' }, deps);
+    const question = await waitFor(store, input.id, 'completed');
+    await runtime.answerQuestion(question, { revision: question.revision, questionId: question.pendingQuestionId!,
+      answer: { kind: 'custom', text: 'Order Page' } }, deps);
+    const saved = await waitFor(store, input.id, 'completed');
+    expect(saved).toMatchObject({ action: 'explain', reply: expect.stringContaining('exact text it should show'),
+      questions: [{ answer: { text: 'Order Page' } }] });
+    expect(saved.questions).toHaveLength(1);
+    expect(saved.pendingQuestionId).toBeUndefined();
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+  it('uses the agent interpretation of a flow option without turning it into an execution request', async () => {
+    const { deps, input, runtime, store } = fixture();
+    vi.mocked(deps.resolve).mockResolvedValue([{ id: 'project:project', text: '{"name":"Sample Shop"}', hash: 'project' }]);
+    vi.mocked(deps.plan).mockResolvedValueOnce({ action: 'clarify', reply: 'What should the Browser check verify?',
+      citations: [], scope: [], questionOptions: ['Product catalog and cart flow', 'Sign-in error'] })
+      .mockResolvedValueOnce({ action: 'clarify', nextStep: 'full_check', reply: 'This needs a full check.', citations: [], scope: [] });
+    await runtime.accept('project', { ...input, text: 'Can you verify this in Browser?', mode: 'browser' }, deps);
+    const question = await waitFor(store, input.id, 'completed');
+    await runtime.answerQuestion(question, { revision: question.revision, questionId: question.pendingQuestionId!,
+      answer: { kind: 'option', selectedOption: 0 } }, deps);
+    const saved = await waitFor(store, input.id, 'completed');
+    expect(saved).toMatchObject({ action: 'explain', reply: expect.stringContaining('Run a full check') });
+    expect(saved.pendingQuestionId).toBeUndefined();
+    expect(deps.plan).toHaveBeenCalledTimes(2);
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+  it('stops reopening clarification cards when the agent keeps asking for more details', async () => {
+    const { deps, input, runtime, store } = fixture();
+    vi.mocked(deps.plan).mockResolvedValue({ action: 'clarify', reply: 'What should the page show?', citations: [], scope: [] });
+    await runtime.accept('project', { ...input, text: 'Check the orders page.', mode: 'browser' }, deps);
+    for (const text of ['Order Page', 'Order confirmation']) {
+      const question = await waitFor(store, input.id, 'completed');
+      await runtime.answerQuestion(question, { revision: question.revision, questionId: question.pendingQuestionId!,
+        answer: { kind: 'custom', text } }, deps);
+    }
+    const finished = await waitFor(store, input.id, 'completed');
+    expect(finished.action).toBe('explain');
+    expect(finished.pendingQuestionId).toBeUndefined();
+    expect(finished.questions).toHaveLength(2);
     expect(deps.execute).not.toHaveBeenCalled();
   });
   it('still rejects an unmatched quote on the project record when other evidence was attached', async () => {
@@ -366,9 +565,11 @@ describe('conversation request harness', () => {
 
   it('asks for observable behavior when a Browser request supplies no scope or assertion', async () => {
     const { input, runtime, deps, store } = fixture();
+    vi.mocked(deps.plan).mockResolvedValueOnce({ action: 'clarify', reply: 'Which page and what exact text should it show?',
+      citations: [], scope: [] });
     await runtime.accept('project', { ...input, mode: 'browser', text: 'Run a Browser check.' }, deps);
-    expect(await waitFor(store, input.id, 'completed')).toMatchObject({ action: 'clarify', reply: expect.stringContaining('what should the page show') });
-    expect(deps.plan).not.toHaveBeenCalled();
+    expect(await waitFor(store, input.id, 'completed')).toMatchObject({ action: 'clarify', reply: expect.stringContaining('what exact text should it show') });
+    expect(deps.plan).toHaveBeenCalledOnce();
     expect(deps.execute).not.toHaveBeenCalled();
   });
 
@@ -402,7 +603,7 @@ describe('conversation request harness', () => {
     deps.store.findEarlierCompleted = vi.fn().mockResolvedValue([old]);
     vi.mocked(deps.plan).mockResolvedValue({ action: 'explain', reply: 'Use the copper fixture.', citations: ['conversation:' + oldId],
       claims: [{ citation: 'conversation:' + oldId, excerpt: 'Use the copper fixture.' }], scope: [] });
-    await runtime.accept('project', { ...input, text: 'What did you say earlier about the copper fixture?' }, deps);
+    await runtime.accept('project', { ...input, text: 'How does the copper fixture work?' }, deps);
     expect(await waitFor(store, input.id, 'completed')).toMatchObject({ citations: ['conversation:' + oldId], scope: [] });
     const recalled = vi.mocked(deps.plan).mock.calls[0][3].find(item => item.id === 'conversation:' + oldId)!;
     expect(JSON.parse(recalled.text)).toMatchObject({ excerptsOnly: true, checks: [{ focus: 'Check the catalogue' }] });
@@ -450,7 +651,8 @@ describe('conversation request harness', () => {
   it('resumes a Browser-only question with a manually supplied visible-text criterion and no attachment', async () => {
     const { input, runtime, deps, store } = fixture();
     vi.mocked(deps.resolve).mockResolvedValue([{ id: 'project:project', text: '{"name":"Sample Shop"}', hash: 'project' }]);
-    vi.mocked(deps.plan).mockResolvedValue({ executionIntent: 'custom_answer', action: 'browser', reply: 'Check the catalogue.', citations: ['project:project'],
+    vi.mocked(deps.plan).mockResolvedValueOnce({ action: 'clarify', reply: 'Which page and text?', citations: [], scope: [] })
+      .mockResolvedValueOnce({ executionIntent: 'custom_answer', action: 'browser', reply: 'Check the catalogue.', citations: ['project:project'],
       claims: [{ citation: 'project:project', excerpt: 'Sample Shop' }], scope: [] });
     await runtime.accept('project', { ...input, mode: 'browser', text: 'Run a browser check', references: [] }, deps);
     const question = await waitFor(store, input.id, 'completed');
@@ -458,7 +660,7 @@ describe('conversation request harness', () => {
       answer: { kind: 'custom', text: 'Test the signed-out catalog and verify it shows "Ceramic Mug".' } }, deps);
     const finished = await waitFor(store, input.id, 'completed');
     expect(finished).toMatchObject({ action: 'browser', continuation: { answerKind: 'custom' }, questions: [{ answer: { kind: 'custom' } }] });
-    expect(deps.plan).toHaveBeenCalledOnce();
+    expect(deps.plan).toHaveBeenCalledTimes(2);
     expect(deps.execute).toHaveBeenCalledOnce();
   });
 
@@ -868,10 +1070,11 @@ describe('conversation request harness', () => {
 
   it.each(['What does that mean?', 'Which one failed?', 'Can you explain it?'])('clarifies an unattached ambiguous %s', async text => {
     const { runtime, deps, store, input } = fixture();
+    vi.mocked(deps.plan).mockResolvedValueOnce({ action: 'clarify', reply: 'Which saved result do you mean? Use Reply to if you remember the message.',
+      citations: [], scope: [] });
     await runtime.accept('project', { ...input, text }, deps);
     expect(await waitFor(store, input.id, 'completed')).toMatchObject({ action: 'clarify', citations: [], reply: expect.stringContaining('Reply to') });
-    expect(deps.resolve).not.toHaveBeenCalled();
-    expect(deps.plan).not.toHaveBeenCalled();
+    expect(deps.plan).toHaveBeenCalledWith(expect.anything(), evidence, expect.any(AbortSignal), []);
     expect(deps.execute).not.toHaveBeenCalled();
     await runtime.close();
   });

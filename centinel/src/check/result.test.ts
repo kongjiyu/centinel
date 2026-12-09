@@ -174,6 +174,17 @@ describe('check result', () => {
     expect(result.verdictDetail).toBe('No readable files were found.');
   });
 
+  it.each([false, true])('keeps verification gaps out of the result when findings are present: %s', withFinding => {
+    const progressJson = JSON.stringify({ coverage: 'partial', unverifiedParts: [
+      { reason: 'semantic_support', files: ['orders.js'], features: [] },
+      { reason: 'uncertain_citation', files: ['index.js'], features: [] },
+    ] });
+    const result = buildCheckResult({ check: check({ mode: 'code', autoTestId: undefined }),
+      review: review({ progressJson }), findings: withFinding ? [finding()] : [], autoTest: null, requirements: [] });
+    expect(result).toMatchObject({ codeState: 'done', finished: true, notChecked: [], notes: [], verdictDetail: null });
+    expect(result.verdict).toBe(withFinding ? '1 problem found in the code.' : 'The check is complete.');
+  });
+
   it('marks parts that were not requested', () => {
     const result = buildCheckResult({ check: check({ mode: 'code', autoTestId: undefined }), review: review(), findings: [], autoTest: null, requirements: [] });
     expect(result.browserState).toBe('not_requested');

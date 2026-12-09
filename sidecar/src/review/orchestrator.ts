@@ -710,7 +710,6 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
     let inspectedReferences: ReturnType<typeof inspectedAssessmentReferences> = [];
     const supportExcludedArtifactIds = new Set<string>();
     let deferredEvidenceBatches = 0;
-    let firstDeferredEvidenceError: InvalidModelAssessmentError | undefined;
     let hasStructuredAssessment = false;
     let timedOutBatches = 0;
     let firstTimeoutError: ModelProviderError | undefined;
@@ -2087,10 +2086,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
                 timedOutBatches++;
                 firstTimeoutError ??= timeoutError;
               }
-              if (deferredError) {
-                deferredEvidenceBatches++;
-                firstDeferredEvidenceError ??= deferredError;
-              }
+              if (deferredError) deferredEvidenceBatches++;
               if (outcome === 'verified' || outcome === 'unverified' && !timeoutError && !deferredError) validatedBatchCount++;
               if (outcome !== 'interrupted') assessedBatches.add(batch.id);
               if (batchScopeSummary && reviewedScopes.size < 3) reviewedScopes.add(batchScopeSummary);
@@ -2127,17 +2123,10 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
         }
         await this.audit({ reviewId: review.id, projectId: review.projectId, event: 'review_source_batches_finished', stage: 'model_analysis',
           detail: { plannedBatches: batches.length, batchesNeedingVerification: deferredEvidenceBatches, uncertainCitations: uncertainCitationCount, timedOutBatches } });
-        const partlyVerified = Boolean(firstDeferredEvidenceError || uncertainCitationCount || timedOutBatches);
-        const responseGapsOnly = unverifiedParts.length > 0 && unverifiedParts.every(part =>
-          part.reason === 'response_shape' || part.reason === 'domain_coverage');
-        // Exhausted format repairs and structured assessments with incomplete
-        // verification both retain coverage gaps without granting clean proof.
-        if (partlyVerified && !responseGapsOnly && !hasStructuredAssessment
-          && !model.some(finding => !needsCitationVerification(finding))) {
-          if (firstDeferredEvidenceError) throw firstDeferredEvidenceError;
-          if (firstTimeoutError) throw firstTimeoutError;
-          throw new InvalidModelAssessmentError('semantic_support', uncertainCitationCount);
-        }
+        const partlyVerified = Boolean(deferredEvidenceBatches || uncertainCitationCount || timedOutBatches);
+        // Verification gaps can finish with partial evidence even when no
+        // proposed finding is supported. Operational failures still surface.
+        if (firstTimeoutError && !hasStructuredAssessment && !model.some(finding => !needsCitationVerification(finding))) throw firstTimeoutError;
         if (evidenceArtifacts.some(item => typeof item.content !== 'string' || item.state && item.state !== 'available')) throw new InvalidModelAssessmentError('source_evidence');
         if ((analysisMap.coverage.executableArtifacts ?? analysisMap.coverage.parsedArtifacts) > 0 && analysisMap.status !== 'assessed' && !partlyVerified
           || analysisMap.coverage.featureInventoryTruncated || analysisMap.coverage.selectedModuleGraphTruncated

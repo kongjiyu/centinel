@@ -883,7 +883,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
       };
       const autoTestStore = new SupabaseAutoTestStore(dynamicClient, ownerId);
       const permissionMatch = /^\/projects\/([a-f0-9-]+)\/conversation-permission$/.exec(url);
-      const conversationMatch = permissionMatch ?? /^\/projects\/([a-f0-9-]+)\/conversation-requests(?:\/([a-f0-9-]{36}))?(?:\/(confirm|cancel|evidence|answer))?$/.exec(url);
+      const conversationMatch = permissionMatch ?? /^\/projects\/([a-f0-9-]+)\/conversation-requests(?:\/([a-f0-9-]{36}))?(?:\/(confirm|cancel|evidence|answer|skip-question))?$/.exec(url);
       if (conversationMatch) {
         try {
           const [, projectId, id, action] = conversationMatch;
@@ -895,7 +895,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
             ownerId, store, authorize: async id => { await authGateway.requireProjectMember(currentAuth(), id); }, held: isAssessmentHeld,
             resolve: (id, references, signal, text) => resolveConversationEvidence(currentClient(), ownerId, id, references, signal, true, text),
             coverage: (id, signal) => loadProjectCoverage(currentClient(), ownerId, id, signal),
-            plan: (record, evidence, signal, earlierTurns) => planConversation(currentClient, record, evidence, AbortSignal.any([signal, AbortSignal.timeout(120000)]), earlierTurns),
+            plan: (record, evidence, signal, earlierTurns, clarifyMode) => planConversation(currentClient, record, evidence, AbortSignal.any([signal, AbortSignal.timeout(120000)]), earlierTurns, clarifyMode),
             execute: async (record, signal, checkpoint) => {
               await authGateway.requireProjectMember(currentAuth(), projectId);
               signal.throwIfAborted();
@@ -1064,6 +1064,13 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
             return json(res, 200, await conversationRuntime.reconcile(record, deps));
           }
           if (req.method === 'POST' && action === 'cancel') return json(res, 200, await conversationRuntime.cancel(record, deps));
+          if (req.method === 'POST' && action === 'skip-question') {
+            const body = await parseJsonBody(req, 1000);
+            if (typeof body.questionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(body.questionId) || !Number.isInteger(body.revision)) {
+              return json(res, 400, { error: 'Supply the saved question and its revision.' });
+            }
+            return json(res, 200, await conversationRuntime.skipQuestion(record, body.questionId, Number(body.revision), deps));
+          }
           if (req.method === 'POST' && action === 'answer') {
             const body = await parseJsonBody(req, 4000);
             if (!Number.isInteger(body.revision) || typeof body.askFirst !== 'undefined' && typeof body.askFirst !== 'boolean'

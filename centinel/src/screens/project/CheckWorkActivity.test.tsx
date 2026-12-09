@@ -23,7 +23,7 @@ it('uses saved Review stages and separates working notes from recorded findings'
   expect(screen.getByText('Indexing the repo')).toBeInTheDocument();
   expect(screen.getByText('Running rule check')).toBeInTheDocument();
   expect(screen.getByText(/Referenced the previously validated batch/).tagName).toBe('P');
-  expect(screen.getByText('checkout').closest('p')).toHaveTextContent('Recorded a coverage gap');
+  expect(screen.queryByText('checkout')).not.toBeInTheDocument();
   expect(screen.getByText('Missing currency label').closest('li')).toHaveTextContent('Recorded finding Missing currency label · src/cart.ts:7');
 });
 

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import type { ConversationRequest } from './conversationTypes';
 import type { Project, Screen } from '../types';
-import { useConversationQuestionQueue } from './conversationQuestionQueue';
+import { dismissConversationQuestion, useConversationQuestionQueue } from './conversationQuestionQueue';
 
 vi.mock('../api/client', () => ({ api: { pendingConversationQuestions: vi.fn(), answerConversationQuestion: vi.fn() } }));
 
@@ -109,5 +109,23 @@ describe('project conversation question timer persistence', () => {
     expect(hook.result.current.headFor(project.id)?.question.id).toBe('question-a');
     expect(hook.result.current.headFor('project-c')).toBeUndefined();
     hook.unmount();
+  });
+
+  it('keeps a locally dismissed question out of the queue across refresh and reload', async () => {
+    vi.mocked(api.answerConversationQuestion).mockClear();
+    const screen: Screen = { name: 'dashboard' };
+    const first = renderHook(() => useConversationQuestionQueue(projects, screen, true, account));
+    await settle();
+    expect(first.result.current.head?.question.id).toBe('question-a');
+    act(() => dismissConversationQuestion(pending(), 'question-a'));
+    await settle();
+    expect(first.result.current.head).toBeUndefined();
+    first.unmount();
+    const reloaded = renderHook(() => useConversationQuestionQueue(projects, screen, true, account));
+    await settle();
+    await act(async () => { await vi.advanceTimersByTimeAsync(18_000); });
+    expect(reloaded.result.current.head).toBeUndefined();
+    expect(api.answerConversationQuestion).not.toHaveBeenCalled();
+    reloaded.unmount();
   });
 });

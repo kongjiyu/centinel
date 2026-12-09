@@ -5,7 +5,7 @@ import { DynamicContractError } from '../dynamic/types.js';
 import { browserTargets, clarifiedBrowserTarget } from './verification.js';
 import { compactCanonicalJson } from '../report/canonical.js';
 import { isSavedObjectiveOnlyQuestion, presentBrowserCoverage, presentCheckStatus, presentSavedSelection, SOURCE_EXCERPT_UNAVAILABLE } from './savedExplanation.js';
-import { asksForProjectCoverage, asksForProjectStatus, asksForSavedCheckScope, asksForUnscopedBrowserCheck, asksForUnscopedReview, conversationApproval, conversationQuestionOptions, isCheckModeQuestion, isCodeReviewChoice, namedReviewCheckMode, namedReviewScope } from './intent.js';
+import { asksForProjectCoverage, asksForProjectStatus, asksForSavedCheckScope, conversationApproval, conversationQuestionOptions, isCheckModeQuestion, isCodeReviewChoice, namedReviewCheckMode, namedReviewScope, requestsCodeReviewWithoutBrowser, requestsExplicitCodeCheck, requestsFullCheck } from './intent.js';
 import { resolveAttachmentNames } from './attachmentNames.js';
 import { ReviewCancelledError } from '../review/retry.js';
 import { visualReadFor } from './pdfAttachment.js';
@@ -19,7 +19,7 @@ export type ConversationDeps = {
   authorize(projectId: string): Promise<void>;
   resolve(projectId: string, references: ConversationReference[], signal: AbortSignal, text: string): Promise<Evidence[]>;
   coverage?(projectId: string, signal: AbortSignal): Promise<string>;
-  plan(record: ConversationRequest, evidence: Evidence[], signal: AbortSignal, earlierTurns: Evidence[]): Promise<unknown>;
+  plan(record: ConversationRequest, evidence: Evidence[], signal: AbortSignal, earlierTurns: Evidence[], clarifyMode?: 'code' | 'browser'): Promise<unknown>;
   execute(record: ConversationRequest, signal: AbortSignal, checkpoint: (patch: Partial<ConversationRequest>) => Promise<void>): Promise<void>;
   cancel(record: ConversationRequest): Promise<void>;
   held(projectId: string): boolean;
@@ -28,6 +28,9 @@ const terminal = new Set(['completed', 'failed', 'paused', 'cancelled', 'interru
 const MAX_CONTEXT_CHARACTERS = 64_000;
 const MAX_RECALL_CHARACTERS = 8_000;
 const MAX_RECALLED_TURNS = 6;
+const MAX_QUESTIONS_PER_TURN = 2;
+const BROWSER_SCOPE_GUIDANCE = 'For a page-text check, send the page and the exact text it should show, in quotation marks. For example, check that the home page shows "Records". For a flow with multiple steps, send **Run a full check for the checkout flow** with your own focus. A full check runs Code and Browser.';
+const CODE_SCOPE_QUESTION = 'Which repository folder or file covers this Code check? Enter its path, or attach the relevant source files to a new message.';
 export const CONVERSATION_POLICY_VERSION = 'conversation-2026-11-27.1';
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 export const hash = (value: unknown) => createHash('sha256').update(compactCanonicalJson(value)).digest('hex');
@@ -51,7 +54,23 @@ export function conversationExecutionText(record: ConversationRequest) {
   const custom = record.continuation?.answerKind === 'custom' && !record.continuation.automatic
     ? `\n${record.continuation.answer}` : '';
   const original = record.reviewContinuation?.sourceRequestId ? record.reviewContinuation.text ?? record.input.text : record.input.text;
-  return `${original}${custom}`;
+  return explicitCodeScopeAnswer(record) ?? `${original}${custom}`;
+}
+
+function codeScopeAnswerText(text: string) {
+  if (namedReviewScope(text)) return text;
+  const path = text.trim();
+  if (/^[\w./-]+$/.test(path) && /[./]/.test(path) && namedReviewScope(`Review ${path}`)) return `Review ${path}`;
+  return undefined;
+}
+
+function explicitCodeScopeAnswer(record: ConversationRequest) {
+  const answer = record.continuation;
+  if (answer?.answerKind !== 'custom' || answer.automatic || record.input.replyToTurnId || record.input.references.length) return undefined;
+  if (record.questions?.some(question => question.id === answer.questionId && question.purpose === 'code_scope')) {
+    return codeScopeAnswerText(answer.answer);
+  }
+  return requestsExplicitCodeCheck(record.input.text) && namedReviewScope(answer.answer) ? answer.answer : undefined;
 }
 
 export function pendingConversationQuestion(record: ConversationRequest): ConversationQuestion | undefined {
@@ -60,7 +79,7 @@ export function pendingConversationQuestion(record: ConversationRequest): Conver
   }
   // Older saved clarifications predate question identities. Give them a stable
   // in-memory identity until their answer is written into the same turn.
-  if (record.state === 'completed' && record.action === 'clarify' && record.reply) {
+  if (record.state === 'completed' && record.action === 'clarify' && record.reply && !record.questions?.at(-1)?.skippedAt) {
     const options = conversationQuestionOptions(record);
     const selectedOption = record.selectedOption;
     const answer = selectedOption !== undefined && options[selectedOption] !== undefined
@@ -80,17 +99,36 @@ function sameQuestionAnswer(saved: ConversationQuestionAnswer | undefined, answe
 async function recallEarlierTurns(record: ConversationRequest, store: ConversationStore, budget: number) {
   const earlierTurns: Evidence[] = [];
   let status: NonNullable<ConversationRequest['recall']>['status'] = 'loaded';
+  let reviewPath: string | undefined;
   try {
     const recent = await store.listEarlierCompleted(record.projectId, record.ownerId, record.createdAt, MAX_RECALLED_TURNS + 1);
-    const historical = /\b(?:earlier|previous|remember|before|last time)\b/i.test(record.input.text);
-    const stop = new Set(['what', 'which', 'where', 'when', 'about', 'earlier', 'previous', 'remember', 'before', 'last', 'time', 'said', 'tell', 'check', 'please', 'could', 'would', 'that', 'this']);
-    const terms = historical ? [...new Set((record.input.text.toLowerCase().match(/\b[a-z0-9]{4,32}\b/g) ?? [])
-      .filter(word => !stop.has(word)))].slice(0, 3) : [];
-    const matches = terms.length ? await store.findEarlierCompleted?.(record.projectId, record.ownerId, record.createdAt, terms).catch(() => []) ?? [] : [];
-    const relevance = (row: ConversationRequest) => terms.filter(term => `${row.input.text} ${row.reply ?? ''}`.toLowerCase().includes(term)).length;
-    const older = matches.filter(row => !recent.some(item => item.id === row.id)).sort((a, b) => relevance(b) - relevance(a)).slice(0, 2);
+    const query = conversationExecutionText(record);
+    const historical = /\b(?:earlier|previous|remember|before|last time)\b/i.test(query);
+    const stop = new Set(['what', 'which', 'where', 'when', 'about', 'earlier', 'previous', 'remember', 'before', 'last', 'time', 'said', 'tell', 'check', 'please', 'could', 'would', 'that', 'this',
+      'code', 'browser', 'review', 'project', 'flow', 'feature', 'test', 'explain', 'continue', 'same', 'again', 'does', 'with', 'from', 'show', 'should', 'want', 'using']);
+    const terms = [...new Set((query.toLowerCase().match(/\b[a-z0-9]{4,32}\b/g) ?? []).filter(word => !stop.has(word)))].slice(0, 3);
+    const relevant = (row: ConversationRequest) => {
+      const words = new Set(`${row.input.text} ${row.continuation?.answer ?? ''} ${row.reply ?? ''}`.toLowerCase().match(/[a-z0-9]+/g));
+      return terms.filter(term => words.has(term)).length;
+    };
+    const eligible = (row: ConversationRequest) => row.ownerId === record.ownerId && row.projectId === record.projectId && row.state === 'completed'
+      && row.id !== record.id && Date.parse(row.createdAt) < Date.parse(record.createdAt) && !!row.reply && !row.pendingQuestionId
+      && !row.questions?.some(question => !question.answer && !question.skippedAt)
+      && (!conversationQuestionOptions(row).length || row.selectedOption !== undefined);
+    const matches = terms.length && (historical || recent.length > MAX_RECALLED_TURNS)
+      ? await store.findEarlierCompleted?.(record.projectId, record.ownerId, record.createdAt, terms).catch(() => []) ?? [] : [];
+    const older = matches.filter(row => eligible(row) && relevant(row) && !recent.some(item => item.id === row.id))
+      .sort((a, b) => relevant(b) - relevant(a)).slice(0, 2);
     const olderIds = new Set(older.map(row => row.id));
-    const candidates = older.length ? [...recent.slice(0, 3), ...older, ...recent.slice(3)] : recent;
+    const candidates = [...recent.slice(0, 1), ...older, ...recent.slice(1)];
+    const rememberedPaths = new Set(candidates.flatMap(row => {
+      if (!eligible(row) || !relevant(row)) return [];
+      const manual = row.continuation?.answerKind === 'custom' && !row.continuation.automatic ? row.continuation.answer : undefined;
+      const confirmed = manual && codeScopeAnswerText(manual);
+      const path = (confirmed && namedReviewScope(confirmed)) || namedReviewScope(row.input.text);
+      return path && (relevant(row) >= 2 || path.split(/[./-]/).some(part => terms.includes(part))) ? [path] : [];
+    }));
+    if (rememberedPaths.size === 1) reviewPath = rememberedPaths.values().next().value;
     const excerpt = (value: string) => {
       const lower = value.toLowerCase();
       const match = terms.map(term => lower.indexOf(term)).find(index => index >= 0) ?? 0;
@@ -98,13 +136,11 @@ async function recallEarlierTurns(record: ConversationRequest, store: Conversati
       return value.slice(start, start + 900);
     };
     for (const row of candidates) {
-      if (row.ownerId !== record.ownerId || row.projectId !== record.projectId || row.state !== 'completed'
-        || row.id === record.id || !(Date.parse(row.createdAt) < Date.parse(record.createdAt)) || !row.reply) continue;
+      if (!eligible(row)) continue;
       // Keep prior discussion separate from executable evidence and frozen sources.
       const options = conversationQuestionOptions(row);
-      if (row.pendingQuestionId || row.questions?.some(question => !question.answer) || options.length && row.selectedOption === undefined) continue;
       const checks = row.input.references.flatMap(ref => ref.checkId ? [{ id: ref.checkId, focus: ref.checkFocus }] : []);
-      const reply = row.executionReply ?? row.reply;
+      const reply = row.executionReply ?? row.reply!;
       const compacted = olderIds.has(row.id) && (row.input.text.length > 900 || reply.length > 900);
       const turn = { request: compacted && row.input.text.length > 900 ? excerpt(row.input.text) : row.input.text,
         reply: compacted && reply.length > 900 ? excerpt(reply) : reply,
@@ -128,8 +164,9 @@ async function recallEarlierTurns(record: ConversationRequest, store: Conversati
   } catch {
     earlierTurns.length = 0;
     status = 'unavailable';
+    reviewPath = undefined;
   }
-  return { earlierTurns, recall: { turns: earlierTurns.length, status } };
+  return { earlierTurns, recall: { turns: earlierTurns.length, status }, reviewPath };
 }
 
 export function parseConversationInput(body: Record<string, unknown>): ConversationInput {
@@ -218,7 +255,8 @@ export function validateConversationPlan(raw: unknown, evidence: Evidence[], mod
   if (executable && earlierTurns.length && !citesUserTarget && !evidence.some(item => plan.citations.includes(item.id))) {
     throw new ConversationValidationError('current_evidence_required', 'Execution requires a citation to the evidence selected for this request.');
   }
-  const proposedOptions = plan.questionOptions;
+  const proposedOptions = Array.isArray(plan.questionOptions) && plan.questionOptions.length <= 4
+    ? plan.questionOptions.filter(option => typeof option !== 'string' || !/^other(?:s| option)?$/i.test(option.trim())) : [];
   const options = plan.action === 'clarify' && Array.isArray(proposedOptions) && proposedOptions.length >= 2 && proposedOptions.length <= 4
     && proposedOptions.every(option => typeof option === 'string' && option.trim() && option.length <= 100 && !/[\r\n]/.test(option))
     && new Set(proposedOptions.map(option => option.trim().toLowerCase())).size === proposedOptions.length
@@ -276,10 +314,6 @@ async function quotePreviousReply(record: ConversationRequest, store: Conversati
   }
 }
 
-function ambiguousUnattachedFollowUp(text: string) {
-  return /^(?:what (?:does (?:that|it) mean|about (?:that|it))|(?:can you )?explain (?:that|it)|which one failed)[.!?]?$/i.test(text.trim());
-}
-
 async function loadExplicitReply(record: ConversationRequest, store: ConversationStore): Promise<{ evidence: Evidence; replyFormat?: 'markdown' } | null> {
   const id = record.input.replyToTurnId;
   if (!id || id === record.id) return null;
@@ -298,12 +332,13 @@ async function loadExplicitReply(record: ConversationRequest, store: Conversatio
 }
 
 function requestedCheckMode(text: string): 'code' | 'browser' | undefined {
-  if (namedReviewScope(text)) return 'code';
+  if (namedReviewScope(text) || requestsCodeReviewWithoutBrowser(text)) return 'code';
   const mode = /\b(?:run|rerun|re-run|test|retest|recheck|verify|check)\s+(?:(?:this|that|a|the)\s+)?(code|browser)\s+(?:check|review|test|verification)\b/i.exec(text)?.[1]?.toLowerCase();
   return mode === 'code' || mode === 'browser' ? mode : undefined;
 }
 
 export function requestedConversationMode(record: ConversationRequest): 'code' | 'browser' | undefined {
+  if (explicitCodeScopeAnswer(record)) return 'code';
   const original = record.reviewContinuation?.sourceRequestId ? record.reviewContinuation.text ?? record.input.text : record.input.text;
   return requestedCheckMode(original)
     ?? (record.continuation?.answerKind === 'custom' && !record.continuation.automatic
@@ -311,11 +346,11 @@ export function requestedConversationMode(record: ConversationRequest): 'code' |
 }
 
 function planNamedReview(record: ConversationRequest, evidence: Evidence[]): ConversationPlan | null {
-  const scopeText = record.continuation && namedReviewScope(record.continuation.answer)
-    ? record.continuation.answer : record.reviewContinuation?.text ?? record.input.text;
+  const scopeText = explicitCodeScopeAnswer(record) ?? (record.continuation && namedReviewScope(record.continuation.answer)
+    ? record.continuation.answer : record.reviewContinuation?.text ?? record.input.text);
   if (!namedReviewScope(scopeText)) return null;
   const clarify = (reply: string): ConversationPlan => ({ action: 'clarify', reply, citations: [], scope: [] });
-  if (record.input.mode === 'browser' && !record.reviewContinuation && !record.resolvedCheckMode) {
+  if (record.input.mode === 'browser' && !record.reviewContinuation && !record.resolvedCheckMode && !explicitCodeScopeAnswer(record)) {
     return { ...clarify('Which Check mode should I use?'), questionOptions: ['Code', 'Code and Browser'] };
   }
   const inventory = evidence.find(item => item.id === 'module:' + record.projectId);
@@ -369,8 +404,8 @@ function eventStage(patch: Partial<ConversationRequest>) {
   return 'checkpoint';
 }
 
-function saveClarification(record: ConversationRequest, text: string, options: string[] = []) {
-  const question: ConversationQuestion = { id: randomUUID(), createdAt: new Date().toISOString(), text, options };
+function saveClarification(record: ConversationRequest, text: string, options: string[] = [], purpose?: ConversationQuestion['purpose']) {
+  const question: ConversationQuestion = { id: randomUUID(), createdAt: new Date().toISOString(), text, options, ...(purpose && { purpose }) };
   return { questions: [...(record.questions ?? []), question], pendingQuestionId: question.id,
     questionOptions: options, selectedOption: undefined };
 }
@@ -383,7 +418,7 @@ export class ConversationRuntime {
   async accept(projectId: string, input: ConversationInput, deps: ConversationDeps) {
     await deps.authorize(projectId);
     const now = new Date().toISOString();
-    const resolvedCheckMode = !input.replyToTurnId && !input.references.length
+    const resolvedCheckMode = !input.replyToTurnId && (!input.references.length || requestsExplicitCodeCheck(input.text) || requestsCodeReviewWithoutBrowser(input.text))
       ? namedReviewCheckMode(input.text, input.mode, input.permission) : undefined;
     const record: ConversationRequest = {
       ...(resolvedCheckMode && { resolvedCheckMode }),
@@ -436,7 +471,7 @@ export class ConversationRuntime {
     const { revision, questionId, answer } = submission;
     const question = pendingConversationQuestion(record)
       ?? record.questions?.find(item => item.id === questionId);
-    if (!question || questionId !== question.id) throw new DynamicContractError(409, 'This question changed. Check the saved response.');
+    if (!question || questionId !== question.id || question.skippedAt) throw new DynamicContractError(409, 'This question changed. Check the saved response.');
     const checkModeQuestion = isCheckModeQuestion(question.text, question.options);
     let answerText: string;
     if (answer?.kind === 'option') {
@@ -451,7 +486,7 @@ export class ConversationRuntime {
         throw new DynamicContractError(400, 'Enter a short answer to the question.');
       }
     } else throw new DynamicContractError(400, 'Choose an option or enter a custom answer.');
-    if (submission.automatic && (answer.kind !== 'option' || answer.selectedOption !== 0)) {
+    if (submission.automatic && (answer.kind !== 'option' || answer.selectedOption !== 0 || requestsExplicitCodeCheck(record.input.text))) {
       throw new DynamicContractError(400, 'Automatic answers may choose only the recommended option.');
     }
     await deps.authorize(record.projectId);
@@ -491,6 +526,11 @@ export class ConversationRuntime {
       }
     };
 
+    if (answer.kind === 'custom' && requestsFullCheck(answerText) && !record.input.replyToTurnId) {
+      return (await saveAnswerPatch({ action: 'explain', replyFormat: 'markdown',
+        reply: 'Use **Run a full check** in the project header to start the combined Code and Browser check.' })).record;
+    }
+
     if ((codeReview || checkModeQuestion) && !record.reviewId && !record.autoTestId) {
       let source: ConversationRequest | undefined;
       let historyUnavailable = false;
@@ -502,6 +542,10 @@ export class ConversationRuntime {
       const reviewContinuation = { question: question.text, ...(source ? { sourceRequestId: source.id, text: source.input.text } : {}) };
       if (!source) {
         const reply = `${historyUnavailable ? 'I couldn’t load the earlier scope. ' : ''}Which repository folder should I review? Reply with **Review** followed by the folder path, for example **Review cypress**.`;
+        if (questions.length >= MAX_QUESTIONS_PER_TURN) {
+          return (await saveAnswerPatch({ continuation, reviewContinuation, action: 'explain', replyFormat: 'markdown',
+            reply: 'Send a new message with **Review** followed by the repository folder or file path.', questionOptions: [] })).record;
+        }
         const saved = await saveAnswerPatch({ continuation, reviewContinuation, action: 'clarify', reply,
           ...saveClarification({ ...record, questions } as ConversationRequest, reply) });
         return saved.record;
@@ -520,12 +564,37 @@ export class ConversationRuntime {
     if (record.reviewId || record.autoTestId) return (await saveAnswerPatch({ continuation })).record;
     const saved = await saveAnswerPatch({ continuation, reply: undefined, replyFormat: undefined,
       replyOrigin: undefined, answerUnavailable: undefined, action: undefined, citations: undefined, scope: undefined,
-      questionOptions: [], selectedOption, ...(askFirst ? { input: { ...record.input, permission: 'ask' as const } } : {}),
+      questionOptions: [], selectedOption,
+      ...(question.purpose === 'code_scope' && answer.kind === 'custom' && codeScopeAnswerText(answerText) && { resolvedCheckMode: 'code' as const }),
+      ...(askFirst ? { input: { ...record.input, permission: 'ask' as const } } : {}),
       state: 'accepted', workerId: this.workerId,
       leaseUntil: new Date(Date.now() + 120_000).toISOString() });
     if (!saved.applied) return saved.record;
     this.start(record, deps, false);
     return record;
+  }
+  async skipQuestion(record: ConversationRequest, questionId: string, revision: number, deps: ConversationDeps) {
+    if (record.ownerId !== deps.ownerId) throw new DynamicContractError(409, 'This question is unavailable.');
+    await deps.authorize(record.projectId);
+    const settled = (current: ConversationRequest) => current.questions?.some(question =>
+      question.id === questionId && (question.answer || question.skippedAt));
+    if (settled(record)) return record;
+    const question = pendingConversationQuestion(record);
+    if (!question || question.id !== questionId || question.answer || record.state !== 'completed' || record.revision !== revision) {
+      throw new DynamicContractError(409, 'This question changed. Check the saved response.');
+    }
+    const skipped = { ...question, skippedAt: new Date().toISOString() };
+    const questions = record.questions?.length && record.pendingQuestionId
+      ? record.questions.map(item => item.id === questionId ? skipped : item)
+      : [...(record.questions ?? []), skipped];
+    try {
+      return await this.patch(record, { questions, pendingQuestionId: undefined }, deps, { stage: 'question_skipped' });
+    } catch (error) {
+      if (!(error instanceof DynamicContractError) || error.status !== 409) throw error;
+      const latest = await deps.store.get(record.projectId, record.id);
+      if (latest?.ownerId === deps.ownerId && settled(latest)) return latest;
+      throw error;
+    }
   }
   private async findQuestionReviewSource(record: ConversationRequest, deps: ConversationDeps) {
     if (record.input.references.length) return undefined;
@@ -589,7 +658,7 @@ export class ConversationRuntime {
   private async run(record: ConversationRequest, deps: ConversationDeps, signal: AbortSignal, confirmed: boolean) {
     let failureStage: NonNullable<ConversationRequest['failureStage']> = confirmed ? 'execution' : 'context';
     let validationReason: ConversationRequest['validationReason'];
-    const checkpoint = async (patch: Partial<ConversationRequest>, event?: Pick<ConversationRequest['events'][number], 'stage' | 'activity'>) => {
+    const checkpoint = async (patch: Partial<ConversationRequest>, event?: Pick<ConversationRequest['events'][number], 'stage' | 'activity'>, purpose?: ConversationQuestion['purpose']) => {
       signal.throwIfAborted();
       await deps.authorize(record.projectId);
       const nextState = patch.state ?? record.state;
@@ -599,10 +668,15 @@ export class ConversationRuntime {
       const pendingId = Object.hasOwn(patch, 'pendingQuestionId') ? patch.pendingQuestionId : record.pendingQuestionId;
       const pending = pendingId ? questions.find(question => question.id === pendingId && !question.answer) : undefined;
       if (nextState === 'completed' && nextAction === 'clarify' && nextReply?.trim() && !pending) {
-        const existing = [...questions].reverse().find(question => !question.answer);
-        patch = existing ? { ...patch, pendingQuestionId: existing.id }
-          : { ...patch, ...saveClarification({ ...record, ...patch, questions }, nextReply,
-            patch.questionOptions ?? record.questionOptions ?? []) };
+        const existing = [...questions].reverse().find(question => !question.answer && !question.skippedAt);
+        if (existing) patch = { ...patch, pendingQuestionId: existing.id };
+        else if (questions.length < MAX_QUESTIONS_PER_TURN) {
+          patch = { ...patch, ...saveClarification({ ...record, ...patch, questions }, nextReply,
+            patch.questionOptions ?? record.questionOptions ?? [], purpose) };
+        } else {
+          patch = { ...patch, action: 'explain', pendingQuestionId: undefined, questionOptions: [], replyFormat: 'markdown',
+            reply: 'I still need a detail to continue. Send a new message with your goal and this detail.\n\n' + nextReply };
+        }
       }
       await this.patch(record, patch, deps, event);
     };
@@ -616,15 +690,6 @@ export class ConversationRuntime {
           ? 'Which folder should I review in Code mode? Name the repository folder or attach the files and ask for a Code Review.'
           : 'What should I run? For a Code Review, name the repository folder or file. For a Browser Check, tell me which behavior you want to verify.';
         await checkpoint({ state: 'completed', action: 'clarify', reply });
-        return;
-      }
-      if (!confirmed && !resumed && !record.input.replyToTurnId && !record.input.references.length && asksForUnscopedReview(record.input.text)) {
-        await checkpoint({ state: 'completed', action: 'clarify', reply: 'Which repository folder or file should I review? Reply with **Review** followed by the path.' });
-        return;
-      }
-      if (!confirmed && !resumed && !record.input.replyToTurnId && !record.input.references.length && record.input.mode !== 'code'
-        && asksForUnscopedBrowserCheck(record.input.text)) {
-        await checkpoint({ state: 'completed', action: 'clarify', reply: 'Which behavior should I verify in the browser, and what should the page show when it works?' });
         return;
       }
       if (!confirmed && !resumed && !record.input.replyToTurnId && !record.input.references.length
@@ -662,11 +727,6 @@ export class ConversationRuntime {
             citations: [], scope: [], state: 'completed' });
           return;
         }
-        if (!resumed && !targetId && !record.input.references.length && ambiguousUnattachedFollowUp(record.input.text)) {
-          await checkpoint({ action: 'clarify', reply: 'Which earlier reply or saved check do you mean? Select Reply to or attach the saved evidence.',
-            citations: [], scope: [], state: 'completed' });
-          return;
-        }
         if (targetId) await checkpoint({}, { stage: 'loading_quoted_reply' });
         const selected = targetId ? await loadExplicitReply(record, deps.store) : null;
         if (targetId && !selected) {
@@ -700,8 +760,9 @@ export class ConversationRuntime {
             replyOrigin: 'saved_evidence', citations: [projectIdentity.id], scope: [] });
           return;
         }
-        const namedReview = prior || record.continuation && !record.reviewContinuation ? null : planNamedReview(record, current);
-        const { earlierTurns, recall } = scopeQuestion || namedReview || prior ? { earlierTurns: [], recall: undefined }
+        const scopedCodeAnswer = explicitCodeScopeAnswer(record);
+        const namedReview = prior || record.continuation && !record.reviewContinuation && !scopedCodeAnswer ? null : planNamedReview(record, current);
+        const { earlierTurns, recall, reviewPath } = scopeQuestion || namedReview || prior ? { earlierTurns: [], recall: undefined, reviewPath: undefined }
           : await recallEarlierTurns(record, deps.store, Math.min(MAX_RECALL_CHARACTERS, MAX_CONTEXT_CHARACTERS - promptLength + 2));
         if (compactCanonicalJson({ request: text, mode: record.reviewContinuation ? 'code' : record.input.mode, evidence, earlierTurns }).length > MAX_CONTEXT_CHARACTERS) {
           await checkpoint({ state: 'failed', failureStage: 'context', failureReason: 'context_limit', error: 'The selected evidence exceeds the context limit.' });
@@ -761,8 +822,15 @@ export class ConversationRuntime {
         }
         failureStage = 'planning';
         const clarifiedTarget = clarifiedBrowserTarget(record);
+        const projectOnlyBrowser = !prior && !record.input.references.length && record.input.mode !== 'code' && record.resolvedCheckMode !== 'code'
+          && current.length === 1 && current[0].id === `project:${record.projectId}`;
+        let browserTargetFromUser = false;
+        if (projectOnlyBrowser) {
+          try { browserTargetFromUser = browserTargets(current, authorityText, clarifiedTarget).length === 1; }
+          catch { /* The request needs either a positive user assertion or the full-check workflow. */ }
+        }
         const directNamedReview = namedReview?.action === 'code'
-          && (record.resolvedCheckMode === 'both' || /\bfeature[.!?]?$/i.test(authorityText.trim()))
+          && (scopedCodeAnswer || record.resolvedCheckMode === 'both' || /\bfeature[.!?]?$/i.test(authorityText.trim()))
           ? { ...namedReview, executionIntent: 'current_request' } : null;
         const recalled = prior ? null : recallProjectName(record, current, earlierTurns);
         let raw: unknown;
@@ -777,29 +845,36 @@ export class ConversationRuntime {
         failureStage = 'validation';
         let savedReply = false;
         let plan: ConversationPlan;
-        const proposal = raw as (Partial<ConversationPlan> & { executionIntent?: unknown }) | null;
+        const proposal = raw as (Partial<ConversationPlan> & { executionIntent?: unknown; nextStep?: unknown }) | null;
         const proposedAction = proposal?.action;
         const proposesRun = proposedAction === 'code' || proposedAction === 'browser';
         const userRequestedRun = proposal?.executionIntent === 'current_request' || (proposal?.executionIntent === 'custom_answer'
           && record.continuation?.answerKind === 'custom' && !record.continuation.automatic);
+        if (!prior && !namedReview && proposedAction === 'clarify' && proposal?.nextStep === 'code_scope' && !record.input.references.length) {
+          await checkpoint({ state: 'completed', action: 'clarify',
+            reply: reviewPath
+              ? `For this topic, you previously specified \`${reviewPath}\`. To review that scope again, enter \`Review ${reviewPath}\`. You can also provide a different path.`
+              : CODE_SCOPE_QUESTION,
+            replyFormat: 'markdown', citations: [], scope: [], questionOptions: [] }, undefined, 'code_scope');
+          return;
+        }
+        if (!prior && !namedReview && proposedAction === 'clarify' && proposal?.nextStep === 'full_check' && projectOnlyBrowser && !browserTargetFromUser) {
+          await checkpoint({ state: 'completed', action: 'explain', reply: BROWSER_SCOPE_GUIDANCE,
+            replyFormat: 'markdown', citations: [], scope: [], questionOptions: [] });
+          return;
+        }
         if (prior && proposesRun) {
           plan = { action: 'clarify', reply: 'A Reply to request cannot start a check. Send a separate Check request with the intended evidence.', citations: [], scope: [] };
+        } else if (proposedAction === 'browser' && (requestsExplicitCodeCheck(record.input.text) || requestsCodeReviewWithoutBrowser(authorityText))) {
+          plan = { action: 'clarify', reply: 'Which repository folder or file should I review for this Code check?', citations: [], scope: [] };
         } else if (proposesRun && !userRequestedRun) {
           plan = { action: 'clarify', reply: 'Do you want me to run a check? Tell me what to verify, or ask for an explanation.', citations: [], scope: [] };
         } else {
-          let browserTargetFromUser = false;
-          const projectOnlyEvidence = !record.input.references.length && !prior
-            && evidence.length === 1 && evidence[0].id === `project:${record.projectId}`;
           try {
-            if (proposedAction === 'browser' && !record.input.references.length && !prior
-              && evidence.length === 1 && evidence[0].id === `project:${record.projectId}`) {
-              try { browserTargetFromUser = browserTargets(evidence, authorityText, clarifiedTarget).length === 1; }
-              catch { /* A prompt without an independent test target still needs evidence. */ }
-            }
             // A Browser test the person described with only the project record as evidence needs no citation (the
             // target comes from their own words). A citation of that project record alone adds no fact, so an
             // unmatched quote on it must not reject the request (alpha finding, 6 Dec 2026).
-            const projectOnlyCitation = browserTargetFromUser && Array.isArray(proposal?.citations) && proposal.citations.length > 0
+            const projectOnlyCitation = proposedAction === 'browser' && browserTargetFromUser && Array.isArray(proposal?.citations) && proposal.citations.length > 0
               && proposal.citations.every(id => id === `project:${record.projectId}`);
             const checked = projectOnlyCitation ? { ...(raw as object), citations: [], claims: [] } : raw;
             plan = namedReview && (namedReview.action === 'clarify' || proposedAction === 'code')
@@ -810,17 +885,15 @@ export class ConversationRuntime {
               console.warn(`[conversation] Response validation rejected request ${record.id} (${validationReason}).`);
               // Alpha finding (6 Dec 2026): a click-through request such as "click Records, then Login" has no target the
               // conversation can verify. Say what it can check instead of failing the request.
-              if (proposedAction === 'browser' && projectOnlyEvidence && !browserTargetFromUser
+              if (proposedAction === 'browser' && projectOnlyBrowser && !browserTargetFromUser
                 && ['citation_missing', 'quote_unmatched', 'citation_unknown'].includes(validationReason)) {
-                await checkpoint({ state: 'completed', action: 'clarify', citations: [], scope: [], replyFormat: 'markdown',
-                  reply: 'Here I can open a page and check that it shows one text you put in quotation marks, for example: '
-                    + 'Check that the home page shows "Records". Tests that click through menus or dialogs run in a full check: '
-                    + 'choose **Run a full check** and describe them as the test focus.' });
+                await checkpoint({ state: 'completed', action: 'explain', citations: [], scope: [], replyFormat: 'markdown',
+                  questionOptions: [], reply: BROWSER_SCOPE_GUIDANCE });
                 return;
               }
               if (proposesRun && validationReason === 'scope_unbound') {
-                await checkpoint({ state: 'completed', action: 'clarify', reply: record.input.mode === 'browser'
-                  ? 'Which page should I open, and what quoted text should it show?' : 'Which repository folder or file should I review? Reply with **Review** followed by the path.' });
+                await checkpoint({ state: 'completed', action: 'clarify', replyFormat: 'markdown', reply: proposedAction === 'browser'
+                  ? 'Which page should I open, and what quoted text should it show?' : CODE_SCOPE_QUESTION });
                 return;
               }
             }
@@ -830,8 +903,18 @@ export class ConversationRuntime {
           }
         }
         const requested = requestedConversationMode(record);
-        if (['code', 'browser'].includes(plan.action) && requested && plan.action !== requested) {
-          plan = { action: 'clarify', reply: 'Would you like an explanation, a suggested fix, or a verification run for the attached evidence?', citations: [], scope: [] };
+        if (requested && (plan.action === 'code' || plan.action === 'browser') && plan.action !== requested) {
+          failureStage = 'planning';
+          const clarification = await deps.plan(record, evidence, signal, earlierTurns, requested) as Partial<ConversationPlan> | null;
+          failureStage = 'validation';
+          plan = { action: 'clarify', reply: 'What would you like Centinel to do next?', citations: [], scope: [] };
+          if (clarification?.action === 'clarify') {
+            try {
+              plan = validateConversationPlan(clarification, evidence, record.input.mode, earlierTurns);
+            } catch (error) {
+              if (!(error instanceof ConversationValidationError)) throw error;
+            }
+          }
         }
         if (prior && plan.action !== 'clarify' && record.input.references.length > 0
           && !plan.citations.some(id => current.some(item => item.id === id && (!item.unavailable || id === visualReadFor(raw))))) {
@@ -845,7 +928,9 @@ export class ConversationRuntime {
           try {
             browserTargets(evidence, authorityText, clarifiedTarget);
           } catch {
-            plan = { action: 'clarify', reply: 'Which page or behavior should I verify in the browser, and what should the page show when it works?', citations: [], scope: [] };
+            plan = resumed
+              ? { action: 'explain', reply: BROWSER_SCOPE_GUIDANCE, citations: [], scope: [], questionOptions: [] }
+              : { action: 'clarify', reply: 'Which page or behavior should I verify in the browser, and what should the page show when it works?', citations: [], scope: [] };
           }
         }
         if ((plan.action === 'explain' || plan.action === 'suggest')

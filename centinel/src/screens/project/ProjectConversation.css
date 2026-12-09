@@ -426,8 +426,6 @@
 .pc-side .review-issue-code code > span > span > span { display: inline-block; width: 44px; padding-right: var(--space-3); text-align: right; color: var(--color-text-muted); user-select: none; }
 /* In the panel the cited lines are yellow (user choice, 16 Nov 2026), not green, so they read as the problem rather than a change. */
 .pc-side .review-issue-code .is-highlighted { background: var(--color-cited-subtle); box-shadow: inset 3px 0 var(--color-cited); }
-.pc-ov-code { --pc-cited: var(--color-warning); }
-.pc-ov-file small { margin-left: auto; font: 500 11px/1.4 var(--font-ui); color: var(--pc-cited); white-space: nowrap; }
 .pc-side .review-issue-code .review-issue-source-gap { padding-left: 44px; color: var(--color-text-muted); }
 .pc-ov-tests { margin-top: var(--space-5); }
 .pc-ov-tests .pc-ov-kind { margin-left: auto; padding: 0 var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-pill); font: 400 12px/18px var(--font-ui); color: var(--color-text-muted); white-space: nowrap; }
@@ -513,18 +511,24 @@
 .pc-manage .source-index-status { display: grid; gap: var(--space-2); margin-top: var(--space-2); color: var(--color-text-muted); }
 .pc-manage .source-index-status .btn-secondary { justify-self: start; }
 
-/* Requirement detail on hover or keyboard focus. */
-.pc-side li.pc-req { position: relative; border-radius: 4px; }
-.pc-side li.pc-req:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.pc-req-detail {
-  display: none; position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 5;
-  padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--space-2);
-  background: var(--color-surface); box-shadow: 0 6px 20px rgba(20, 16, 30, 0.12); white-space: normal; font-size: 12px;
+.pc-req-status-wrap { position: relative; display: block; min-width: 0; }
+.pc-req-status {
+  display: inline-flex; align-items: center; gap: var(--space-1); justify-self: start;
+  color: var(--color-text-muted); font-size: 0.875em;
 }
-.pc-req-detail p { margin: 0; }
-.pc-req-detail p + p { margin-top: var(--space-1); }
+.pc-req-status-trigger {
+  padding-block: var(--space-1); text-decoration: underline; text-underline-offset: 0.15em;
+}
+.pc-req-status-trigger:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.pc-req-detail {
+  display: none; position: absolute; top: 100%; inset-inline: 0; z-index: 5; overflow-wrap: anywhere;
+  padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--space-2);
+  background: var(--color-surface); box-shadow: var(--shadow-tile); white-space: normal; font-size: 12px;
+}
+.pc-req-detail > span, .pc-req-detail > span > span { display: block; }
+.pc-req-detail > span + span { margin-top: var(--space-2); }
 .pc-req-source { color: var(--color-text-muted); }
-.pc-side li.pc-req:hover > .pc-req-detail, .pc-side li.pc-req:focus > .pc-req-detail { display: block; }
+.pc-req-status-wrap:not([data-dismissed="true"]):is(:hover, :has(:focus-visible), [data-pinned="true"]) > .pc-req-detail { display: block; }
 
 /* Risk counts at the top of the expanded panel; state beside the title (17 Nov 2026). */
 .pc-ov-risks { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 0; }
@@ -761,13 +765,14 @@
 .pc-question-answer-list { display: grid; gap: var(--space-2); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .pc-question-answer-choice, .pc-check-choice { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: var(--space-2); min-inline-size: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-inner); background: var(--color-surface); cursor: pointer; }
 .pc-question-answer-choice:has(input:checked), .pc-check-choice:has(input:checked) { border-color: color-mix(in srgb, var(--color-browser) 46%, var(--color-border)); background: color-mix(in srgb, var(--color-browser) 7%, var(--color-surface)); }
-.pc-question-answer-choice input, .pc-check-choice input { inline-size: 16px; block-size: 16px; margin: 2px 0 0; accent-color: var(--color-browser); }
+.pc-question-answer-choice input[type="radio"], .pc-check-choice input { inline-size: 16px; block-size: 16px; margin: 2px 0 0; accent-color: var(--color-browser); }
 .pc-question-answer-title { color: var(--color-text); overflow-wrap: anywhere; }
 .pc-question-answer-title small { color: var(--color-text-muted); font-size: 12px; white-space: nowrap; }
-.pc-question-custom-choice { grid-template-columns: 20px max-content minmax(0, 1fr); }
+.pc-question-custom-choice { position: relative; grid-template-columns: 20px max-content minmax(0, 1fr); }
 .pc-question-custom-choice > label { cursor: pointer; }
+.pc-question-custom-choice > label::after { content: ""; position: absolute; inset: 0; }
 .pc-question-custom-input {
-  inline-size: 100%; min-inline-size: 0; resize: vertical; padding: 0;
+  position: relative; inline-size: 100%; min-inline-size: 0; padding: 0;
   border: 0; background: transparent; color: var(--color-text); font: inherit;
 }
 .pc-question-options textarea { inline-size: 100%; min-inline-size: 0; min-block-size: 58px; resize: vertical; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-inner); background: var(--color-surface); color: var(--color-text); font: inherit; }

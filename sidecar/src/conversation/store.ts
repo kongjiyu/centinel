@@ -64,7 +64,7 @@ export class SupabaseConversationStore implements ConversationStore {
   async findEarlierCompleted(projectId: string, ownerId: string, before: string, terms: string[]) {
     const literals = terms.filter(term => /^[a-z0-9]{4,32}$/i.test(term)).slice(0, 3);
     if (!literals.length) return [];
-    const matches = literals.flatMap(term => ['payload->request->input->>text', 'payload->request->>reply']
+    const matches = literals.flatMap(term => ['payload->request->input->>text', 'payload->request->>reply', 'payload->request->continuation->>answer']
       .map(field => `${field}.ilike.*${term}*`));
     const result = await this.query().eq('project_id', projectId).eq('actor_id', ownerId)
       .eq('payload->request->>state', 'completed').lt('created_at', before).or(matches.join(','))
