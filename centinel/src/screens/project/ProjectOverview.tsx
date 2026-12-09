@@ -12,6 +12,7 @@ import { PdfVisualCoverage } from '../../components/PdfVisualCoverage';
 import type { EvidenceSufficiencyAssessment } from '../../types';
 import { TEST_KIND_LABEL } from '../../autotest/types';
 import { UnitTestsSummary } from '../check/UnitTestsSummary';
+import { FindingCitationNotice } from '../check/FindingCitationNotice';
 import { RunTimeline } from '../check/RunTimeline';
 import { GapNotes } from '../check/CheckScreen';
 import { findingSourceReferences } from '../../findingGroups';
@@ -40,6 +41,14 @@ function withCode(text: string) {
 }
 
 const RISK_ORDER = ['critical', 'high', 'medium', 'low'] as const;
+const reviewedDateTime = new Intl.DateTimeFormat('en-US', {
+  day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function formatReviewedDateTime(timestamp: number) {
+  const parts = Object.fromEntries(reviewedDateTime.formatToParts(timestamp).map(({ type, value }) => [type, value]));
+  return `${parts.day} ${parts.month} ${parts.year} ${parts.hour}:${parts.minute}`;
+}
 
 /** The review's harness record, read once the panel is expanded (coverage and duration). */
 export function useReviewTrace(projectId: string, reviewId: string | null) {
@@ -111,7 +120,7 @@ export function ProjectOverviewMain({ projectId, latest, trace, onReplay, onAsk,
     )}
     {summaryMode !== 'browser' && result.codeGaps.length > 0 && <div className="pc-ov-gaps"><GapNotes items={result.codeGaps} /></div>}
     {groups.map(group => (
-      <IssueGroup key={group.category} title={`${group.category} issues`} count={group.items.length}>
+      <IssueGroup key={group.category} title={group.category === 'Document' ? 'Document Issues' : `${group.category} issues`} count={group.items.length}>
         {group.items.map(({ problem, finding }) => summaryMode
           ? <IssueSummary key={problem.key} problem={{ ...problem, title: shortReviewIssueTitle(problem.title) }} mark={<RiskMark risk={problem.risk} />} />
           : <CodeIssue key={problem.key} problem={problem} finding={finding} behavior={finding ? behaviorOf(finding) : null} projectId={projectId} category={group.category} onAsk={ask(problem)} />)}
@@ -303,9 +312,10 @@ function CodeIssue({ problem, finding, behavior, projectId, category, onAsk, sou
             {currentStatus && <span>Current status: {currentStatus}</span>}
             {currentStatusUnavailable && <span>Current status: Unavailable</span>}
           </p>
+          {open && problem.citationWarning && <FindingCitationNotice warning={problem.citationWarning} />}
           {open && [...files].map(([path, refs]) => (
             <div key={path} className="pc-ov-code">
-              <p className="pc-ov-file"><Icon icon={Code} /><span>{path}</span><small>Highlighted: where the problem is</small></p>
+              <p className="pc-ov-file"><Icon icon={Code} /><span>{path}</span><small>{problem.citationWarning ? 'Highlighted: saved source references' : 'Highlighted: where the problem is'}</small></p>
               <IssueSourceContext projectId={projectId} reviewId={sourceReviewId ?? finding?.latestOccurrence?.reviewId ?? finding?.sessionId ?? null} referencesJson={JSON.stringify(refs)} />
             </div>
           ))}
@@ -371,17 +381,18 @@ export function ProjectOverviewRail({ latest, trace, children }: { latest: Lates
     // An incomplete saved record shows dashes rather than breaking the panel.
     try { return buildReviewNarrative({ session: review, trace, findings }); } catch { return null; }
   }, [review, trace, findings]);
-  const scope = (() => { try { return review ? (JSON.parse(review.configJson || '{}') as { scopeMode?: string }).scopeMode : undefined; } catch { return undefined; } })();
+  const reviewedAt = review ? Date.parse(review.createdAt) : NaN;
   return (
     <div className="pc-ov-rail">
       {review && (
         <section aria-label="Review">
           <h3>Review</h3>
           <dl>
-            <div><dt>Scope</dt><dd>{scope === 'focused' ? 'Focused review' : 'Full review'}</dd></div>
             <div><dt>Duration</dt><dd>{narrative?.timing.duration || '–'}</dd></div>
             <div><dt>Source reviewed</dt><dd>{narrative?.reviewedSourceCount != null ? `${narrative.reviewedSourceCount} files` : '–'}</dd></div>
-            <div><dt>Reviewed</dt><dd>{new Date(review.createdAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</dd></div>
+            <div><dt>Reviewed</dt><dd>{Number.isFinite(reviewedAt)
+              ? <time className="pc-reviewed-time" dateTime={review.createdAt}>{formatReviewedDateTime(reviewedAt)}</time>
+              : '–'}</dd></div>
           </dl>
         </section>
       )}

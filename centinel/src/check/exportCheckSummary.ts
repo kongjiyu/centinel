@@ -73,7 +73,7 @@ function problemSection(problem: CheckProblem, index: number, data: CheckData, t
     ...(where ? [`- **Where:** ${where}`] : []),
     ...(problem.requirementRef ? [`- **Requirement:** ${text(problem.requirementRef)}`] : []),
     ...(test?.firstAttempt?.state === 'failed' ? ['- **Confirmed:** it failed on two separate fresh copies of the app.'] : []),
-    ...(problem.needsCitationCheck ? ['- **Note:** the cited source lines still need checking by a person.'] : []),
+    ...(problem.citationWarning ? ['- **Note:** the cited source lines still need checking by a person.'] : []),
   ];
   if (problem.browserChecks?.length) {
     lines.push('', '| Expected | What happened |', '| --- | --- |',
@@ -126,6 +126,14 @@ export function checkSummaryMarkdown(check: CheckRecord, data: CheckData, timeli
     `- **Requirements:** ${requirements}`,
   ];
 
+  if (data.evidenceAssessment?.governance) {
+    lines.push('', '## Document-related concerns', '',
+      ...data.evidenceAssessment.governance.categories.flatMap(category => [
+        '- **' + (category.kind === 'design' ? 'Design documentation' : 'Coding standards') + ':** ' + category.presence,
+        ...category.items.map(item => '  - ' + item.verdict + ' · ' + code(item.document.path + ':' + item.document.line) +
+          (item.code ? ' · ' + code(item.code.path + ':' + item.code.line) : '')),
+      ]));
+  }
   lines.push('', '## Problems');
   if (problems.length) problems.forEach((problem, index) => lines.push(...problemSection(problem, index + 1, data, timelines)));
   else lines.push('', result.finished && !result.notChecked.length && !result.stuckTests.length

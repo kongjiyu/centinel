@@ -245,6 +245,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [base, setBase] = useState<(AutoTestRef & { name: string }) | null>(null);
   const [composerVersion, setComposerVersion] = useState(0);
+  const [answeredMode, setAnsweredMode] = useState<{ projectId: string; ownerId: string; mode: 'code' | 'both' }>();
   const [pending, setPending] = useState<Pending | null>(null);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -640,9 +641,15 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
         clearReplySelection, replySources, replySourcesLoaded: conversationRequests.loaded,
         replySelection: replySelection?.projectId === project.id && replySelection.ownerId === historyOwner ? replySelection : null,
         inputRef, sending, send, runFullCheck, savedChecks, onFocus: () => setSideChoice({ scope: panelScope, open: false }), onSent: jumpToLatest,
+        answeredMode: answeredMode?.projectId === project.id && answeredMode.ownerId === historyOwner ? answeredMode : undefined,
         stop: stoppable ? { busy: stopping, run: () => void stopWork() } : undefined,
-        question: pendingQuestion ? <ConversationQuestion request={pendingQuestion.request} question={'question' in pendingQuestion ? pendingQuestion.question : undefined}
-          options={'options' in pendingQuestion ? pendingQuestion.options : undefined} deadlineAt={questionDeadlineAt} onAnswered={onQuestionAnswered} /> : null,
+        question: pendingQuestion ? <ConversationQuestion key={pendingQuestion.request.pendingQuestionId ?? pendingQuestion.request.id} request={pendingQuestion.request} question={'question' in pendingQuestion ? pendingQuestion.question : undefined}
+          options={'options' in pendingQuestion ? pendingQuestion.options : undefined} deadlineAt={questionDeadlineAt} onAnswered={updated => {
+            if (updated.resolvedCheckMode && updated.ownerId === historyOwner) {
+              setAnsweredMode({ projectId: updated.projectId, ownerId: updated.ownerId, mode: updated.resolvedCheckMode });
+            }
+            onQuestionAnswered?.(updated);
+          }} /> : null,
         jumpToLatest: awayFromBottom ? <button type="button" className="pc-jump-latest" aria-label="Jump to latest" title="Jump to latest" onClick={() => {
           const pane = scrollPaneRef.current;
           if (pane?.scrollTo && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) pane.scrollTo({ top: pane.scrollHeight, behavior: 'smooth' });
@@ -658,7 +665,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
         setPermission: mode => setMode(project.id, mode),
       }} />}
     sidebar={<ProjectSidePanel project={project} latest={panelLatest} onOpen={openLatest} checkLabel={panelRecord ? panelRecord.title || focusData?.review?.name || checkName(panelRecord) : undefined} open={sideOpen} onToggle={() => toggleSide(!sideOpen)}
-      live={focusData?.live} loadError={focusData?.loadError}
+      loadError={focusData?.loadError}
       artifacts={artifacts} onSourcesChanged={loadArtifacts} codeFiles={codeFiles} mode={prefs.mode}
       accountGiven={prefs.accountReminderShown} checks={checks} onNavigate={onNavigate} onRunFullCheck={() => { runFullCheck(); }} onRunAgain={runAgain} onOpenCheck={openCheck} onAsk={askAbout} evidenceAssessment={focusData?.evidenceAssessment} />}>
       <div className="ck-screen"><section className="ck-panel pc-response" aria-label={`Conversation about ${project.name}`}>

@@ -1,3 +1,4 @@
+import type { ArtifactGovernance } from './artifactGovernance.js';
 import crypto from 'node:crypto';
 import { hasPlainTextSourceIntent, isReadablePlainText } from './plainTextLogic.js';
 import { detectArtifactType, type Artifact, type ArtifactType } from '../artifacts.js';
@@ -67,6 +68,7 @@ export type EvidenceSufficiencyAssessment = {
   confirmedRequirementCount: number;
   enabledStandardRuleCount: number;
   assessedAt: string;
+  governance?: ArtifactGovernance;
   pdfVisualCoverage?: PdfVisualCoverage[];
 };
 
@@ -131,6 +133,7 @@ export function mergeEvidenceSufficiencyAssessments(
     : gaps.some(item => item.severity === 'warning') ? 'ready_with_warnings' : frozen.readiness;
   return withPdfVisualCoverage({
     ...frozen,
+    governance: update.governance ?? frozen.governance,
     id: stableId({ reviewId: frozen.reviewId, projectId: frozen.projectId, readiness, gaps, contradictions: frozen.contradictions }),
     readiness,
     gaps,

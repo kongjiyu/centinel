@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, ChevronDown, ChevronUp, Clock, Code, Download, Flag, Folder, Image, Info, ListX, LoaderCircle, MessageCircle, MonitorCheck, OctagonAlert, Plus, Sparkles, Square, TriangleAlert } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, ChevronUp, Clock, Code, Download, FileText, Flag, Folder, Image, Info, ListX, LoaderCircle, MessageCircle, MonitorCheck, OctagonAlert, Plus, Sparkles, Square, TriangleAlert } from 'lucide-react';
 import { UnitTestsSummary } from './UnitTestsSummary';
+import { FindingCitationNotice } from './FindingCitationNotice';
 import { CodeReviewFile, CodeReviewWorkers } from './CodeReviewWorkers';
 import { RunScreenshotButton, RunTimeline } from './RunTimeline';
 import { api } from '../../api/client';
@@ -234,7 +235,9 @@ export function LiveView({ check, data, onNavigate, header, embedded = false, co
     }
   };
 
-  const codeItems = result.codeState === 'running' || !data.evidenceLoaded ? live.problems : result.foundInCode;
+  const liveItems = result.codeState === 'running' || !data.evidenceLoaded ? live.problems : result.foundInCode;
+  const codeItems = liveItems.filter(item => !item.documentIssue);
+  const documentItems = liveItems.filter(item => item.documentIssue);
   const runningTests = (autoTest?.tests ?? []).filter(test => test.state === 'running');
   const lane = (name: string, state: string, content: React.ReactNode) => conversationProgress
     ? <details className="pc-progress-lane"><summary><span>{name}</span><span>{state === 'done' ? 'Completed' : state === 'running' ? 'In progress' : state === 'paused' ? 'Paused' : 'Not checked'}</span></summary>{content}</details>
@@ -289,8 +292,19 @@ export function LiveView({ check, data, onNavigate, header, embedded = false, co
                     </li>
                   ))}
                 </ul>}
-                {result.codeState === 'running' && !codeItems.length && review && <p className="ck-col-empty">Problems appear here as soon as each one is confirmed.</p>}
+                {result.codeState === 'running' && !liveItems.length && review && <p className="ck-col-empty">Problems appear here as soon as each one is confirmed.</p>}
               </section>
+              {documentItems.length > 0 && <section className="ck-col" aria-label="Document Issues">
+                <div className="ck-col-head">
+                  <span className="ci-pair"><Icon icon={FileText} /><span className="ci-text">Document Issues <span className="ck-tabular">· {documentItems.length}</span></span></span>
+                </div>
+                <ul className="ck-live-list">
+                  {documentItems.map(item => <li key={item.key} className="ck-live-item">
+                    <span className="ck-live-title">{item.title}{item.location && <small className="ck-mono">{item.location}</small>}</span>
+                    <span className="ck-mark"><Icon icon={Code} />Code</span>
+                  </li>)}
+                </ul>
+              </section>}
             </div>
           ))}
           {wantsBrowser && lane('Browser', result.browserState, (
@@ -351,15 +365,15 @@ function ProblemRow({ problem, open, onToggle, check, onExplain }: {
         <Icon icon={open ? ChevronUp : ChevronDown} className="ck-chevron" />
       </button>
       {open && (
-        <div className="ck-row-body" id={bodyId}>
+        <div className="ck-row-body ck-problem-body" id={bodyId}>
+          {problem.citationWarning && <FindingCitationNotice warning={problem.citationWarning} />}
           <div className={`ck-pair${problem.codeSummary && problem.browserChecks ? '' : ' is-single'}`}>
             {problem.codeSummary && (
               <div className="ck-evidence">
-                <small className="ci-pair"><Icon icon={Code} /><span className="ci-text">In the code{problem.location ? ` · ${problem.location}` : ''}</span></small>
+                <small className="ci-pair"><Icon icon={problem.documentIssue ? FileText : Code} /><span className="ci-text">{problem.documentIssue ? 'Review evidence' : 'In the code'}</span></small>
                 <p><InlineText text={problem.codeSummary} /></p>
                 {problem.codeEvidence && <pre className="ck-excerpt">{problem.codeEvidence}</pre>}
-                {problem.recommendation && <p className="ck-fix"><strong>Suggested fix.</strong> <InlineText text={problem.recommendation} /></p>}
-                {problem.needsCitationCheck && <p className="ck-col-note"><Icon icon={Info} />The location of this problem could not be matched exactly. Check it in the code.</p>}
+                {problem.recommendation && <div className="ck-fix"><strong>Suggested fix</strong><p><InlineText text={problem.recommendation} /></p></div>}
               </div>
             )}
             {problem.browserChecks && (
@@ -448,7 +462,7 @@ function NumberCard({ icon, label, children }: { icon: typeof Info; label: strin
 
 function RequirementsValue({ result }: { result: CheckResult }) {
   const tally = result.requirements;
-  if (!tally) return <span className="ck-number-text">No requirements provided</span>;
+  if (!tally) return <span className="ck-number-text">No requirements in this check</span>;
   if (tally.notMet === 0 && tally.notChecked === 0) return <span className="ck-number-text">All {tally.total} met</span>;
   return <><b>{tally.notMet}</b><small>of {tally.total}{tally.notChecked ? ` · ${tally.notChecked} not checked` : ''}</small></>;
 }
@@ -499,7 +513,9 @@ function ResultView({ check, data, onNavigate, header, onExplain }: {
 }) {
   const { result } = data;
   const duration = resultDuration(check, data);
-  const firstKey = (result.proven[0] ?? result.foundInCode[0])?.key ?? null;
+  const documentIssues = result.foundInCode.filter(item => item.documentIssue);
+  const codeIssues = result.foundInCode.filter(item => !item.documentIssue);
+  const firstKey = (result.proven[0] ?? codeIssues[0] ?? documentIssues[0])?.key ?? null;
   const [openKey, setOpenKey] = useState<string | null>(firstKey);
   const userToggled = useRef(false);
   // Results arrive after the first render; open the top problem once, unless the person already chose.
@@ -507,7 +523,8 @@ function ResultView({ check, data, onNavigate, header, onExplain }: {
   const toggle = (key: string) => { userToggled.current = true; setOpenKey(current => current === key ? null : key); };
   const groups: Array<{ id: string; label: string; icon: typeof Info; items: CheckProblem[] }> = [
     { id: 'proven', label: 'Proven in the browser', icon: MonitorCheck, items: result.proven },
-    { id: 'code', label: 'Found in code', icon: Code, items: result.foundInCode },
+    { id: 'code', label: 'Found in code', icon: Code, items: codeIssues },
+    { id: 'document', label: 'Document Issues', icon: FileText, items: documentIssues },
   ];
 
 
@@ -597,7 +614,6 @@ function ResultView({ check, data, onNavigate, header, onExplain }: {
           {check.projectId && (
             <nav className="ck-details" aria-label="Details">
               <span>Details</span>
-              <button type="button" className="ck-link" onClick={() => onNavigate({ name: 'requirements', projectId: check.projectId! })}><Icon icon={ListX} />Requirements</button>
               <button type="button" className="ck-link" onClick={() => onNavigate({ name: 'project-detail', projectId: check.projectId! })}><Icon icon={Folder} />Project<Icon icon={ArrowRight} /></button>
             </nav>
           )}

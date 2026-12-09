@@ -49,6 +49,17 @@ it('selects only versioned repository files under the named automation module', 
   expect(result[1]).toMatchObject({ artifactId: 'a', versionId: 'v1' });
   expect(mocks.read).not.toHaveBeenCalled();
 });
+it('resolves a named feature to the matching versioned repository file only', async () => {
+  mocks.artifacts.mockResolvedValue([
+    { id: 'orders', source: 'repository', filePath: 'src/orders.js', versionId: 'v1' },
+    { id: 'server', source: 'repository', filePath: 'server.js', versionId: 'v2' },
+    { id: 'draft', source: 'documents', filePath: 'docs/order.md', versionId: 'v3' },
+  ]);
+  const result = await resolveConversationEvidence(client, 'owner', 'project', [], signal, false, 'I want to review order feature');
+  expect(result.map(item => item.id)).toEqual(['module:project', 'module-source:orders']);
+  expect(JSON.parse(result[0].text)).toMatchObject({ roots: ['src/orders.js'], rootCount: 1, count: 1 });
+});
+
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.review.mockResolvedValue({ id: 'review', projectId: 'project', name: 'Order access', status: 'completed', summary: 'Saved result', sourceManifestId: 'manifest' });

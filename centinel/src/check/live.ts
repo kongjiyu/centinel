@@ -23,7 +23,7 @@ export type ReviewLiveView = {
   }>;
   batchesDone: number;
   batchesTotal: number | null;
-  problems: Array<{ key: string; title: string; location: string | null }>;
+  problems: Array<{ key: string; title: string; location: string | null; documentIssue?: true }>;
 };
 
 /** Model analysis runs documents, then behaviours, then remaining files (assessmentPhase). */
@@ -95,7 +95,7 @@ export function reviewLiveView(review: StaticSession | null, trace: ReviewHarnes
       const filePath = typeof detail.filePath === 'string' && detail.filePath ? detail.filePath : null;
       started = { batchId, filePath };
       const worker = detail.worker;
-      if (typeof detail.batchCount === 'number' && Number.isSafeInteger(detail.batchCount) && detail.batchCount > 0 && detail.batchCount <= 128) {
+      if (typeof detail.batchCount === 'number' && Number.isSafeInteger(detail.batchCount) && detail.batchCount > 0 && detail.batchCount <= 257) {
         workerReportedBatchCount ??= detail.batchCount;
       }
       // A finished row can sort before its start when Supabase timestamps tie.
@@ -129,7 +129,7 @@ export function reviewLiveView(review: StaticSession | null, trace: ReviewHarnes
         : Array.isArray(detail.titles) ? detail.titles.map(title => ({ title })) : [];
       for (const row of rows) {
         if (!row || typeof row !== 'object') continue;
-        const issue = row as { key?: unknown; title?: unknown; filePath?: unknown; lineNumber?: unknown };
+        const issue = row as { key?: unknown; title?: unknown; filePath?: unknown; lineNumber?: unknown; category?: unknown };
         if (typeof issue.title !== 'string' || !issue.title.trim()) continue;
         const title = issue.title.trim();
         const location = typeof issue.filePath === 'string' && issue.filePath.trim()
@@ -137,11 +137,12 @@ export function reviewLiveView(review: StaticSession | null, trace: ReviewHarnes
             ? issue.lineNumber : null].filter(part => part !== null).join(':')
           : null;
         const key = JSON.stringify([title, location]);
+        const problem = { key, title, location, ...(typeof issue.category === 'string' && /\bdocument\b/i.test(issue.category.replace(/[_-]/g, ' ')) ? { documentIssue: true as const } : {}) };
         const candidateId = typeof issue.key === 'string' && issue.key.trim() ? issue.key : null;
         if (candidateId) {
-          if (!retractedPreviewIds.has(candidateId)) candidateProblems.set(candidateId, { key, title, location });
+          if (!retractedPreviewIds.has(candidateId)) candidateProblems.set(candidateId, problem);
         } else {
-          problems.set(key, { key, title, location });
+          problems.set(key, problem);
         }
       }
     }

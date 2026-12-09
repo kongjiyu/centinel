@@ -161,6 +161,8 @@ export type ConversationRequest = {
   /** The answer used to resume planning for the current turn. */
   continuation?: { questionId: string; question: string; answer: string; answerKind: 'option' | 'custom'; automatic: boolean; text: string };
   reviewContinuation?: { question: string; sourceRequestId?: string; text?: string };
+  /** Mode resolved from the current named review or the saved mode choice. */
+  resolvedCheckMode?: 'code' | 'both';
   fallbackScope?: string[];
   fallbackReason?: 'browser_startup';
   scope?: string[];

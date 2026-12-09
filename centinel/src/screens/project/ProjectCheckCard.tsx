@@ -142,7 +142,7 @@ export function ProjectCheckCard({ check, onNavigate, onOpen, showOutcome, saved
         <div><dt><Icon icon={ListX} />Requirements not met</dt><dd>{data.requirementsState === 'unavailable' ? 'Requirements unavailable'
           : data.requirementsState === 'loading' ? 'Loading…' : result?.requirements
           ? <>{result.requirements.notMet}{result.requirements.notChecked > 0 && <small> · {result.requirements.notChecked} not checked</small>}</>
-          : 'No requirements provided'}</dd></div>
+          : 'No requirements in this check'}</dd></div>
       </dl>
     </>}
     {ready && result && !running && <details className="pc-check-details" onToggle={event => setDetailsOpen(event.currentTarget.open)}>

@@ -1,6 +1,6 @@
 import type { AutoTestEntry, AutoTestSession, AutoTestState, UnitTestSummary } from '../autotest/types';
 import { plainReason } from './plainReason';
-import { shortReviewIssueTitle } from '../components/ReviewIssues';
+import { reviewIssueCategory, shortReviewIssueTitle } from '../components/ReviewIssues';
 import { isActive as autoTestActive } from '../autotest/types';
 import { effectiveFindingStatus } from '../findingStatus';
 import { reviewCoverageGaps, unverifiedPartLocation, unverifiedPartReason } from '../reviewCoverage';
@@ -19,6 +19,13 @@ import type { CheckRecord } from './types';
  */
 
 export type EvidenceMark = 'code' | 'browser';
+
+type CitationLocation = { filePath: string; lineNumber: number };
+export type FindingCitationWarning = {
+  reason: 'main_quote' | 'supporting_quote' | 'support_unverified';
+  closestMatch?: CitationLocation;
+  supportingReferences: CitationLocation[];
+};
 
 export type CheckProblem = {
   key: string;
@@ -40,7 +47,8 @@ export type CheckProblem = {
   /** The saved browser test, so it can be run again from the conversation. */
   testRef?: { sessionId: string; testId: string; reusable: boolean };
   requirementRef?: string | null;
-  needsCitationCheck?: boolean;
+  citationWarning?: FindingCitationWarning;
+  documentIssue?: true;
 };
 
 export type RequirementTally = { total: number; notMet: number; met: number; notChecked: number; notMetNames: string[]; metNames?: string[] };
@@ -115,6 +123,28 @@ export function displayTitle(title: string): string {
   return shortReviewIssueTitle(title);
 }
 
+function findingCitationWarning(finding: Finding): FindingCitationWarning | undefined {
+  const evidence = finding.location?.sourceLocator?.citationEvidence;
+  if (evidence?.verification !== 'needs_verification') return undefined;
+
+  const candidates = new Map<number, (typeof evidence.candidates)[number]>();
+  for (const candidate of evidence.candidates ?? []) {
+    const current = candidates.get(candidate.referenceIndex);
+    if (!current || current.score < candidate.score) candidates.set(candidate.referenceIndex, candidate);
+  }
+  const isExact = (candidate: (typeof evidence.candidates)[number]) => candidate.match !== 'approximate' && candidate.score >= 90;
+  const location = ({ filePath, lineNumber }: CitationLocation) => ({ filePath, lineNumber });
+  const primary = candidates.get(0);
+  const supportingReferences = [...new Map([...candidates.values()]
+    .filter(candidate => candidate.referenceIndex > 0 && isExact(candidate))
+    .map(candidate => [JSON.stringify([candidate.filePath, candidate.lineNumber]), location(candidate)])).values()];
+  return {
+    reason: evidence.reason === 'support_unverified' ? 'support_unverified' : primary && isExact(primary) ? 'supporting_quote' : 'main_quote',
+    closestMatch: primary?.match === 'approximate' ? location(primary) : undefined,
+    supportingReferences,
+  };
+}
+
 export function codeProblem(finding: Finding): CheckProblem {
   const risk = (finding.riskLevel?.toLowerCase() as RiskLevel | undefined) ?? deriveRiskLevelWithFallback(finding.severity, finding.priority);
   return {
@@ -129,7 +159,8 @@ export function codeProblem(finding: Finding): CheckProblem {
     recommendation: finding.recommendation || undefined,
     findingId: finding.id,
     requirementRef: finding.requirementId ?? null,
-    needsCitationCheck: finding.location?.sourceLocator?.citationEvidence?.verification === 'needs_verification',
+    ...(reviewIssueCategory(finding) === 'Document' ? { documentIssue: true as const } : {}),
+    citationWarning: findingCitationWarning(finding),
   };
 }
 

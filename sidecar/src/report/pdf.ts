@@ -644,6 +644,10 @@ export function renderProjectReportPdf(snapshot: ProjectReportSnapshot): Promise
           review.decision.attachments.forEach(item => bullet(item.fileName + ' - ' + item.mimeType + ' - ' + isoDate(item.createdAt)));
         }
 
+        if (review.session.governanceNotes?.length) {
+          subheading('Document-related concerns');
+          review.session.governanceNotes.forEach(note => bullet(note));
+        }
         subheading('Reported findings');
         if (!review.reportedFindings.length) muted('No newly reported findings are persisted for this Review.');
         else review.reportedFindings.forEach(drawFinding);

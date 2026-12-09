@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, LayoutList, LoaderCircle, Lock, Play, RotateCcw, Globe, ShieldCheck } from 'lucide-react';
+import { ChevronRight, Download, LayoutList, LoaderCircle, Lock, Play, RotateCcw, Globe, ShieldCheck } from 'lucide-react';
 import { api } from '../../api/client';
 import { checkProblemSummary } from '../../check/result';
+import { isRequirementDiscoverySource } from '../../check/requirementGroups';
 import { problemCountTone, ProblemCountIcon } from '../../components/ProblemCountIcon';
 import { Icon } from '../../components/Icon';
 import { CornersIn, CornersOut } from '../../components/cornerIcons';
@@ -12,9 +13,7 @@ import type { ProblemAttachment } from '../../check/conversation';
 import { ProjectOverviewMain, ProjectOverviewRail, ReviewState, problemLook, useReviewTrace } from './ProjectOverview';
 import { RequirementsSection, SourcesSection } from './ProjectManage';
 import { rememberRetriedReview, useChecks } from '../../check/store';
-import type { ReviewLiveView } from '../../check/live';
 import { parseReviewProgress } from '../../reviewViewModel';
-import { CodeReviewWorkers } from '../check/CodeReviewWorkers';
 import { projectLocalFolder } from '../../check/projectWorkspace';
 import type { CheckData } from '../../check/useCheckData';
 import type { CheckRecord } from '../../check/types';
@@ -30,7 +29,7 @@ const DAY: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
  * Expanded over the conversation: risk counts, every problem with its evidence, requirements and sources
  * to manage, how it is tested and checks. Everything is read from saved records.
  */
-export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, artifacts, onSourcesChanged, codeFiles, mode, accountGiven, checks, onNavigate, onRunFullCheck, onRunAgain, checkLabel, onOpenCheck, onAsk, evidenceAssessment, live, loadError }: {
+export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, artifacts, onSourcesChanged, codeFiles, mode, accountGiven, checks, onNavigate, onRunFullCheck, onRunAgain, checkLabel, onOpenCheck, onAsk, evidenceAssessment, loadError }: {
   project: Project; latest: LatestResult; onOpen(): void; open: boolean; onToggle(): void;
   artifacts: Artifact[]; onSourcesChanged(): void; codeFiles: number;
   mode: PermissionMode; accountGiven: boolean;
@@ -39,13 +38,12 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
   onAsk?(attachment: ProblemAttachment): void; evidenceAssessment?: EvidenceSufficiencyAssessment | null;
   /** Opens a saved check in this panel instead of on its own page. */
   onOpenCheck?(check: ReturnType<typeof useChecks>[number]): void;
-  live?: ReviewLiveView;
   loadError?: string | null;
 }) {
   const [exporting, setExporting] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const retryRequest = useRef<{ reviewId: string; key: string }>();
-  const documents = artifacts.filter(artifact => artifact.source === 'documents');
+  const documents = artifacts.filter(isRequirementDiscoverySource);
   const [message, setMessage] = useState<string | null>(null);
   const { result, review } = latest;
   const problems = result ? [...result.proven, ...result.foundInCode] : [];
@@ -157,15 +155,16 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
         <div className="pc-side-body" id="pc-side-more">
           <section className="pc-side-col pc-side-main pc-side-extra" aria-label="Latest check">
             {latest.loading && !loadError && <p className="pc-empty" role="status">Loading the selected Check…</p>}
-            {result?.codeState === 'running' && (live?.workers.length
-              ? <CodeReviewWorkers workers={live.workers} />
-              : <p className="pc-empty" role="status">{live?.stageLabel ?? 'The code review is queued.'}</p>)}
             <ProjectOverviewMain projectId={project.id} latest={latest} trace={trace}
               onReplay={onRunAgain} onAsk={onAsk} evidenceAssessment={evidenceAssessment} />
           </section>
           <section className="pc-side-col pc-side-extra">
             <ProjectOverviewRail latest={latest} trace={trace}>
-              <RequirementsSection projectId={project.id} requirements={latest.requirements} tally={tally} documents={documents} tests={latest.autoTest?.tests ?? []} onChanged={latest.reload} />
+              <RequirementsSection key={project.id} projectId={project.id} requirements={latest.requirements} tally={tally} documents={documents}
+                reviewStatusKey={review ? `${review.id}:${review.status}` : undefined}
+                analysisMap={review && trace?.review.id === review.id ? trace.analysisMap : null}
+                findings={latest.findings.filter(finding => finding.sessionId === review?.id)}
+                tests={latest.autoTest?.tests ?? []} onChanged={latest.reload} />
               <SourcesSection project={project} artifacts={artifacts} onChanged={onSourcesChanged} />
               <section aria-label="How it is tested">
                 <h3>How it is tested</h3>
@@ -181,9 +180,11 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
                   <ul>
                     {checks.slice(0, 5).map(check => (
                       <li key={check.id}>
-                        <button type="button" className="ck-link pc-check-link" onClick={() => onOpenCheck ? onOpenCheck(check) : onNavigate({ name: 'check', checkId: check.id })}>
+                        <button type="button" className="pc-check-link" title={check.title || undefined} onClick={() => onOpenCheck ? onOpenCheck(check) : onNavigate({ name: 'check', checkId: check.id })}>
                           {check.phase === 'done' ? <ProblemCountIcon summary={check} /> : <Icon icon={LoaderCircle} />}
-                          {new Date(check.createdAt).toLocaleDateString(undefined, DAY)} · <span className={check.phase === 'done' ? `problem-count-tone is-${problemCountTone(check)}` : undefined}>{check.phase === 'done' ? `${check.problemCount ?? 0} problems` : check.phase === 'failed' ? 'did not start' : 'running'}</span>
+                          <time dateTime={check.createdAt}>{new Date(check.createdAt).toLocaleDateString(undefined, DAY)}</time>
+                          <span className={check.phase === 'done' ? `problem-count-tone is-${problemCountTone(check)}` : undefined}>{check.phase === 'done' ? `${check.problemCount ?? 0} ${check.problemCount === 1 ? 'problem' : 'problems'}` : check.phase === 'failed' ? 'Did not start' : 'Running'}</span>
+                          <Icon icon={ChevronRight} className="pc-check-link-chevron" />
                         </button>
                       </li>
                     ))}
@@ -221,5 +222,5 @@ export function CheckProjectSidebar({ project, check, data, onNavigate, open, on
     artifacts={artifacts} onSourcesChanged={() => setVersion(value => value + 1)}
     codeFiles={artifacts.filter(item => item.source === 'repository').length}
     mode={prefs.mode} accountGiven={prefs.accountReminderShown} checks={checks} onNavigate={onNavigate}
-    onAsk={onAsk} evidenceAssessment={data.evidenceAssessment} live={data.live} loadError={data.loadError} />;
+    onAsk={onAsk} evidenceAssessment={data.evidenceAssessment} loadError={data.loadError} />;
 }

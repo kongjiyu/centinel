@@ -120,6 +120,7 @@ import { SourceIndexJournalError, SupabaseSourceIndexJobStore } from './review/s
 import { LocalRepositoryReconciliationCoordinator } from './integrations/localRepositoryReconciliation.js';
 import { optionalValidatedBatchCache } from './review/batchCheckpoint.js';
 import { createGroundingModelProvider } from './review/groundingProvider.js';
+import { verifiedSourceText as verifiedRequirementSourceText } from './review/sourceText.js';
 import { runStaticAnalysis } from './staticEngine.js';
 import { REVIEW_HARNESS } from './review/harness.js';
 import { handlePhase2ReviewRoute, isPhase2ReviewRoutePath } from './review/phase2Routes.js';
@@ -434,6 +435,7 @@ async function reviewRuntime(auth: AuthenticatedRequest, indexes: SourceIndexCoo
   const staticRuntime = createRefreshableStaticReviewRuntime(authRuntime);
   const orchestrator = createStaticReviewOrchestrator({
     ...staticRuntime.dependencies,
+    requirementDetectionProvider: createGroundingModelProvider(() => authRuntime.client, auth.userId),
     batchCache: optionalValidatedBatchCache(() => authRuntime.client, auth.userId),
     cacheOwnerId: auth.userId,
     codeReviewQueue,
@@ -904,13 +906,14 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
                 saved.id === item.id && saved.hash === item.hash && saved.versionId === item.versionId))) {
                 throw new Error('The selected evidence changed. Send a new request.');
               }
+              const combinedReview = record.action === 'code' && record.resolvedCheckMode === 'both';
               if (record.action === 'code') {
                 const repository = new CentinelApplicationRepository(currentClient(), ownerId);
                 const current = await listClientArtifacts(repository, projectId);
                 const artifacts = current.filter(item => record.scope?.includes(item.id) && !item.currency?.deprecated);
                 if (!artifacts.length || artifacts.length !== record.scope?.length) throw new Error('The selected current sources are unavailable.');
-                const scope = { artifactIds: artifacts.filter(item => item.type !== 'coding_standard').map(item => item.id),
-                  standardIds: artifacts.filter(item => item.type === 'coding_standard').map(item => item.id), requirementIds: [] };
+                const scope = { artifactIds: artifacts.map(item => item.id),
+                  standardIds: [], requirementIds: [] };
                 if (!scope.artifactIds.length) throw new Error('A code check requires readable source files.');
                 await checkpoint({ executionSources: artifacts.map(item => ({ id: item.id, versionId: item.versionId, hash: item.contentHash })) });
                 const runtime = await reviewRuntime(currentAuth(), sourceIndexes, reviewRuntimes, codeReviewQueue);
@@ -943,14 +946,15 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
                   await runtime.cancel({ reviewId: result.review.id }).catch(() => undefined);
                   throw error;
                 }
-              } else if (record.action === 'browser') {
+              }
+              if (record.action === 'browser' || combinedReview) {
                 const project = await applicationRepository!.getProject(projectId);
                 if (!project) throw new Error('Project unavailable.');
                 const workspace = await withManagedProjectWorkspace(project, ownerId);
                 const folder = workspace.workspacePath || workspace.managedWorkspacePath;
                 if (!folder || !fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new ConversationBrowserStartupError('A local workspace is required.');
                 if (autoTestRuntime.activeFor(projectId)) throw new Error('Another browser check is already running.');
-                const targets = browserTargets(evidence, requestText, clarifiedBrowserTarget(record));
+                const targets = combinedReview ? [] : browserTargets(evidence, requestText, clarifiedBrowserTarget(record));
                 const reuseTests = targets.length > 0 && targets.every(target => !!target.checks);
                 const directTest = visibleTextPreset(targets);
                 const session = newAutoTestSession({ id: randomUUID(), projectId, ownerId, folder, lanes: 1, startupPermission: record.input.permission,
@@ -971,7 +975,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
                   }),
                 });
                 await checkpoint({ verificationBindings: targets.map(target => ({ evidenceId: target.evidenceId, paths: target.paths, criteriaHash: hash(target) })) });
-                childDeps.validatePlanned = async tests => { validateBrowserTargets(tests, targets); };
+                if (!combinedReview) childDeps.validatePlanned = async tests => { validateBrowserTargets(tests, targets); };
                 childDeps.beforeAction = async () => {
                   signal.throwIfAborted();
                   await authGateway.requireProjectMember(currentAuth(), projectId);
@@ -999,7 +1003,8 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
                     ? `I found a problem in “${failure.name}”. The page did not meet the saved assertion.`
                     : passed === 0 ? 'The Browser Check finished without verifying the requested behavior.'
                       : `The Browser Check recorded ${passed} passed ${passed === 1 ? 'test' : 'tests'}.`;
-                  await checkpoint({ executionReply });
+                  await checkpoint({ executionReply: combinedReview && record.executionReply
+                    ? record.executionReply + '\n\n' + executionReply : executionReply });
                 } finally { signal.removeEventListener('abort', abort); }
               }
             },
@@ -1134,11 +1139,12 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
         readBody: () => parseJsonBody(req),
       }, {
         actorId: ownerId,
-        repository: reviewRepository(auth.client),
+        repository: new SupabaseStaticReviewRepository(auth.client, ownerId),
         orchestrator: await reviewRuntime(auth, sourceIndexes, reviewRuntimes, codeReviewQueue),
         requireProjectMember: projectId => authGateway.requireProjectMember(auth, projectId),
         getArtifact: artifactId => getClientArtifact(auth.client, ownerId, artifactId),
         readArtifactContent: artifactId => readClientArtifactContent(auth.client, ownerId, artifactId),
+        readRequirementText: async artifact => (await verifiedRequirementSourceText(artifact, await readClientArtifactBytes(auth.client, ownerId, artifact))).text,
         modelProvider: createGroundingModelProvider(auth.client, ownerId),
         presentReview: toClientStaticSession,
         onReviewCompletion: (completion, label) => {

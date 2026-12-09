@@ -5,7 +5,7 @@ import { DynamicContractError } from '../dynamic/types.js';
 import { browserTargets, clarifiedBrowserTarget } from './verification.js';
 import { compactCanonicalJson } from '../report/canonical.js';
 import { isSavedObjectiveOnlyQuestion, presentBrowserCoverage, presentCheckStatus, presentSavedSelection, SOURCE_EXCERPT_UNAVAILABLE } from './savedExplanation.js';
-import { asksForProjectCoverage, asksForProjectStatus, asksForUnscopedBrowserCheck, asksForUnscopedReview, conversationApproval, conversationQuestionOptions, isCodeReviewChoice, namedReviewScope } from './intent.js';
+import { asksForProjectCoverage, asksForProjectStatus, asksForSavedCheckScope, asksForUnscopedBrowserCheck, asksForUnscopedReview, conversationApproval, conversationQuestionOptions, isCheckModeQuestion, isCodeReviewChoice, namedReviewCheckMode, namedReviewScope } from './intent.js';
 import { resolveAttachmentNames } from './attachmentNames.js';
 import { ReviewCancelledError } from '../review/retry.js';
 
@@ -226,7 +226,7 @@ export function validateConversationPlan(raw: unknown, evidence: Evidence[], mod
 
 function validatePlanWithLiteralRecall(raw: unknown, record: ConversationRequest, evidence: Evidence[], earlierTurns: Evidence[], browserTargetFromUser: boolean) {
   try {
-    return validateConversationPlan(raw, evidence, record.input.mode, earlierTurns, browserTargetFromUser);
+    return validateConversationPlan(raw, evidence, record.resolvedCheckMode ?? record.input.mode, earlierTurns, browserTargetFromUser);
   } catch (error) {
     const plan = raw as Partial<ConversationPlan> | null;
     const previous = evidence.find(item => item.kind === 'prior_reply') ?? earlierTurns.at(-1);
@@ -312,8 +312,9 @@ function planNamedReview(record: ConversationRequest, evidence: Evidence[]): Con
     ? record.continuation.answer : record.reviewContinuation?.text ?? record.input.text;
   if (!namedReviewScope(scopeText)) return null;
   const clarify = (reply: string): ConversationPlan => ({ action: 'clarify', reply, citations: [], scope: [] });
-  if (record.input.mode === 'browser' && !record.reviewContinuation) return { ...clarify('Run a Code Review of the requested module?'),
-    questionOptions: ['Code review only', 'Keep Browser mode'] };
+  if (record.input.mode === 'browser' && !record.reviewContinuation && !record.resolvedCheckMode) {
+    return { ...clarify('Which Check mode should I use?'), questionOptions: ['Code', 'Code and Browser'] };
+  }
   const inventory = evidence.find(item => item.id === 'module:' + record.projectId);
   if (!inventory) return clarify('Send the folder name without the saved Check or problem attachment so I can scope the Review to that folder.');
   const { roots, rootCount, count } = JSON.parse(inventory.text) as { roots: string[]; rootCount: number; count: number };
@@ -322,7 +323,7 @@ function planNamedReview(record: ConversationRequest, evidence: Evidence[]): Con
   if (rootCount > 1) return clarify(`Which folder should I review? I found these matches:\n\n${roots.map(root => `- \`${root.replaceAll('`', '')}\``).join('\n')}`);
   if (sources.length !== count) return clarify('That module exceeds the scoped Review limit. Which subfolder should I review?');
   return { action: 'code', citations: [inventory.id], scope: sources.map(item => item.artifactId!),
-    reply: `**Code Review scope**\n\n- Folder or file: \`${roots[0].replaceAll('`', '')}\`\n- Saved repository files: **${count}**` };
+    reply: `**Code Review scope**\n\n- Folder or file: \`${roots[0].replaceAll('`', '')}\`\n- Saved repository files: **${count}**${record.resolvedCheckMode === 'both' ? '\n- Browser: test the requested behavior in the app.' : ''}` };
 }
 
 function recallProjectName(record: ConversationRequest, evidence: Evidence[], earlierTurns: Evidence[]): unknown {
@@ -379,7 +380,10 @@ export class ConversationRuntime {
   async accept(projectId: string, input: ConversationInput, deps: ConversationDeps) {
     await deps.authorize(projectId);
     const now = new Date().toISOString();
+    const resolvedCheckMode = !input.replyToTurnId && !input.references.length
+      ? namedReviewCheckMode(input.text, input.mode, input.permission) : undefined;
     const record: ConversationRequest = {
+      ...(resolvedCheckMode && { resolvedCheckMode }),
       id: input.id, projectId, ownerId: deps.ownerId, input, inputHash: hash(input), revision: 0,
       state: 'accepted', workerId: this.workerId, leaseUntil: new Date(Date.now() + 120_000).toISOString(),
       policyVersion: CONVERSATION_POLICY_VERSION, createdAt: now, updatedAt: now, events: [{ stage: 'accepted', at: now }],
@@ -430,6 +434,7 @@ export class ConversationRuntime {
     const question = pendingConversationQuestion(record)
       ?? record.questions?.find(item => item.id === questionId);
     if (!question || questionId !== question.id) throw new DynamicContractError(409, 'This question changed. Check the saved response.');
+    const checkModeQuestion = isCheckModeQuestion(question.text, question.options);
     let answerText: string;
     if (answer?.kind === 'option') {
       if (!Number.isInteger(answer.selectedOption) || question.options[answer.selectedOption] === undefined) {
@@ -437,6 +442,7 @@ export class ConversationRuntime {
       }
       answerText = question.options[answer.selectedOption];
     } else if (answer?.kind === 'custom') {
+      if (checkModeQuestion) throw new DynamicContractError(400, 'Choose Code or Code and Browser.');
       answerText = typeof answer.text === 'string' ? answer.text.trim() : '';
       if (!answerText || answerText.length > 2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(answerText)) {
         throw new DynamicContractError(400, 'Enter a short answer to the question.');
@@ -482,7 +488,7 @@ export class ConversationRuntime {
       }
     };
 
-    if (codeReview && !record.reviewId && !record.autoTestId) {
+    if ((codeReview || checkModeQuestion) && !record.reviewId && !record.autoTestId) {
       let source: ConversationRequest | undefined;
       let historyUnavailable = false;
       try { source = await this.findQuestionReviewSource(record, deps); }
@@ -497,7 +503,9 @@ export class ConversationRuntime {
           ...saveClarification({ ...record, questions } as ConversationRequest, reply) });
         return saved.record;
       }
-      const saved = await saveAnswerPatch({ continuation, reviewContinuation, reply: undefined, replyFormat: undefined, replyOrigin: undefined,
+      const saved = await saveAnswerPatch({ continuation, reviewContinuation,
+        resolvedCheckMode: checkModeQuestion && selectedOption === 1 ? 'both' : 'code',
+        reply: undefined, replyFormat: undefined, replyOrigin: undefined,
         answerUnavailable: undefined, action: undefined, citations: undefined, scope: undefined, state: 'accepted', workerId: this.workerId,
         leaseUntil: new Date(Date.now() + 120_000).toISOString(),
         ...(askFirst || source.id !== record.id ? { input: { ...record.input, permission: 'ask' as const } } : {}) });
@@ -630,7 +638,15 @@ export class ConversationRuntime {
         await checkpoint({ ...presentCheckStatus(current), state: 'completed' });
         return;
       }
-      if (deps.held(record.projectId)) { await checkpoint({ state: 'paused', failureReason: 'assessment_hold', error: 'AI assessment is paused. Send a new request after resuming.' }); return; }
+      const scopeQuestion = !confirmed && !resumed && !record.input.replyToTurnId
+        && asksForSavedCheckScope(text) && record.input.references.every(ref =>
+          (ref.reviewId || ref.autoTestId) && !ref.artifactId && !ref.findingId && !ref.testId);
+      if (scopeQuestion && !record.input.references.length) {
+        await checkpoint({ state: 'completed', action: 'clarify', citations: [], scope: [],
+          reply: 'Which saved Check do you mean? Use @ to attach the Check so I can read its saved scope.' });
+        return;
+      }
+      if (!scopeQuestion && deps.held(record.projectId)) { await checkpoint({ state: 'paused', failureReason: 'assessment_hold', error: 'AI assessment is paused. Send a new request after resuming.' }); return; }
       if (!confirmed) {
         await checkpoint({ state: 'planning' });
         const targetId = record.input.replyToTurnId;
@@ -682,7 +698,7 @@ export class ConversationRuntime {
           return;
         }
         const namedReview = prior || record.continuation && !record.reviewContinuation ? null : planNamedReview(record, current);
-        const { earlierTurns, recall } = namedReview || prior ? { earlierTurns: [], recall: undefined }
+        const { earlierTurns, recall } = scopeQuestion || namedReview || prior ? { earlierTurns: [], recall: undefined }
           : await recallEarlierTurns(record, deps.store, Math.min(MAX_RECALL_CHARACTERS, MAX_CONTEXT_CHARACTERS - promptLength + 2));
         if (compactCanonicalJson({ request: text, mode: record.reviewContinuation ? 'code' : record.input.mode, evidence, earlierTurns }).length > MAX_CONTEXT_CHARACTERS) {
           await checkpoint({ state: 'failed', failureStage: 'context', failureReason: 'context_limit', error: 'The selected evidence exceeds the context limit.' });
@@ -700,7 +716,7 @@ export class ConversationRuntime {
           && record.input.references.some(reference => reference.reviewId || reference.autoTestId)
           && record.input.references.every(reference => !reference.findingId && !reference.testId && !reference.artifactId);
         const savedSelection = record.input.references.length
-          ? presentSavedSelection(current, savedOverview || objectiveOnly, text) : null;
+          ? presentSavedSelection(current, savedOverview || objectiveOnly || scopeQuestion, text) : null;
         const attachmentNames = resolveAttachmentNames(record.input.references, current);
         const resolvedReferences = (savedSelection?.explanation?.sections ?? []).flatMap(section => section.evidenceId && section.title
           ? [{ id: section.evidenceId, label: section.title.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 160) }] : []).slice(0, 6);
@@ -730,18 +746,26 @@ export class ConversationRuntime {
           && /\b(?:excerpt|source snippet|code snippet)\b/i.test(text)
           && !/\b(?:run|start|rerun|verify|retest)\b/i.test(text)
           && savedSelection?.explanation?.sections.some(section => section.problem?.evidenceUnavailable);
-        if (savedSelection && (savedOverview || browserCoverage || objectiveOnly || asksAboutMissingExcerpt)) {
+        if (scopeQuestion && !savedSelection) {
+          await checkpoint({ state: 'completed', action: 'clarify', citations: [], scope: [],
+            reply: 'The scope for that saved Check is unavailable. Use @ to select a saved Check with available evidence.' });
+          return;
+        }
+        if (savedSelection && (savedOverview || browserCoverage || objectiveOnly || scopeQuestion || asksAboutMissingExcerpt)) {
           await checkpoint({ ...savedSelection, ...((browserCoverage || objectiveOnly) && { replyFormat: 'markdown' }),
             ...(browserCoverage && { reply: browserCoverage }), replyOrigin: 'saved_evidence', state: 'completed' });
           return;
         }
         failureStage = 'planning';
         const clarifiedTarget = clarifiedBrowserTarget(record);
+        const directNamedReview = namedReview?.action === 'code'
+          && (record.resolvedCheckMode === 'both' || /\bfeature[.!?]?$/i.test(authorityText.trim()))
+          ? { ...namedReview, executionIntent: 'current_request' } : null;
         const recalled = prior ? null : recallProjectName(record, current, earlierTurns);
         let raw: unknown;
         try {
-          if (namedReview?.action !== 'clarify' && !recalled) await checkpoint({}, { stage: 'preparing_answer' });
-          raw = (namedReview?.action === 'clarify' ? namedReview : null) ?? recalled ?? await deps.plan(record, evidence, signal, earlierTurns);
+          if (namedReview?.action !== 'clarify' && !directNamedReview && !recalled) await checkpoint({}, { stage: 'preparing_answer' });
+          raw = (namedReview?.action === 'clarify' ? namedReview : directNamedReview) ?? recalled ?? await deps.plan(record, evidence, signal, earlierTurns);
         } catch (error) {
           if (!savedSelection || prior || signal.aborted || !(error instanceof ReviewCancelledError)) throw error;
           await checkpoint({ ...savedSelection, replyOrigin: 'saved_evidence', answerUnavailable: true, state: 'completed' });

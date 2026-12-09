@@ -21,7 +21,9 @@ function createStaticReviewOrchestrator(deps: Parameters<typeof createRawStaticR
   const wrap = (provider: StaticAnalysisModelProvider | undefined): StaticAnalysisModelProvider | undefined => provider && ({
     analyze: async request => isCandidateSupportRequest(request)
       ? { result: candidateSupportResult(request), settings: { provider: 'fixture', apiFormat: 'openai-compatible', model: 'offline' } }
-      : provider.analyze(request),
+      : request.stage === 'model_analysis:artifact_governance'
+        ? { result: { categories: [] }, settings: { provider: 'fixture', apiFormat: 'openai-compatible', model: 'offline' } }
+        : provider.analyze(request),
   });
   const resolver = deps.modelProviderResolver;
   return createRawStaticReviewOrchestrator({
@@ -90,12 +92,64 @@ function parallelReviewDependencies(repository: InMemoryStaticReviewRepository) 
   };
 }
 
+const emptyBatchResponseSettings = { provider: 'fixture', apiFormat: 'openai-compatible', model: 'offline' } as const;
+
 function emptyBatchResponse(request: StaticModelRequest) {
   return { result: { featureAssessments: completeFeatureAssessments(request), findings: [] },
-    settings: { provider: 'fixture' as const, apiFormat: 'openai-compatible' as const, model: 'offline' } };
+    settings: emptyBatchResponseSettings };
 }
 
 describe('Parallel Code Review execution', () => {
+  it('refills the same worker slots after the first round and reviews governance alongside code', async () => {
+    const repository = new InMemoryStaticReviewRepository();
+    const standard = { ...artifact, id: 'standard', type: 'coding_standard' as const,
+      source: 'documents' as const, fileName: 'coding-standards.md', filePath: 'docs/coding-standards.md' };
+    const design = { ...standard, id: 'design', type: 'design' as const, fileName: 'design.md', filePath: 'docs/design.md' };
+    const selected = [artifact, standard, design];
+    const standardText = 'Use only single quotes.\nUse only double quotes.';
+    const designText = 'The order service returns the original order number.';
+    const deps = parallelReviewDependencies(repository);
+    const settings = emptyBatchResponseSettings;
+    const calls: Array<{ request: StaticModelRequest; finish: () => void }> = [];
+    const orchestrator = createRawStaticReviewOrchestrator({ ...deps, artifacts: async () => selected,
+      readArtifactContent: async item => item.id === standard.id ? standardText : item.id === design.id ? designText
+        : (await deps.readArtifactContent()).split('\n').slice(0, 6).join('\n'),
+      modelProvider: { analyze: async request => {
+        if (isCandidateSupportRequest(request)) return { settings, result: candidateSupportResult(request) };
+        await new Promise<void>(finish => { calls.push({ request, finish }); });
+        if (request.stage === 'model_analysis:artifact_governance') return { settings, result: { categories: [
+          { kind: 'standards', presence: 'provided', quality: 'unclear', items: [{ document: { artifactId: standard.id, line: 1, excerpt: 'Use only single quotes.' }, code: null, verdict: 'unchecked' }] },
+          { kind: 'design', presence: 'provided', quality: 'clear', items: [{ document: { artifactId: design.id, line: 1, excerpt: designText }, code: null, verdict: 'unchecked' }] },
+        ] } };
+        const response = emptyBatchResponse(request);
+        if (request.systemPrompt.includes('each supported defect as category document')) {
+          return { ...response, result: { ...response.result, findings: [{ title: 'Conflicting quote rules', description: 'Both quote styles are mandatory.',
+            severity: 'medium', category: 'maintainability', filePath: standard.filePath, lineNumber: 1, evidence: standardText,
+            recommendation: 'Choose one quote style.', confidence: 'high' }] } };
+        }
+        return response;
+      } },
+    });
+    const review = await orchestrator.start({ projectId: artifact.projectId, reviewType: 'code_review', artifacts: selected });
+    await vi.waitFor(() => expect(calls).toHaveLength(3));
+    const firstRound = [...calls];
+    const governance = firstRound.find(call => call.request.stage === 'model_analysis:artifact_governance');
+    expect(governance?.request.reviewWorker).toBe(3);
+    for (const call of firstRound) call.finish();
+    await vi.waitFor(() => expect(calls).toHaveLength(6));
+    expect(calls.slice(3).map(call => call.request.reviewWorker).sort()).toEqual([1, 2, 3]);
+    for (const call of calls.slice(3)) call.finish();
+    await vi.waitFor(() => expect(calls).toHaveLength(9));
+    for (const call of calls.slice(6)) call.finish();
+    expect(await review.completion).toMatchObject({ modelStatus: 'succeeded', modelFindingCount: 1 });
+    expect(repository.audits).toContainEqual(expect.objectContaining({ event: 'review_live_finding_titles', detail: expect.objectContaining({
+      issues: expect.arrayContaining([expect.objectContaining({ title: 'Conflicting quote rules', category: 'document' })]),
+    }) }));
+    expect(repository.audits).toContainEqual(expect.objectContaining({ event: 'review_assessment_batch_finished', detail: expect.objectContaining({
+      batchId: 'model_analysis:artifact_governance', worker: 3, outcome: 'unverified',
+    }) }));
+  });
+
   it('shares three workers across batches and queues another project until the whole review finishes', async () => {
     const repository = new InMemoryStaticReviewRepository();
     const startedRequests: StaticModelRequest[] = [];
@@ -130,6 +184,36 @@ describe('Parallel Code Review execution', () => {
     const finished = repository.audits.filter(event => event.reviewId === first.review.id && event.event === 'review_assessment_batch_finished');
     expect(finished).toHaveLength(Number(completion?.detail?.plannedBatches));
     expect(finished.every(event => event.detail?.outcome === 'verified')).toBe(true);
+  });
+
+  it('assigns independent conflicts to free workers during final evidence verification', async () => {
+    const repository = new InMemoryStaticReviewRepository();
+    const deps = parallelReviewDependencies(repository);
+    const code = await deps.readArtifactContent();
+    const observations = ['Silent negative-input handling', 'Unexpected integer offset', 'Missing upper bound'].map((title, index) => ({
+      title, description: title, issueType: ['silent_fallback', 'integer_offset', 'upper_bound'][index],
+      severity: 'medium', category: 'behavior', filePath: artifact.filePath, lineNumber: index + 1,
+      evidence: code.split('\n')[index], recommendation: 'Document the expected input and output.', confidence: 'high',
+    }));
+    const sweeps = new Set<string>();
+    const conflicts = new Map<number, () => void>();
+    const orchestrator = createRawStaticReviewOrchestrator({ ...deps, modelProvider: { analyze: async request => {
+      const settings = emptyBatchResponseSettings;
+      if (isCandidateSupportRequest(request)) {
+        if (request.stage?.startsWith('model_analysis:resolve_conflict:')) {
+          await new Promise<void>(finish => { conflicts.set(request.reviewWorker!, finish); });
+        }
+        return { settings, result: candidateSupportResult(request, { disposition: sweeps.has(request.stage!) ? 'contradicted' : 'supported' }) };
+      }
+      const response = emptyBatchResponse(request);
+      if (!response.result.featureAssessments.length) sweeps.add(request.stage!);
+      const findings = observations.filter(observation => request.prompt.includes(observation.evidence));
+      return { ...response, result: { ...response.result, findings } };
+    } } });
+    const review = await orchestrator.start({ projectId: artifact.projectId, reviewType: 'code_review', artifacts: [artifact] });
+    await vi.waitFor(() => expect([...conflicts.keys()].sort()).toEqual([1, 2, 3]));
+    for (const finish of conflicts.values()) finish();
+    expect(await review.completion).toMatchObject({ status: 'pending_approval', modelFindingCount: 3 });
   });
 
   it('drains sent requests after a capacity pause and records unfinished coverage without sending new work', async () => {

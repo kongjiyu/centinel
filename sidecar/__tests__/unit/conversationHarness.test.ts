@@ -284,6 +284,35 @@ describe('conversation request harness', () => {
     expect(deps.execute).not.toHaveBeenCalled();
   });
 
+  it.each(['what scope does this check covered', 'Which files did this check cover?'])(
+    'answers a saved scope question from the manifest without a model call: %s', async text => {
+      const { input, runtime, deps, store } = fixture();
+      deps.held = () => true;
+      vi.mocked(deps.resolve).mockResolvedValue([{ id: 'review:r1', hash: 'saved',
+        text: JSON.stringify({ name: 'Catalogue', status: 'completed', scopeMode: 'full', sourceCount: 12,
+          scopeExamples: ['src/orders.ts', 'docs/requirements.md'], coverageIncomplete: true }) }]);
+      await runtime.accept('project', { ...input, text, references: [{ reviewId: 'r1' }] }, deps);
+      const saved = await waitFor(store, input.id, 'completed');
+      expect(saved).toMatchObject({ action: 'explain', replyOrigin: 'saved_evidence', citations: ['review:r1'], scope: [] });
+      expect(saved.reply).toContain('Full review. The saved source list contains 12 files.');
+      expect(saved.reply).toContain('Examples from the saved source list: src/orders.ts, docs/requirements.md.');
+      expect(saved.reply).toContain('Some Code coverage remains unchecked.');
+      expect(deps.plan).not.toHaveBeenCalled();
+      expect(deps.execute).not.toHaveBeenCalled();
+    },
+  );
+
+  it('asks which Check an unattached scope question refers to without a model call', async () => {
+    const { input, runtime, deps, store } = fixture();
+    await runtime.accept('project', { ...input, text: 'what scope it cover', references: [] }, deps);
+    const saved = await waitFor(store, input.id, 'completed');
+    expect(saved).toMatchObject({ action: 'clarify', citations: [], scope: [] });
+    expect(saved.reply).toContain('Which saved Check do you mean?');
+    expect(deps.resolve).not.toHaveBeenCalled();
+    expect(deps.plan).not.toHaveBeenCalled();
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+
   it('keeps other fields in scope when an unavailable objective is part of a multi-part question', async () => {
     const { input, runtime, deps, store } = fixture();
     vi.mocked(deps.resolve).mockResolvedValue([{ id: 'review:r1', hash: 'saved',
@@ -489,7 +518,7 @@ describe('conversation request harness', () => {
     await runtime.accept('project', { ...input, mode, permission: 'ask', text: 'conduct a review on automation module' }, deps);
     const saved = await waitFor(store, input.id, mode === 'code' ? 'awaiting_permission' : 'completed');
     expect(saved).toMatchObject(mode === 'code' ? { action: 'code', scope: ['a'], reply: expect.stringContaining('cypress') }
-      : { action: 'clarify', scope: [], questionOptions: ['Code review only', 'Keep Browser mode'] });
+      : { action: 'clarify', scope: [], questionOptions: ['Code', 'Code and Browser'] });
     expect(deps.execute).not.toHaveBeenCalled();
     expect(deps.plan).toHaveBeenCalledTimes(mode === 'code' ? 1 : 0);
     let waiting = saved;
@@ -506,19 +535,60 @@ describe('conversation request harness', () => {
     expect(deps.execute).toHaveBeenCalledOnce();
   });
 
-  it.each([false, true])('honors the current Ask first setting when answering a new Code choice (%s)', async askFirst => {
+  it.each([
+    ['auto', 'I want to review order feature', 'code'],
+    ['bypass', 'I want to review order feature', 'code'],
+    ['auto', 'I want to review order feature in Code and Browser', 'both'],
+    ['bypass', 'I want to review order feature in Code and Browser', 'both'],
+  ] as const)('routes a Browser composer to the requested Review mode under %s', async (permission, text, expectedMode) => {
+    const { input, runtime, deps, store } = fixture();
+    const sources = [
+      { id: 'module:project', text: '{"roots":["src/orders.js"],"rootCount":1,"count":1}', hash: 'module' },
+      { id: 'module-source:orders', artifactId: 'orders', text: '{"path":"src/orders.js"}', hash: 'file' },
+    ];
+    vi.mocked(deps.resolve).mockResolvedValue(sources);
+    await runtime.accept('project', { ...input, mode: 'browser', permission, text }, deps);
+    const saved = await waitFor(store, input.id, 'completed');
+    expect(saved).toMatchObject({ action: 'code', scope: ['orders'], resolvedCheckMode: expectedMode });
+    expect(saved.pendingQuestionId).toBeUndefined();
+    expect(deps.plan).not.toHaveBeenCalled();
+    expect(deps.execute).toHaveBeenCalledOnce();
+  });
+
+  it('accepts only the saved mode choices and asks for approval before running both', async () => {
+    const { input, runtime, deps, store } = fixture();
+    vi.mocked(deps.resolve).mockResolvedValue([
+      { id: 'module:project', text: '{"roots":["src/orders.js"],"rootCount":1,"count":1}', hash: 'module' },
+      { id: 'module-source:orders', artifactId: 'orders', text: '{"path":"src/orders.js"}', hash: 'file' },
+    ]);
+    await runtime.accept('project', { ...input, mode: 'browser', permission: 'ask', text: 'I want to review order feature' }, deps);
+    const question = await waitFor(store, input.id, 'completed');
+    const selection = { revision: question.revision, questionId: question.pendingQuestionId! };
+    expect(question).toMatchObject({ questionOptions: ['Code', 'Code and Browser'] });
+    await expect(runtime.answerQuestion(structuredClone(question), { ...selection, answer: { kind: 'custom', text: 'Other' } }, deps))
+      .rejects.toThrow('Choose Code or Code and Browser.');
+    await runtime.answerQuestion(question, { ...selection, answer: { kind: 'option', selectedOption: 1 } }, deps);
+    const waiting = await waitFor(store, input.id, 'awaiting_permission');
+    expect(waiting).toMatchObject({ action: 'code', scope: ['orders'], resolvedCheckMode: 'both' });
+    expect(deps.execute).not.toHaveBeenCalled();
+    await runtime.confirm(waiting, waiting.revision, deps);
+    expect(await waitFor(store, input.id, 'completed')).toMatchObject({ resolvedCheckMode: 'both' });
+    expect(deps.execute).toHaveBeenCalledOnce();
+  });
+
+  it('shows the two modes for an unqualified Review in Ask first', async () => {
     const { input, runtime, deps, store } = fixture();
     vi.mocked(deps.resolve).mockResolvedValue([
       { id: 'module:project', text: '{"roots":["cypress"],"rootCount":1,"count":1}', hash: 'module' },
       { id: 'module-source:a', artifactId: 'a', text: '{}', hash: 'file' },
     ]);
     vi.mocked(deps.plan).mockResolvedValue({ executionIntent: 'current_request', action: 'code' });
-    await runtime.accept('project', { ...input, mode: 'browser', permission: 'auto', text: 'Review cypress' }, deps);
+    await runtime.accept('project', { ...input, mode: 'browser', permission: 'ask', text: 'Review cypress' }, deps);
     const question = await waitFor(store, input.id, 'completed');
     await runtime.answerQuestion(question, { revision: question.revision, questionId: question.pendingQuestionId!,
-      answer: { kind: 'option', selectedOption: 0 } }, deps, askFirst);
-    await waitFor(store, input.id, askFirst ? 'awaiting_permission' : 'completed');
-    expect(deps.execute).toHaveBeenCalledTimes(askFirst ? 0 : 1);
+      answer: { kind: 'option', selectedOption: 0 } }, deps);
+    await waitFor(store, input.id, 'awaiting_permission');
+    expect(deps.execute).not.toHaveBeenCalled();
     expect(deps.plan).toHaveBeenCalledOnce();
   });
   it.each(['auto', 'ask'] as const)('uses only the bound source for a Code fallback after Browser startup failure (%s)', async permission => {

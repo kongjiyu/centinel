@@ -184,8 +184,16 @@ export function ConversationTurn({ request, onQuote, replySourceExcerpt, onOpenP
   const attachments = messageAttachments(request, explanation, artifacts);
   const options = conversationQuestionOptions(request);
   const selected = request.selectedOption === undefined ? undefined : options[request.selectedOption];
+  const savedAnswers = (request.questions ?? []).flatMap(question => question.answer
+    ? [{ id: question.id, question: question.text, answer: question.answer }] : []);
+  const legacyQuestion = request.reviewContinuation?.question ?? (request.action === 'clarify' || request.action === 'explain' ? request.reply : undefined);
+  const answers = savedAnswers.length || !selected || !legacyQuestion ? savedAnswers : [{
+    id: request.id,
+    question: legacyQuestion,
+    answer: { text: selected, answeredAt: request.updatedAt, automatic: false },
+  }];
   const failure = conversationFailureDetails(request);
-  const showReply = !failure && !!request.reply && (!executionCard || request.state === 'awaiting_permission')
+  const showReply = !failure && !!request.reply && !answers.some(item => item.question === request.reply) && (!executionCard || request.state === 'awaiting_permission')
     && (request.replyOrigin !== 'saved_evidence' || !explanation?.sections.length
       || (request.replyFormat === 'markdown' && !request.answerUnavailable));
   const continueReview = async () => {
@@ -235,7 +243,7 @@ export function ConversationTurn({ request, onQuote, replySourceExcerpt, onOpenP
         {attachments.map(([key, item]) => <ConversationAttachment key={key} {...item} />)}
       </ul>}
     </> : undefined} />;
-  if (options.length && selected === undefined && !failure) return <div className="pc-turn" data-conversation-key={anchorKey}>{message}</div>;
+  if (options.length && selected === undefined && !answers.length && !failure) return <div className="pc-turn" data-conversation-key={anchorKey}>{message}</div>;
   const progress = (work: CheckWorkBranches = {}, currentWork?: ReactNode) => {
     const progressSummary = <>
         {active && <Icon icon={LoaderCircle} className="ci-spin" />}
@@ -262,14 +270,16 @@ export function ConversationTurn({ request, onQuote, replySourceExcerpt, onOpenP
   };
   return <div className="pc-turn pc-conversation-request" data-conversation-key={anchorKey}>
     {message}
+    {answers.map(({ id, question, answer }) => answer.automatic
+      ? <p key={id} className="pc-label">Centinel selected automatically: {answer.text}</p>
+      : <ConversationMessage key={id} text={answer.text} at={answer.answeredAt} attachments={
+        <blockquote className="pc-reply-attribution pc-question-quote" aria-label="Quoted question">
+          <Quote size={14} aria-hidden="true" />
+          <div className="pc-markdown"><ReactMarkdown skipHtml disallowedElements={['img']} components={{ a: ({ children }) => <span>{children}</span> }}>{question}</ReactMarkdown></div>
+        </blockquote>
+      } />)}
     {typeof executionCard === 'function' ? executionCard(progress) : <>{progress()}{executionCard}</>}
     {explanation?.sections.length ? <ConversationEvidence explanation={explanation} projectId={request.projectId} references={request.input.references} onOpenProblem={onOpenProblem} /> : null}
-    {request.reviewContinuation && <>
-      <p className="pc-label">Question</p>
-      <div className="pc-markdown"><ReactMarkdown skipHtml disallowedElements={['img']} components={{ a: ({ children }) => <span>{children}</span> }}>{request.reviewContinuation.question}</ReactMarkdown></div>
-      {selected && <p className="pc-msg is-me"><strong>You selected</strong> {selected}</p>}
-    </>}
-    {showReply && selected && !request.reviewContinuation && <p className="pc-label pc-reply-heading">Question</p>}
     {showReply && <div className={`pc-agent-message${explanation?.sections.length ? ' is-evidence-reply' : ''}`}>
     {request.replyOrigin === 'saved_recall' || request.replyFormat !== 'markdown'
       ? <p className="pc-ai-text pc-ai-reply-literal">{request.reply}</p>
@@ -297,7 +307,6 @@ export function ConversationTurn({ request, onQuote, replySourceExcerpt, onOpenP
         <Quote size={14} aria-hidden="true" />
       </button>}
     </div></div>}
-    {selected && !request.reviewContinuation && <p className="pc-msg is-me"><strong>You selected</strong> {selected}</p>}
     {owner === request.ownerId && request.state === 'completed' && !request.reviewContinuation && !request.reviewId && !request.autoTestId
       && isCodeReviewChoice(request.reply, selected) && <div><button type="button" className="ck-button is-small" disabled={busy} onClick={() => void continueReview()}>Continue Code Review</button></div>}
     {request.fallbackReason && <p role="status">{request.state === 'awaiting_permission' ? 'The app could not start. Approve a Code-only check of the same sources.' : 'The app could not start. This check switched to Code only.'}</p>}

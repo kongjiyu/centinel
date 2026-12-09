@@ -8,7 +8,7 @@ import { centinelHome } from '../paths.js';
 export const PDF_TEXT_POLICY = 'pdfjs-6.4.299-text-v2';
 export const isPdfSource = (artifact: Pick<Artifact, 'fileName'>) => /\.pdf$/i.test(artifact.fileName);
 export const sourceByteHash = (bytes: Uint8Array) => crypto.createHash('sha256').update(bytes).digest('hex');
-export type VerifiedSourceText = Readonly<{ text: string; pageCount?: number; policy?: string }>;
+export type VerifiedSourceText = Readonly<{ text: string; pageCount?: number; hasExtractableText?: boolean; policy?: string }>;
 type TextReader = (artifact: Artifact, signal?: AbortSignal) => Promise<string>;
 const issuedTexts = new WeakMap<VerifiedSourceText, { hash: string; fileName: string }>();
 const readerTexts = new WeakMap<TextReader, Map<string, { identity: string; result: VerifiedSourceText }>>();
@@ -55,7 +55,7 @@ export async function verifiedSourceText(artifact: Pick<Artifact, 'fileName' | '
   const result = await new Promise<VerifiedSourceText>((resolve, reject) => {
     const worker = new Worker(new URL('./pdfTextWorker.mjs', import.meta.url), { workerData: { bytes: copy, allowImageOnly }, transferList: [copy.buffer], env: {}, resourceLimits: { maxOldGenerationSizeMb: 512 } });
     let settled = false;
-    const finish = (error?: Error, value?: { text: string; pageCount: number }) => {
+    const finish = (error?: Error, value?: { text: string; pageCount: number; hasExtractableText: boolean }) => {
       if (settled) return; settled = true; clearTimeout(timer); signal?.removeEventListener('abort', abort); void worker.terminate();
       if (error) reject(error); else resolve(issueText(artifact, { ...value!, policy: PDF_TEXT_POLICY }));
     };
@@ -64,7 +64,7 @@ export async function verifiedSourceText(artifact: Pick<Artifact, 'fileName' | '
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
     worker.once('message', value => {
-      if (!value || typeof value.text !== 'string' || !Number.isInteger(value.pageCount) || value.text.length > 2100000) finish(new Error('PDF text is unavailable, encrypted, image-only, malformed or exceeds extraction limits.'));
+      if (!value || typeof value.text !== 'string' || !Number.isInteger(value.pageCount) || typeof value.hasExtractableText !== 'boolean' || value.text.length > 2100000) finish(new Error('PDF text is unavailable, encrypted, image-only, malformed or exceeds extraction limits.'));
       else finish(undefined, value);
     });
     worker.once('error', () => finish(new Error('PDF text extraction failed.')));

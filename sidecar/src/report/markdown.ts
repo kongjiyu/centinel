@@ -299,6 +299,8 @@ export function renderProjectReportMarkdown(snapshot: ProjectReportSnapshot): st
       '',
     );
     if (review.session.failureReason) lines.push('**Failure reason:** ' + plainText(review.session.failureReason), '');
+    if (review.session.governanceNotes?.length) lines.push('### Document-related concerns', '',
+      ...review.session.governanceNotes.map(note => '- ' + plainText(note)), '');
     if (review.decision?.comment) lines.push('**Decision feedback:** ' + plainText(review.decision.comment), '');
     if (review.decision?.reviewer) lines.push('**Reviewer:** ' + plainText(review.decision.reviewer), '');
     if (review.decision?.attachments.length) {

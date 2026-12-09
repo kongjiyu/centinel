@@ -13,7 +13,7 @@ it('expands and collapses a saved Check with separate Code and Browser evidence'
     check: {
       mode: 'both', objective: 'Exercise the catalogue',
       code: {
-        status: 'completed', problemCount: 1, moreProblems: 0, sourceCount: 2, scopeMode: 'full', sourceScope: ['src/orders/handler.ts'],
+        status: 'completed', coverageIncomplete: true, problemCount: 1, moreProblems: 0, sourceCount: 2, scopeMode: 'full', sourceScope: ['src/orders/handler.ts'],
         problems: [{ kind: 'code', title: 'Ownership guard is missing', category: 'security', risk: 'high',
           reviewId: 'review', originalStatus: 'new', currentStatus: 'Resolved', description: 'Another account can read this order.',
           recommendation: 'Check order ownership before returning the record.', evidenceUnavailable: true }],
@@ -40,8 +40,8 @@ it('expands and collapses a saved Check with separate Code and Browser evidence'
   expect(within(card).queryByRole('button', { name: 'Open original Check' })).not.toBeInTheDocument();
   await userEvent.click(toggle);
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  expect(within(card).getByRole('region', { name: 'Found in code' })).toBeInTheDocument();
-  expect(within(card).getByRole('region', { name: 'Proven in the browser' })).toBeInTheDocument();
+  expect(within(within(card).getByRole('region', { name: 'Found in code' })).getByText('Completed with gaps')).toBeVisible();
+  expect(within(within(card).getByRole('region', { name: 'Proven in the browser' })).getByText('Completed')).toBeVisible();
   expect(within(card).queryByText('Exercise the catalogue')).not.toBeInTheDocument();
   expect(within(card).queryByText(/Requested scope mode|Saved manifest paths|Browser source paths/)).not.toBeInTheDocument();
   await userEvent.click(within(card).getByText('Ownership guard is missing'));
@@ -60,6 +60,23 @@ it('expands and collapses a saved Check with separate Code and Browser evidence'
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(within(card).queryByRole('region', { name: 'Found in code' })).not.toBeInTheDocument();
   expect(within(card).getByText('Requirements not met')).toBeVisible();
+});
+
+it.each([
+  { status: 'pending_approval', coverageIncomplete: true, limitations: [], label: 'Completed with gaps' },
+  { status: 'completed', coverageIncomplete: undefined, limitations: ['Some Code coverage is incomplete.'], label: 'Completed with gaps' },
+  { status: 'pending_approval', coverageIncomplete: undefined, limitations: [], label: 'Completed' },
+  { status: 'failed', coverageIncomplete: true, limitations: [], label: 'Failed' },
+])('shows Code · $label for a saved $status Review', ({ status, coverageIncomplete, limitations, label }) => {
+  render(<ConversationEvidence projectId="project" explanation={{ sections: [{
+    evidenceId: 'review:saved', presentation: 'check', title: 'Sample Shop',
+    check: { mode: 'code', code: { status, coverageIncomplete } },
+    limitations,
+  }] }} />);
+
+  const toggle = screen.getByRole('button', { name: /Sample Shop/ });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(within(toggle).getByText(`Code · ${label}`)).toBeVisible();
 });
 
 it('reuses the original standalone Problem renderer for a historical code occurrence', async () => {

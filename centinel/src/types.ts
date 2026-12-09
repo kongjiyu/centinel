@@ -603,7 +603,19 @@ export type EvidenceContradictionDisposition = {
   updatedAt: string;
 };
 
+export type GovernanceReference = { artifactId: string; path: string; version: string; line: number; excerpt: string };
+export type GovernanceResult = {
+  scopeComplete: boolean;
+  categories: {
+    kind: 'standards' | 'design';
+    presence: 'provided' | 'missing' | 'unknown';
+    quality: 'clear' | 'unclear' | 'unchecked';
+    items: { document: GovernanceReference; code?: GovernanceReference; verdict: 'conforms' | 'deviates' | 'unchecked' }[];
+  }[];
+};
+
 export type EvidenceSufficiencyAssessment = {
+  governance?: GovernanceResult;
   id: string;
   reviewId: string;
   projectId: string;

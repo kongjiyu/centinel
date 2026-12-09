@@ -27,6 +27,20 @@ const codeArtifact: Artifact = {
 };
 
 describe('Phase 2 requirement and standards grounding', () => {
+  it('uses the original Markdown feature heading and line for an exactly quoted behavior', async () => {
+    const content = '# Shop requirements\r\n## REQ-3 Checkout\r\n### Totals\r\n- Round totals to two decimal places.\r\n';
+    const provider = {
+      analyze: async () => ({
+        result: { requirements: [{ title: 'Price rounding', statement: 'Round totals to two decimal places.',
+          sourceLocator: { section: 'Invented group', lineStart: 100, excerpt: 'Round totals to two decimal places.' } }] },
+        settings: { provider: 'mimo', apiFormat: 'openai-compatible', model: 'test' },
+      }),
+    };
+    const [candidate] = await extractRequirementCandidates({ projectId: 'project-a', artifact: requirementArtifact, content },
+      provider, new InMemoryGroundingRepository());
+    expect(candidate.sourceLocator).toMatchObject({ filePath: 'requirements.md', section: 'REQ-3 Checkout', lineStart: 4, lineEnd: 4 });
+  });
+
   it('keeps extracted requirement and acceptance-criterion outputs pending human confirmation', async () => {
     const parsed = parseRequirementCandidateDrafts('project-a', requirementArtifact, 'rev-1', {
       requirements: [

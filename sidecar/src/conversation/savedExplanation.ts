@@ -1,4 +1,5 @@
 import type { ConversationPlan, Evidence } from './service.js';
+import { asksForSavedCheckScope } from './intent.js';
 import type { SavedConversationCheck, SavedConversationExplanation, SavedConversationProblem } from './types.js';
 
 export const SOURCE_EXCERPT_UNAVAILABLE = 'The original source excerpt is unavailable.';
@@ -21,6 +22,24 @@ function objectiveAnswer(check: SavedConversationCheck, requestText: string) {
     return `Saved Code objective: ${check.code.objective}\nSaved Browser objective: ${check.browser.objective}`;
   }
   return check.code?.objective || check.browser?.objective || 'Objective unavailable.';
+}
+
+function savedScopeAnswer(check: SavedConversationCheck) {
+  const parts: string[] = [];
+  if (check.code) {
+    const { scopeMode, sourceCount, sourceScope = [], coverageIncomplete } = check.code;
+    const mode = scopeMode === 'focused' ? 'Focused review' : scopeMode === 'full' ? 'Full review' : 'Scope mode unavailable';
+    const count = sourceCount === null || sourceCount === undefined ? 'The saved file count is unavailable.'
+      : `The saved source list contains ${sourceCount} ${sourceCount === 1 ? 'file' : 'files'}.`;
+    const paths = sourceScope.length ? `${sourceCount === sourceScope.length ? 'Saved files' : 'Examples from the saved source list'}: ${sourceScope.join(', ')}.` : '';
+    parts.push([`**Code scope:** ${mode}. ${count}`, paths, coverageIncomplete ? 'Some Code coverage remains unchecked.' : ''].filter(Boolean).join(' '));
+  }
+  if (check.browser) {
+    const { sourceScope = [] } = check.browser;
+    parts.push(sourceScope.length ? `**Browser scope:** Saved test source references include ${sourceScope.join(', ')}.`
+      : '**Browser scope:** No source paths are available in the saved tests.');
+  }
+  return parts.join('\n\n');
 }
 
 export function presentCheckStatus(evidence: Evidence[]): ConversationPlan {
@@ -234,12 +253,13 @@ export function presentSavedSelection(evidence: Evidence[], brief = false, reque
     const text = [title, objectiveLine, overview, files.length ? `Saved source paths: ${files.join(', ')}.` : '',
       qualities.length ? `Saved quality examples: ${qualities.join('; ')}.` : '', ...browserDetails, codeMore, browserMore, ...limitations].filter(Boolean).join(' ');
     const objectiveOnly = isSavedObjectiveOnlyQuestion(requestText);
-    const directObjectiveAnswer = objectiveOnly ? objectiveAnswer(check, requestText) : undefined;
+    const directAnswer = objectiveOnly ? objectiveAnswer(check, requestText)
+      : asksForSavedCheckScope(requestText) ? savedScopeAnswer(check) : undefined;
     const id = checkItem?.id ?? reviewItem?.id ?? browserItem!.id;
     items.push({ id, overview: overview, text, section: { presentation: 'check', title, check, summary: savedText(reviewData?.summary, 400),
       facts,
       points: qualities, limitations } });
-    if (directObjectiveAnswer) items[items.length - 1].overview = directObjectiveAnswer;
+    if (directAnswer) items[items.length - 1].overview = directAnswer;
     if (checkItem) handled.add(checkItem.id);
     if (reviewItem) handled.add(reviewItem.id);
     if (browserItem) handled.add(browserItem.id);
