@@ -1,6 +1,6 @@
 import { api, type CreateStaticSessionPayload } from '../api/client';
 import { projectLocalFolder } from './projectWorkspace';
-import type { Artifact, ArtifactType, Project } from '../types';
+import type { Artifact, ArtifactType, ConnectedSourceSyncRun, Project } from '../types';
 import { userFacingError } from '../utils/userFacingError';
 import { readPrefs } from './projectPrefs';
 import { getCheck, saveCheck, updateCheck } from './store';
@@ -123,8 +123,8 @@ async function prepare(checkId: string, input: StartCheckInput, deps: RunnerDeps
       });
       if (project) {
         // Refresh the saved copy so the Review sees the folder as it is now.
-        if (input.mode !== 'browser') {
-          const refreshed = await api.importRepoArtifacts(project.id, input.folder);
+        if (input.mode !== 'browser' && (!project.workspacePath || !project.ownerId || project.ownerId === sessionStorage.getItem('centinel:supabase-user-id'))) {
+          const refreshed = await api.importRepoArtifacts(project.id, input.folder, true);
           if (refreshed.complete === false) {
             const failures = refreshed.failures ?? [];
             if (!failures.length) note('The local file inventory could not be completed.');
@@ -161,9 +161,11 @@ async function prepare(checkId: string, input: StartCheckInput, deps: RunnerDeps
     }
 
     // 3. GitHub import finishes in the background; wait for it before reviewing.
-    if (input.githubUrl && !input.folder) {
+    if (!selectedProject && input.githubUrl && !input.folder) {
       updateCheck(checkId, { prepStep: 'github' });
       await waitForGithubImport(api, project.id);
+    } else if (input.mode !== 'browser' && (!project.ownerId || project.ownerId === sessionStorage.getItem('centinel:supabase-user-id'))) {
+      await refreshGitHubSources(api, project.id, () => updateCheck(checkId, { prepStep: 'github' }));
     }
 
     // 4. Code review.
@@ -242,6 +244,30 @@ async function waitForGithubImport(api: Api, projectId: string) {
     await sleep(3000);
   }
   throw new Error('The GitHub repository is still importing. Open the project under Details to follow it, then start the check again.');
+}
+
+async function refreshGitHubSources(api: Api, projectId: string, onSync: () => void) {
+  const sources = (await api.listConnectedSources(projectId)).filter(source => source.kind === 'github_repository'
+    && source.status === 'active' && source.selectedScope?.reviewSnapshot !== true);
+  if (!sources.length) return;
+  onSync();
+  const deadline = Date.now() + GITHUB_IMPORT_TIMEOUT_MS;
+  const wait = async (sourceId: string, run: ConnectedSourceSyncRun) => {
+    while (['queued', 'running', 'partial'].includes(run.status) && !run.errorCode && !run.retryable && Date.now() < deadline) {
+      await sleep(1_000);
+      const history = await api.getConnectedSourceSyncHistory(projectId, sourceId);
+      run = history.find(item => item.id === run.id) ?? run;
+    }
+    if (run.status !== 'success') throw new Error('GitHub source sync did not finish. Check Sources and try again.');
+  };
+  for (const source of sources) {
+    const previous = source.latestSyncRun;
+    if (previous && ['queued', 'running', 'partial'].includes(previous.status) && !previous.errorCode && !previous.retryable) {
+      await wait(source.id, previous);
+    }
+    const result = await api.syncConnectedSource(projectId, source.id, { maxPages: 1, idempotencyKey: newId() });
+    await wait(source.id, result.run);
+  }
 }
 
 async function startReview(api: Api, projectId: string, name: string, focus: string, sources: string[] = [], uploadedIds: string[] = []) {

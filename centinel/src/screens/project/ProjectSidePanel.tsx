@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, Download, LayoutList, LoaderCircle, Lock, Play, RotateCcw, Globe, ShieldCheck } from 'lucide-react';
 import { api } from '../../api/client';
 import { checkProblemSummary } from '../../check/result';
@@ -29,7 +29,7 @@ const DAY: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
  * Expanded over the conversation: risk counts, every problem with its evidence, requirements and sources
  * to manage, how it is tested and checks. Everything is read from saved records.
  */
-export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, artifacts, onSourcesChanged, codeFiles, mode, accountGiven, checks, onNavigate, onRunFullCheck, onRunAgain, checkLabel, onOpenCheck, onAsk, evidenceAssessment, loadError }: {
+export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, artifacts, onSourcesChanged, codeFiles, mode, accountGiven, checks, onNavigate, onRunFullCheck, onRunAgain, checkLabel, onOpenCheck, onAsk, evidenceAssessment, loadError, sourceReminder }: {
   project: Project; latest: LatestResult; onOpen(): void; open: boolean; onToggle(): void;
   artifacts: Artifact[]; onSourcesChanged(): void; codeFiles: number;
   mode: PermissionMode; accountGiven: boolean;
@@ -39,6 +39,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
   /** Opens a saved check in this panel instead of on its own page. */
   onOpenCheck?(check: ReturnType<typeof useChecks>[number]): void;
   loadError?: string | null;
+  sourceReminder?: ReactNode;
 }) {
   const [exporting, setExporting] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -135,6 +136,7 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
         </div>
       </div>
       {open && (message || loadError) && <p className="pc-empty pc-side-message" role="status">{message || loadError}</p>}
+      {open && sourceReminder}
       {!open ? (
         <div className="pc-side-body">
           <section className="pc-side-col pc-side-latest">

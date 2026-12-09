@@ -262,10 +262,12 @@ export class SupabaseConnectedSourceRepository implements ConnectedSourceReposit
     return required(mapSource(asRow(data)), 'connected-source');
   }
 
-  async listSourceItems(sourceId: string): Promise<ConnectedSourceItem[]> {
+  async listSourceItems(sourceId: string, signal?: AbortSignal): Promise<ConnectedSourceItem[]> {
     const items: ConnectedSourceItem[] = [];
     for (let offset = 0; ; offset += 1000) {
-      const { data, error } = await this.client.from('source_items').select('*').eq('source_id', sourceId).order('path').range(offset, offset + 999);
+      let query = this.client.from('source_items').select('*').eq('source_id', sourceId).order('path').range(offset, offset + 999);
+      if (signal) query = query.abortSignal(signal);
+      const { data, error } = await query;
       asMessage(error, 'connected-source item list');
       items.push(...(data ?? []).map(row => mapSourceItem(asRow(row))));
       if ((data ?? []).length < 1000) break;

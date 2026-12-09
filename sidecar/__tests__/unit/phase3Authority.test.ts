@@ -20,6 +20,21 @@ describe('project loading latency boundaries', () => {
     expect(loaded.find(item => item.id === 'remote')).toMatchObject({ sourceId: 'source-1', filePath: 'connected/source-1/blob-id', originalPath: 'src/file.ts', source: 'repository' });
     expect(loaded.find(item => item.id === 'local')).toMatchObject({ sourceId: null, originalPath: 'C:/repo/file.ts' });
   });
+
+  it('loads the active GitHub version and keeps removed sources out of new Reviews', async () => {
+    const source = { id: 'remote', project_id: 'project-1', source_id: 'source-1', path: 'connected/source-1/file.ts', name: 'file.ts', kind: 'connected_source',
+      metadata: { provider: 'github', sourcePath: 'file.ts' } };
+    const fake = fakeClient({ projects: [{ id: 'project-1', owner_id: 'user-1' }], artifacts: [source,
+      { ...source, id: 'local-removed', source_id: null, metadata: { source: 'repository', localRepositoryRemoved: true } }],
+      artifact_versions: [1, 2].map(number => ({ id: `v${number}`, artifact_id: 'remote', project_id: 'project-1', version_number: number, content_hash: `hash-${number}` })),
+      source_items: [{ id: 'item', project_id: 'project-1', source_id: 'source-1', path: 'file.ts', status: 'available', artifact_id: 'remote', artifact_version_id: 'v1' }],
+    });
+    const repository = new CentinelApplicationRepository(fake.client, 'user-1');
+    expect(await listClientArtifacts(repository, 'project-1')).toEqual([expect.objectContaining({ id: 'remote', versionId: 'v1', contentHash: 'hash-1' })]);
+    await fake.client.from('source_items').update({ status: 'removed' }).eq('id', 'item');
+    expect(await listClientArtifacts(repository, 'project-1')).toEqual([]);
+    expect(await repository.getArtifactVersion('project-1', 'v2')).toMatchObject({ id: 'v2' });
+  });
   it('returns project rows without waiting for pending Storage cleanup', async () => {
     const fake = fakeClient({ projects: [{ id: 'project-1', owner_id: 'user-1', name: 'Ready project' }] });
     const from = vi.mocked(fake.client.from).getMockImplementation()!;

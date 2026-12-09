@@ -336,6 +336,20 @@ export class CentinelApplicationRepository {
     return this.store.saveArtifact(input);
   }
 
+  async markLocalRepositoryArtifactRemoved(projectId: string, artifactId: string): Promise<void> {
+    await this.requireProjectMember(projectId);
+    const artifact = await this.client.from('artifacts').select('metadata').eq('project_id', projectId).eq('id', artifactId).maybeSingle();
+    if (artifact.error) throw new ApplicationRepositoryError('Local source removal could not be verified.');
+    if (!artifact.data) return;
+    const metadata = row(row(artifact.data).metadata);
+    if (metadata.source !== 'repository' || typeof metadata.originalPath !== 'string') {
+      throw new ApplicationRepositoryError('The removed file is outside the tracked local source.');
+    }
+    const result = await this.client.from('artifacts').update({ metadata: { ...metadata, localRepositoryRemoved: true } })
+      .eq('project_id', projectId).eq('id', artifactId);
+    if (result.error) throw new ApplicationRepositoryError('Local source removal could not be recorded.');
+  }
+
   async deleteArtifact(projectId: string, artifactId: string): Promise<boolean> {
     await this.requireProjectMember(projectId);
     const artifact = await this.client.from('artifacts').select('id').eq('id', artifactId).eq('project_id', projectId).maybeSingle();

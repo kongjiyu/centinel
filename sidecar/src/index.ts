@@ -109,7 +109,7 @@ import { getSupabaseModelUsageSummary } from './modelUsageSummary.js';
 import { ApplicationRepositoryAuthorizationError, ApplicationRepositoryError, CentinelApplicationRepository } from './applicationRepository.js';
 import { getClientArtifact, readClientArtifactBytes, importLocalRepositoryArtifacts, listClientArtifacts, localRootHash, readClientArtifactContent, sourceCurrency, uploadClientArtifact } from './applicationApi.js';
 import { withManagedProjectWorkspace } from './managedProjectWorkspace.js';
-import { getLatestLocalImportCoverage, inspectLocalRepository, recordLocalImportCoverageBaseline } from './applicationApi.js';
+import { getLatestLocalImportCoverage, inspectLocalRepository, localRepositoryContentFingerprint, recordLocalImportCoverageBaseline } from './applicationApi.js';
 import { readFrozenReviewSource } from './review/frozenSourceContent.js';
 import { accessTokenFingerprint, createRefreshableStaticReviewRuntime, RefreshableSupabaseRuntime, type RefreshableStaticReviewRuntime } from './runtime/index.js';
 import { indexFrozenArtifacts, retrieveFrozenContext, describeRepositoryIndex, DEFAULT_REPOSITORY_INDEX_CACHE_ROOT } from './review/localRepositoryIndex.js';
@@ -445,8 +445,6 @@ async function reviewRuntime(auth: AuthenticatedRequest, indexes: SourceIndexCoo
       return listClientArtifacts(new CentinelApplicationRepository(client, auth.userId), projectId, signal);
     }),
     readArtifactBytes: (artifact, signal) => authRuntime.withClient(client => readClientArtifactBytes(client, auth.userId, artifact, signal)),
-    pdfVisualProvider: (projectId, signal) => authRuntime.withClient(client => resolveModelProviderChain(new SupabaseModelConfigurationRepository(client),
-      { ownerId: auth.userId, projectId, purpose: 'vision' }, { signal })),
     readArtifactContent: (artifact, signal) => authRuntime.withClient(async client => {
       if (signal?.aborted) throw new DOMException('The operation was aborted', 'AbortError');
       return readClientArtifactContent(client, auth.userId, artifact.id, artifact.versionId, signal, artifact.projectId);
@@ -612,7 +610,9 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
     createImporter: connectedSourceImporter,
     onRunFinished: async (auth, job, run) => {
       readiness.notify(auth, job.projectId, 'source_sync_finished');
-      if (run.status === 'success') await queueSourceIndex(auth, job.projectId);
+      if (run.status === 'success' && (run.importedCount || run.updatedCount || run.removedCount || run.inaccessibleCount)) {
+        await queueSourceIndex(auth, job.projectId);
+      }
     },
     onRunFailed: (auth, job) => readiness.notify(auth, job.projectId, 'source_sync_failed'),
     onUnexpectedError: cause => {
@@ -1278,7 +1278,8 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
       if (projectSourcesMatch && auth && connectedSourceResponse.statusCode < 300
         && (req.method === 'POST' || req.method === 'DELETE')) readiness.notify(auth, projectSourcesMatch[1], 'source_changed');
       if (projectSourcesMatch && auth && connectedSourceResponse.statusCode < 300
-        && (req.method === 'DELETE' || req.method === 'POST' && run.status === 'success')) await queueSourceIndex(auth, projectSourcesMatch[1]);
+        && (req.method === 'DELETE' || req.method === 'POST' && run.status === 'success'
+          && (run.importedCount || run.updatedCount || run.removedCount || run.inaccessibleCount))) await queueSourceIndex(auth, projectSourcesMatch[1]);
       if (req.method === 'POST' && connectedSourceResponse.statusCode < 300 && run.status === 'partial'
         && !run.errorCode && projectSourcesMatch && sourceId && runId && auth) {
         json(res, connectedSourceResponse.statusCode, connectedSourceResponse.body);
@@ -1893,10 +1894,41 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
       if (!repoPath) return json(res, 400, { error: 'repoPath is required' });
       try {
         const folder = await fs.promises.realpath(repoPath);
+        if (body.onlyIfChanged === true) {
+          const project = await applicationRepository!.getProject(importMatch.projectId);
+          const workspace = project?.workspacePath ? await fs.promises.realpath(project.workspacePath).catch(() => null) : null;
+          if (project?.ownerId === ownerId && workspace && localRootHash(workspace) === localRootHash(folder)) {
+            const sources = await applicationRepository!.listSources(importMatch.projectId);
+            if (sources.some(source => source.kind === 'local_repository' && !source.remoteId)) {
+              await localRepositoryChanges.refreshForReview(auth!, project);
+              return json(res, 200, { imported: [], skipped: [], complete: true, failures: [] });
+            }
+          }
+        }
         const savedSource = (await applicationRepository!.listSources(importMatch.projectId))
           .find(source => source.kind === 'local_repository' && source.remoteId === localRootHash(folder));
+        const observed = body.onlyIfChanged === true ? await inspectLocalRepository(folder, true) : null;
+        if (body.onlyIfChanged === true && !observed?.complete) {
+          return json(res, 409, { error: 'The local repository could not be verified completely.', code: 'local_check_sources_unavailable' });
+        }
+        const priorCoverage = observed ? await getLatestLocalImportCoverage(applicationRepository!, importMatch.projectId, observed.rootHash) : null;
+        const trackedIds = new Set(priorCoverage?.artifactIds ?? []);
+        const tracked = priorCoverage ? (await listClientArtifacts(applicationRepository!, importMatch.projectId))
+          .filter(artifact => trackedIds.has(artifact.id)) : [];
+        const nextPaths = new Set(observed?.sourceFiles?.map(file => savedSource ? `local-repositories/${savedSource.id}/${file.filePath}` : file.filePath));
+        if (observed?.sourceFiles && priorCoverage?.contentFingerprint) {
+          const nextFingerprint = localRepositoryContentFingerprint(observed.sourceFiles
+            .map(file => ({ ...file, filePath: savedSource ? `local-repositories/${savedSource.id}/${file.filePath}` : file.filePath })));
+          if (priorCoverage.contentFingerprint === nextFingerprint && localRepositoryContentFingerprint(tracked) === nextFingerprint) {
+            return json(res, 200, { imported: [], skipped: [], complete: true, failures: [] });
+          }
+        }
         const result = await importLocalRepositoryArtifacts(applicationRepository!, importMatch.projectId, folder,
-          savedSource ? { sourceId: savedSource.id } : undefined);
+          { sourceId: savedSource?.id, observedInventory: observed ?? undefined, priorCoverage: priorCoverage ?? undefined,
+            pruneArtifactIds: tracked.filter(artifact => !nextPaths.has(artifact.filePath)).map(artifact => artifact.id) });
+        if (body.onlyIfChanged === true && !result.complete) {
+          return json(res, 409, { error: 'The local repository could not be verified completely.', code: 'local_check_sources_unavailable' });
+        }
         readiness.notify(auth!, importMatch.projectId, 'repository_imported');
         if (result.complete) await queueSourceIndex(auth!, importMatch.projectId);
         return json(res, 200, result);

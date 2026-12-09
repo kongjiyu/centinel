@@ -9,7 +9,8 @@ try {
   const factory = pdf.canvasFactory;
   const pages = [];
   let total = 0;
-  for (let number = 1; number <= workerData.limit; number++) {
+  const numbers = workerData.numbers ?? Array.from({ length: workerData.limit }, (_, index) => index + 1);
+  for (const number of numbers) {
     const page = await pdf.getPage(number);
     const size = page.getViewport({ scale: 1 });
     const scale = Math.min(2, 1600 / Math.max(size.width, size.height));

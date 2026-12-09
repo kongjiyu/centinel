@@ -9,7 +9,7 @@ import { resetCheckStore, saveCheck } from '../../check/store';
 import type { Project } from '../../types';
 import { checkSentence, friendlyError, goalSteps, ProjectConversationScreen, testChanges } from './ProjectConversationScreen';
 
-vi.mock('../../api/client', () => ({ api: { autoTests: vi.fn(), autoTest: vi.fn(), dynamicRunSteps: vi.fn(), getConnectedSourceStatus: vi.fn().mockResolvedValue({ connected: true, sources: [] }), listArtifacts: vi.fn(), startAutoTest: vi.fn(), cancelAutoTest: vi.fn(), listStaticSessions: vi.fn(), getStaticSession: vi.fn(), getReviewHarness: vi.fn().mockResolvedValue(null), listStaticFindings: vi.fn(), listRequirements: vi.fn(), listRequirementCandidates: vi.fn(), updateRequirement: vi.fn(), listConnectedSources: vi.fn(), retryStaticSession: vi.fn(), exportProjectReport: vi.fn(), conversationRequests: vi.fn(), sendConversationRequest: vi.fn() } }));
+vi.mock('../../api/client', () => ({ api: { autoTests: vi.fn(), autoTest: vi.fn(), dynamicRunSteps: vi.fn(), getConnectedSourceStatus: vi.fn().mockResolvedValue({ connected: true, sources: [] }), listArtifacts: vi.fn(), importRepoArtifacts: vi.fn(), startAutoTest: vi.fn(), cancelAutoTest: vi.fn(), listStaticSessions: vi.fn(), getStaticSession: vi.fn(), createStaticSession: vi.fn(), getReviewSourceManifest: vi.fn(), getReviewHarness: vi.fn().mockResolvedValue(null), listStaticFindings: vi.fn(), listRequirements: vi.fn(), listRequirementCandidates: vi.fn(), updateRequirement: vi.fn(), listConnectedSources: vi.fn(), retryStaticSession: vi.fn(), exportProjectReport: vi.fn(), conversationRequests: vi.fn(), sendConversationRequest: vi.fn() } }));
 vi.mock('../../components/SourceIndexStatus', () => ({ SourceIndexStatus: () => null }));
 vi.mock('../../autotest/liveStream', () => ({ openLiveStream: vi.fn() }));
 
@@ -54,11 +54,47 @@ describe('project conversation', () => {
     vi.mocked(api.listArtifacts).mockResolvedValue([]);
     vi.mocked(api.listStaticSessions).mockResolvedValue([]);
     vi.mocked(api.listStaticFindings).mockResolvedValue([]);
+    vi.mocked(api.getReviewSourceManifest).mockResolvedValue({ status: 'unavailable', projectId: 'p1', sessionId: 'r1', sources: [], artifactCount: null });
+    vi.mocked(api.importRepoArtifacts).mockResolvedValue({ imported: [], skipped: [], complete: true });
+    vi.mocked(api.createStaticSession).mockResolvedValue({ id: 'r2' } as never);
     vi.mocked(api.listRequirements).mockResolvedValue([]);
     vi.mocked(api.listRequirementCandidates).mockResolvedValue([]);
     vi.mocked(api.listConnectedSources).mockResolvedValue([]);
     vi.mocked(api.conversationRequests).mockResolvedValue([]);
     vi.mocked(api.startAutoTest).mockResolvedValue(session({ stage: 'reading', tests: [], reply: null }));
+  });
+
+  it.each(['local folder', 'GitHub link'])('recommends a follow-up for changed %s sources and clears after a verified check', async source => {
+    const item = source === 'GitHub link' ? { ...project, workspacePath: '' } : project;
+    const before = { id: 'r1', projectId: 'p1', reviewType: 'code_review', status: 'completed', modelStatus: 'succeeded',
+      createdAt: '2026-12-01T10:00:00Z', configJson: '{}', progressJson: '{}' };
+    const after = { ...before, id: 'r2', createdAt: '2026-12-01T10:10:00Z' };
+    const artifact = { id: 'a1', projectId: 'p1', type: 'source_code', filePath: 'cart.ts', fileName: 'cart.ts',
+      source: 'repository', contentHash: 'before', createdAt: '2026-12-01T09:59:00Z' };
+    vi.mocked(api.listStaticSessions).mockResolvedValue([before] as never);
+    vi.mocked(api.getStaticSession).mockResolvedValue({ ...after, status: 'running' } as never);
+    vi.mocked(api.listArtifacts).mockResolvedValue([artifact] as never);
+    vi.mocked(api.getReviewSourceManifest).mockImplementation(async (_projectId, id) => ({
+      status: 'available', projectId: 'p1', sessionId: id, capturedAt: before.createdAt, artifactCount: 1,
+      sources: [{ artifactIds: ['a1'], contentHashes: [id === 'r1' ? 'before' : 'after'] }],
+    }) as never);
+    renderScreen(vi.fn(), item);
+    await waitFor(() => expect(api.getReviewSourceManifest).toHaveBeenCalledWith('p1', 'r1'));
+    expect(screen.queryByText('Sources changed')).not.toBeInTheDocument();
+
+    vi.mocked(api.listArtifacts).mockResolvedValue([{ ...artifact, contentHash: 'after' }] as never);
+    vi.mocked(api.listStaticSessions).mockResolvedValue([before, { ...after, modelStatus: 'partial' }] as never);
+    window.dispatchEvent(new Event('focus'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Run another check' }));
+    await waitFor(() => expect(api.createStaticSession).toHaveBeenCalledWith('p1', expect.objectContaining({ artifactIds: ['a1'] })));
+    expect(api.importRepoArtifacts).toHaveBeenCalledTimes(source === 'local folder' ? 1 : 0);
+    expect(screen.getByText('Sources changed')).toBeInTheDocument();
+
+    vi.mocked(api.getStaticSession).mockResolvedValue(after as never);
+    vi.mocked(api.listStaticSessions).mockResolvedValue([before, after] as never);
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => expect(screen.queryByText('Sources changed')).not.toBeInTheDocument());
+    expect(api.getReviewSourceManifest).toHaveBeenCalledWith('p1', 'r2');
   });
 
   it.each(['toolbar', 'message'])('routes the %s through the combined Check entry point', async (entry) => {

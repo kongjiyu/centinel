@@ -30,7 +30,7 @@ it('keeps identical relative paths distinct across local repositories in one pro
   const secondary = await tempRepo();
   const saveArtifact = vi.fn(async (input: { path: string }) => ({ ...input, id: input.path, createdAt: '' }));
   const repository = {
-    saveArtifact, uploadArtifactVersion: vi.fn().mockResolvedValue(undefined), listArtifactVersions: vi.fn().mockResolvedValue([]),
+    saveArtifact, uploadArtifactVersion: vi.fn().mockResolvedValue({ id: 'version-1' }), listArtifactVersions: vi.fn().mockResolvedValue([{ id: 'version-1' }]),
     client: { from: () => ({ insert: async () => ({ error: null }) }) },
   } as unknown as CentinelApplicationRepository;
   const first = await importLocalRepositoryArtifacts(repository, root, primary);
@@ -126,6 +126,18 @@ describe('local repository source polling', () => {
     expect(coordinator.importRepository.mock.calls[0]![3]).toMatchObject({ complete: true, root: repo });
     expect(coordinator.onChanged).toHaveBeenCalledOnce();
     coordinator.coordinator.close();
+  });
+
+  it('records a touched timestamp without copying unchanged code or notifying indexing', async () => {
+    const repo = await tempRepo();
+    const initial = await inspectLocalRepository(repo, true);
+    const state = setup({ repo, prior: coverage(initial!), artifacts: [localArtifact(repo, 'export const value = 1;\n')] });
+    const newTime = new Date(Date.now() + 10_000);
+    await fs.utimes(path.join(repo, 'src', 'index.ts'), newTime, newTime);
+    await state.coordinator.refreshForReview(auth, project(repo));
+    expect(state.recordBaseline).toHaveBeenCalledTimes(1);
+    expect(state.importRepository).not.toHaveBeenCalled();
+    expect(state.onChanged).not.toHaveBeenCalled();
   });
 
   it('never scans a remote project workspace path or an empty local path', async () => {

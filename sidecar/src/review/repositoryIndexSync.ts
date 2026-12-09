@@ -85,6 +85,11 @@ async function readPublication(client: SupabaseClient, ownerId: string, projectI
   return publication;
 }
 
+export async function hasPublishedRepositoryIndex(client: SupabaseClient, ownerId: string, identity: RepositoryIndexIdentity,
+  signal?: AbortSignal): Promise<boolean> {
+  return Boolean(await readPublication(client, ownerId, identity.projectId, identity, signal));
+}
+
 /** Publish the immutable archive first, then an idempotent member-visible journal entry.
  * With upload:false, the caller must have just downloaded the archive from its exact path. */
 export async function publishRepositoryIndex(client: SupabaseClient, ownerId: string, identity: RepositoryIndexIdentity, bytes: Buffer,

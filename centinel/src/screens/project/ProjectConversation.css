@@ -44,6 +44,10 @@
 .pc-card { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-inner); background: var(--color-surface); }
 .pc-card-title { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; font-size: 15px; }
 .pc-card-title .ci { color: var(--color-browser); }
+.pc-source-reminder { grid-template-columns: minmax(0, 1fr) auto; align-items: center; margin-bottom: var(--space-3); }
+.pc-source-reminder p { margin: 0; overflow-wrap: anywhere; }
+.pc-source-reminder button { justify-self: start; }
+@media (max-width: 600px) { .pc-source-reminder { grid-template-columns: minmax(0, 1fr); } }
 .pc-steps { padding-left: var(--space-6); list-style: decimal; display: grid; gap: var(--space-1); font-size: 14px; color: var(--color-text-muted); }
 .pc-label { font-size: 12px; color: var(--color-text-muted); }
 .pc-checks { display: grid; gap: var(--space-1); font-size: 14px; }

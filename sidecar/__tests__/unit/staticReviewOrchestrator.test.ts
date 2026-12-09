@@ -604,11 +604,11 @@ describe('Provider capacity lifecycle', () => {
     expect(assessment?.gaps.some(gap => gap.code === 'source_inaccessible')).toBe(false);
   });
 
-  it.each([true, false])('sends rendered PDF pages to the configured vision provider and retains honest coverage (%s)', async readable => {
+  it.each([true, false, 'rejected'] as const)('uses the queued Review provider for PDF visuals and retains honest coverage (%s)', async readable => {
     const bytes = await new Promise<Buffer>(resolve => {
       const doc = new PDFDocument(); const chunks: Buffer[] = [];
       doc.on('data', chunk => chunks.push(chunk)); doc.on('end', () => resolve(Buffer.concat(chunks)));
-      doc.rect(40, 40, 120, 80).fill('#155dcc');
+      doc.rect(40, 40, 120, 80).fill('#155dcc').text('Embedded PDF fallback evidence');
       doc.addPage().rect(40, 40, 80, 120).fill('#ea931a');
       doc.end();
     });
@@ -617,28 +617,33 @@ describe('Provider capacity lifecycle', () => {
     const source = Buffer.from('export function getStatus() { return "ready"; }');
     const code = { ...artifact, versionId: 'v-code', contentHash: crypto.createHash('sha256').update(source).digest('hex') };
     const repository = new InMemoryStaticReviewRepository();
-    const settings = { provider: 'custom', apiFormat: 'openai-compatible', model: 'vision-fixture' } as const;
+    const settings = { provider: 'custom', apiFormat: 'openai-compatible', model: 'multimodal-fixture' } as const;
     const analyze = vi.fn<StaticAnalysisModelProvider['analyze']>(async request => {
       if (request.imagePaths?.length !== 2) throw new Error('Expected two PDF page images');
       for (const file of request.imagePaths) expect((await readFile(file)).subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+      if (readable === 'rejected') throw new ModelProviderError('Unsupported image content', { code: 'http_400', retryable: false });
       return { settings, result: { pages: [
         { page: 1, readable: true, summary: 'A wide blue block.' },
         { page: 2, readable, summary: readable ? 'A tall orange block.' : '' },
       ] } };
     });
-    const orchestrator = createStaticReviewOrchestrator({ ...baseDependencies(repository), readArtifactBytes: async selected => selected.id === pdf.id ? bytes : source,
+    const orchestrator = createStaticReviewOrchestrator({ ...baseDependencies(repository), codeReviewQueue: new CodeReviewQueue(), cacheOwnerId: 'owner-1',
+      readArtifactBytes: async selected => selected.id === pdf.id ? bytes : source,
       deterministic: async () => [],
-      modelProvider: { analyze: async request => ({ settings, result: { findings: [], featureAssessments: completeFeatureAssessments(request) } }) },
-      pdfVisualProvider: async () => ({ primaryMetadata: settings, primaryProvider: { analyze } }),
+      modelProvider: { analyze: async request => {
+        if (request.imagePaths) return analyze(request);
+        return { settings, result: { findings: [], featureAssessments: completeFeatureAssessments(request) } };
+      } },
     });
     const started = await orchestrator.start({ projectId: 'project-1', reviewType: 'code_review', artifacts: [code, pdf], idempotencyKey: 'visual-pages' });
     expect(await started.completion).toMatchObject({ status: 'pending_approval' });
     expect(analyze).toHaveBeenCalledOnce();
     const assessment = await repository.getEvidenceSufficiency(started.review.id);
     expect(assessment?.pdfVisualCoverage?.[0]).toMatchObject({ sourceVersion: pdf.contentHash, totalPages: 2, pages: expect.any(Array) });
-    expect(assessment?.pdfVisualCoverage?.[0].pages).toHaveLength(readable ? 2 : 1);
-    expect(assessment?.gaps.some(gap => gap.code === 'pdf_visual_content_unverified')).toBe(!readable);
-    expect(repository.audits.find(event => event.event === 'review_pdf_pages_assessed')?.detail).toEqual({ artifactId: 'diagram', totalPages: 2, pagesAssessed: readable ? 2 : 1 });
+    const pagesAssessed = readable === 'rejected' ? 0 : readable ? 2 : 1;
+    expect(assessment?.pdfVisualCoverage?.[0].pages).toHaveLength(pagesAssessed);
+    expect(assessment?.gaps.some(gap => gap.code === 'pdf_visual_content_unverified')).toBe(readable !== true);
+    expect(repository.audits.find(event => event.event === 'review_pdf_pages_assessed')?.detail).toEqual({ artifactId: 'diagram', totalPages: 2, pagesAssessed });
   });
 
   it('also stops at source indexing before deterministic checks or model analysis', async () => {
@@ -1260,18 +1265,25 @@ describe('StaticReviewOrchestrator', () => {
     expect(repository.attempts).toEqual([expect.objectContaining({ outcome: 'cancelled' })]);
   });
 
-  it('reports the original cart implementation gap and suppresses a requirement-only repeat after the fix', async () => {
+  it('keeps both frozen Reviews in the same project and suppresses a requirement-only repeat after the fix', async () => {
+    const repository = new InMemoryStaticReviewRepository();
     const cart = { ...artifact, fileName: 'server.js', filePath: 'server.js' };
     const requirement: Artifact = { ...artifact, id: 'requirement-3', type: 'requirement',
       fileName: 'requirements.md', filePath: 'docs/requirements.md', contentHash: 'requirements-v1' };
     const rule = 'Each quantity must be a whole number from 1 to 10.';
     const original = 'export function readQuantity(item) { return Number(item.quantity); }';
     const corrected = 'export function readQuantity(item) { const quantity = Number(item.quantity); if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) return null; return quantity; }';
-    const runVersion = async (code: string, fixed: boolean) => {
-      const repository = new InMemoryStaticReviewRepository();
+    const runVersion = async (code: string, fixed: boolean, repeatUnsupportedClaim = false) => {
       const source = { ...cart, contentHash: fixed ? 'corrected-v2' : 'original-v1' };
       const modelProvider: StaticAnalysisModelProvider = { analyze: async request => {
         const response = emptyBatchResponse(request);
+        if (fixed && !repeatUnsupportedClaim) {
+          if (request.prompt.includes(`--- Artifact: ${source.filePath} (`)) {
+            expect(request.prompt).toContain(corrected);
+            expect(request.prompt).not.toContain(original);
+          }
+          return response;
+        }
         const anchored = fixed ? requirement : source;
         const containsAnchor = request.prompt.includes(`--- Artifact: ${anchored.filePath} (`);
         const title = 'Server does not reject out-of-range quantities';
@@ -1286,16 +1298,30 @@ describe('StaticReviewOrchestrator', () => {
         ...baseDependencies(repository), modelProvider, deterministic: async () => [],
         readArtifactContent: async artifact => artifact.id === requirement.id ? rule : code,
       });
-      const started = await runner.start({ projectId: artifact.projectId, reviewType: 'code_review', artifacts: [source, requirement] });
-      return { review: await started.completion, findings: repository.findings };
+      const started = await runner.start({ projectId: artifact.projectId, reviewType: 'code_review',
+        idempotencyKey: !fixed ? 'cart-before-fix' : repeatUnsupportedClaim ? 'cart-after-fix-unsupported-claim' : 'cart-after-fix',
+        artifacts: [source, requirement] });
+      const review = await started.completion;
+      return { review, findings: await repository.listReviewFindings(review.id) };
     };
     const baseline = await runVersion(original, false);
     expect(baseline.review).toMatchObject({ status: 'pending_approval', modelFindingCount: 1 });
     expect(baseline.findings[0]).toMatchObject({ filePath: cart.filePath, sourceVersion: 'original-v1' });
-    const fixed = await runVersion(corrected, true);
-    expect(fixed.review).toMatchObject({ status: 'pending_approval', modelFindingCount: 0,
+    const partial = await runVersion(corrected, true, true);
+    expect(partial.review).toMatchObject({ status: 'pending_approval', modelFindingCount: 0,
       progress: { coverage: 'partial', unverifiedParts: expect.arrayContaining([expect.objectContaining({ reason: 'semantic_support' })]) } });
+    expect(partial.findings).toEqual([]);
+    const fixed = await runVersion(corrected, true);
+    expect(fixed.review).toMatchObject({ status: 'pending_approval', modelStatus: 'succeeded', modelFindingCount: 0 });
     expect(fixed.findings).toEqual([]);
+    expect(fixed.review.projectId).toBe(baseline.review.projectId);
+    expect(fixed.review.sourceManifestId).toBeTruthy();
+    expect(fixed.review.sourceManifestId).not.toBe(baseline.review.sourceManifestId);
+    for (const [review, sourceHash] of [[baseline.review, 'original-v1'], [fixed.review, 'corrected-v2']] as const) {
+      const frozen = await repository.loadSourceManifestArtifacts(review.sourceManifestId!);
+      expect(frozen?.find(entry => entry.id === cart.id)?.contentHash).toBe(sourceHash);
+    }
+    expect(await repository.listReviewFindings(baseline.review.id)).toEqual(baseline.findings);
   });
 
   it('cancels a held Supabase-style grounding lookup during source freezing', async () => {

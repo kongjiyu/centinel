@@ -61,6 +61,11 @@ function fakeRepository(options: { coverageError?: unknown; coverageReject?: Err
       return { insert };
     }) },
     saveArtifact: vi.fn(async (input: Record<string, any>) => {
+      const existing = artifacts.find(artifact => artifact.projectId === input.projectId && artifact.path === input.path);
+      if (existing) {
+        existing.metadata = input.metadata;
+        return existing;
+      }
       const artifact = {
         id: `artifact-${++artifactNumber}`, projectId: input.projectId, sourceId: input.sourceId,
         path: input.path, name: input.name, kind: input.kind, mimeType: input.mimeType, metadata: input.metadata,
@@ -71,13 +76,17 @@ function fakeRepository(options: { coverageError?: unknown; coverageReject?: Err
     }),
     uploadArtifactVersion: vi.fn(async (input: { projectId: string; artifactId: string; content: Buffer }) => {
       if (options.uploadFailure) throw new Error('Local file could not be uploaded.');
+      const previous = versionsByArtifact.get(input.artifactId) ?? [];
+      const contentHash = crypto.createHash('sha256').update(input.content).digest('hex');
+      const reused = previous.find(version => version.contentHash === contentHash);
+      if (reused) return reused;
       const version = {
         id: `version-${++versionNumber}`, projectId: input.projectId, artifactId: input.artifactId,
-        versionNumber: 1, contentHash: crypto.createHash('sha256').update(input.content).digest('hex'),
+        versionNumber: previous.length + 1, contentHash,
         byteSize: input.content.length, storagePath: `versions/${input.artifactId}`, sourceRevision: null,
         contentType: 'application/octet-stream', metadata: {}, createdAt: '2026-10-19T00:00:00.000Z',
       };
-      versionsByArtifact.set(input.artifactId, [version]);
+      versionsByArtifact.set(input.artifactId, [...previous, version]);
       savedContents.set(version.id, Buffer.from(input.content));
       return version;
     }),
@@ -232,6 +241,27 @@ describe('importLocalRepositoryArtifacts readiness coverage', () => {
     expect(result.skipped).toContain('asset.bin');
     expect(result.failures).toEqual([{ filePath: 'package.json', reason: 'storage_upload_failed' }]);
     expect(JSON.stringify(result)).not.toContain('Internal storage message');
+  });
+
+  it('saves a changed file version and reuses the original copy when its bytes return', async () => {
+    const root = await createLocalRepository();
+    const test = fakeRepository();
+    const file = path.join(root, 'src', 'auth.ts');
+    const originalBytes = await fs.readFile(file);
+    const source = async () => (await importLocalRepositoryArtifacts(test.repository, 'project-1', root))
+      .imported.find(artifact => artifact.filePath === 'src/auth.ts')!;
+
+    const original = await source();
+    await fs.writeFile(file, 'export const signedIn = true;\n');
+    const fixed = await source();
+    expect(fixed.id).toBe(original.id);
+    expect(fixed.versionId).not.toBe(original.versionId);
+    expect(test.savedContents.get(original.versionId!)).toEqual(originalBytes);
+
+    await fs.writeFile(file, originalBytes);
+    const reverted = await source();
+    expect(reverted.versionId).toBe(original.versionId);
+    expect(test.savedContents.size).toBe(4);
   });
 
   it('throws a generic retryable error when the coverage event cannot be persisted', async () => {

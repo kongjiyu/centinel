@@ -14,7 +14,7 @@ import { openCodebaseIndex, INDEX_RELATIVE_DIRECTORY, portableIndexFiles } from 
 import { openRepositoryEmbeddingBridge } from './repositoryEmbeddingBridge.js';
 import { downloadRepositorySnapshot, encodeRepositorySnapshot, repositoryIndexIdentity, restoreRepositorySnapshot,
   DEFAULT_REPOSITORY_INDEX_CACHE_ROOT, MAX_REPOSITORY_INDEX_SOURCES, type RepositoryIndexIdentity } from './repositoryIndexSnapshot.js';
-import { publishRepositoryIndex, readPreparedRepositorySnapshot } from './repositoryIndexSync.js';
+import { hasPublishedRepositoryIndex, publishRepositoryIndex, readPreparedRepositorySnapshot } from './repositoryIndexSync.js';
 import { assertSourceIndexProviderAllowed, SourceIndexStopped } from './sourceIndexJobs.js';
 
 export { DEFAULT_REPOSITORY_INDEX_CACHE_ROOT } from './repositoryIndexSnapshot.js';
@@ -233,6 +233,7 @@ export async function indexFrozenArtifacts(client: ClientSource, ownerId: string
     throwIfAborted(signal);
     const existing = await cachedStage(prepared.directory, prepared.identity, prepared.sources, signal);
     if (existing) {
+      if (await hasPublishedRepositoryIndex(currentClient(client), ownerId, prepared.identity, signal)) return;
       const indexDirectory = path.join(existing, INDEX_RELATIVE_DIRECTORY);
       const names = await portableIndexFiles(indexDirectory);
       const archive = await encodeRepositorySnapshot(indexDirectory, prepared.identity, names, signal);

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import { fileURLToPath } from 'node:url';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { createAuthGateway } from '../../src/auth/gateway.js';
 import initSqlJs from 'sql.js';
@@ -9,8 +10,10 @@ import { createSidecarServer } from '../../src/index.js';
 import { findingSourceIdentityHash } from '../../src/review/correlation.js';
 import { ASSESSMENT_VALIDATION_VERSION } from '../../src/review/assessmentValidation.js';
 import { readClientArtifactContent } from '../../src/applicationApi.js';
+import { CentinelApplicationRepository } from '../../src/applicationRepository.js';
 import { RefreshableSupabaseRuntime } from '../../src/runtime/supabaseRuntime.js';
 import { ConnectedSourceImporter } from '../../src/integrations/index.js';
+import { LocalRepositoryReconciliationCoordinator } from '../../src/integrations/localRepositoryReconciliation.js';
 import { SourceIndexCoordinator } from '../../src/review/sourceIndexJobs.js';
 import { readZip } from '../../src/diagnostics/zip.js';
 import { SupabaseGithubCollaborationService } from '../../src/githubCollaboration.js';
@@ -288,8 +291,8 @@ describe('active sidecar HTTP bearer contract', () => {
   it.each(['success', 'partial'])('manual source Resume handles %s through the indexing/worker integration', async state => {
     const notify = vi.spyOn(SourceIndexCoordinator.prototype, 'notify').mockResolvedValue({ state: 'queued' } as any);
     const resume = vi.spyOn(ConnectedSourceImporter.prototype, 'resumeSync')
-      .mockResolvedValueOnce({ run: { id: 'run', projectId: ownerProject, sourceId: 'source', status: state, errorCode: null, retryable: false } } as any)
-      .mockResolvedValue({ run: { id: 'run', projectId: ownerProject, sourceId: 'source', status: 'success', errorCode: null, retryable: false } } as any);
+      .mockResolvedValueOnce({ run: { id: 'run', projectId: ownerProject, sourceId: 'source', status: state, updatedCount: 1, errorCode: null, retryable: false } } as any)
+      .mockResolvedValue({ run: { id: 'run', projectId: ownerProject, sourceId: 'source', status: 'success', updatedCount: 1, errorCode: null, retryable: false } } as any);
     try {
       const response = await fetch(`${baseUrl}/projects/${ownerProject}/sources/source/sync-runs/run/resume`, {
         method: 'POST', headers: { Authorization: 'Bearer owner-token', 'Content-Type': 'application/json' }, body: '{}',
@@ -298,6 +301,43 @@ describe('active sidecar HTTP bearer contract', () => {
       await vi.waitFor(() => expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: ownerId }), ownerProject));
       expect(resume).toHaveBeenCalledTimes(state === 'partial' ? 2 : 1);
     } finally { notify.mockRestore(); resume.mockRestore(); }
+  });
+
+  it('does not notify the index coordinator when a GitHub head check reports unchanged files', async () => {
+    const notify = vi.spyOn(SourceIndexCoordinator.prototype, 'notify');
+    const sync = vi.spyOn(ConnectedSourceImporter.prototype, 'sync').mockResolvedValue({ run: {
+      id: 'run', projectId: ownerProject, sourceId: 'source', status: 'success',
+      importedCount: 0, updatedCount: 0, removedCount: 0, inaccessibleCount: 0, unchangedCount: 1,
+    } } as any);
+    try {
+      const response = await fetch(`${baseUrl}/projects/${ownerProject}/sources/source/sync`, {
+        method: 'POST', headers: { Authorization: 'Bearer owner-token', 'Content-Type': 'application/json' }, body: '{}',
+      });
+      expect(response.status).toBe(200);
+      expect(notify).not.toHaveBeenCalled();
+    } finally { notify.mockRestore(); sync.mockRestore(); }
+  });
+
+  it('routes an existing folder Check through the exact-content refresh without a second index notification', async () => {
+    const workspacePath = fileURLToPath(new URL('../../../examples/sample-shop/', import.meta.url));
+    const project = { id: ownerProject, ownerId, name: 'Fixture', workspacePath, description: '', createdAt: '', updatedAt: '' };
+    const getProject = vi.spyOn(CentinelApplicationRepository.prototype, 'getProject').mockResolvedValue(project);
+    const listSources = vi.spyOn(CentinelApplicationRepository.prototype, 'listSources').mockResolvedValue([
+      { id: 'local', projectId: ownerProject, integrationId: null, kind: 'local_repository', name: 'Fixture', remoteId: null,
+        remoteUrl: null, syncStatus: 'ready', lastSyncedAt: null, createdAt: '', updatedAt: '' },
+    ]);
+    const refresh = vi.spyOn(LocalRepositoryReconciliationCoordinator.prototype, 'refreshForReview').mockResolvedValue();
+    const notify = vi.spyOn(SourceIndexCoordinator.prototype, 'notify');
+    try {
+      const response = await fetch(`${baseUrl}/projects/${ownerProject}/artifacts/import-repo`, {
+        method: 'POST', headers: { Authorization: 'Bearer owner-token', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repoPath: workspacePath, onlyIfChanged: true }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ complete: true, imported: [] });
+      expect(refresh).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: ownerId }), project);
+      expect(notify).not.toHaveBeenCalled();
+    } finally { getProject.mockRestore(); listSources.mockRestore(); refresh.mockRestore(); notify.mockRestore(); }
   });
 
   it('requires authentication and project membership before index status or resume access', async () => {

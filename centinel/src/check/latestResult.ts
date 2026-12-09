@@ -4,6 +4,7 @@ import { isActive as autoTestActive, type AutoTestSession } from '../autotest/ty
 import type { Finding, Requirement, StaticSession } from '../types';
 import { buildCheckResult, type CheckResult } from './result';
 import type { CheckRecord } from './types';
+import { latestSuccessfulReview } from '../reviewCurrency';
 
 /**
  * The project's latest result for the "What Centinel knows" panel, read from the
@@ -13,6 +14,7 @@ import type { CheckRecord } from './types';
  */
 export type LatestResult = {
   review: StaticSession | null;
+  sourceBaseline?: StaticSession | null;
   autoTest: AutoTestSession | null;
   result: CheckResult | null;
   requirements: Requirement[];
@@ -55,6 +57,7 @@ export function latestResultFrom(input: { review: StaticSession | null; findings
 
 export function useLatestResult(projectId: string, autoSessions: AutoTestSession[]): LatestResult {
   const [review, setReview] = useState<StaticSession | null>(null);
+  const [sourceBaseline, setSourceBaseline] = useState<StaticSession | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [requirements, setRequirements] = useState<Requirement[]>([]);
   const [loading, setLoading] = useState(true);
@@ -71,9 +74,12 @@ export function useLatestResult(projectId: string, autoSessions: AutoTestSession
         ]);
         if (!active) return;
         const latest = pickLatestReview(reviews);
+        const savedFindings = latest && !ACTIVE_REVIEW.has(latest.status) ? await api.listStaticFindings(projectId, latest.id).catch(() => []) : [];
+        if (!active) return;
         setReview(latest);
+        setSourceBaseline(latestSuccessfulReview(reviews.filter(review => review.reviewType === 'code_review')));
         setRequirements(reqs);
-        setFindings(latest && !ACTIVE_REVIEW.has(latest.status) ? await api.listStaticFindings(projectId, latest.id).catch(() => []) : []);
+        setFindings(savedFindings);
       } catch {
         if (active) setReview(null);
       } finally {
@@ -87,5 +93,5 @@ export function useLatestResult(projectId: string, autoSessions: AutoTestSession
   const autoTest = useMemo(() => pickLatestFullAutoTest(autoSessions), [autoSessions]);
   const result = useMemo(() => latestResultFrom({ review, findings, autoTest, requirements }), [review, findings, autoTest, requirements]);
   const at = [review?.createdAt, autoTest?.createdAt].filter((value): value is string => !!value).sort().reverse()[0] ?? null;
-  return { review, autoTest, result, requirements, findings, at, loading, reload };
+  return { review, sourceBaseline, autoTest, result, requirements, findings, at, loading, reload };
 }

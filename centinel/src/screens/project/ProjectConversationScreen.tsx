@@ -17,7 +17,9 @@ import { startCheck } from '../../check/runner';
 import { saveCheck, useChecks } from '../../check/store';
 import { type CheckMode, type CheckRecord, type StartCheckInput } from '../../check/types';
 import { projectLocalFolder } from '../../check/projectWorkspace';
-import type { Artifact, Project, Screen } from '../../types';
+import type { Artifact, Project, ReviewSourceManifest, Screen, StaticSession } from '../../types';
+import { assessReviewSourceCurrency } from '../../reviewCurrency';
+import { isPageVisible, setVisibleInterval } from '../../hooks/usePageVisible';
 import { userFacingError } from '../../utils/userFacingError';
 import { StartupQuestionDialog } from '../check/StartupQuestionDialog';
 import { InlineText } from '../check/CheckScreen';
@@ -41,6 +43,13 @@ type PendingConversationQuestion = { request: ConversationRequest; question?: No
 
 const POLL_MS = 2000;
 const IDLE_POLL_MS = 15000;
+const SOURCE_POLL_MS = 60000;
+const EMPTY_ARTIFACTS: Artifact[] = [];
+
+function focusedReview(configJson: string | undefined): boolean {
+  try { return !!configJson && JSON.parse(configJson)?.scopeMode === 'focused'; }
+  catch { return false; }
+}
 
 /** Plain-language steps from a test goal (one per line or sentence). */
 export function goalSteps(goal: string): string[] {
@@ -242,7 +251,10 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
   const clearReplySelection = useCallback(() => setReplySelection(null), []);
   const [sessions, setSessions] = useState<AutoTestSession[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [artifactInventory, setArtifactInventory] = useState<Artifact[] | null>(null);
+  const artifacts = artifactInventory ?? EMPTY_ARTIFACTS;
+  const [sourceBaseline, setSourceBaseline] = useState<{ review: StaticSession; manifest: ReviewSourceManifest } | null>(null);
+  const [followUpCheckId, setFollowUpCheckId] = useState<string>();
   const [base, setBase] = useState<(AutoTestRef & { name: string }) | null>(null);
   const [composerVersion, setComposerVersion] = useState(0);
   const [answeredMode, setAnsweredMode] = useState<{ projectId: string; ownerId: string; mode: 'code' | 'both' }>();
@@ -283,8 +295,13 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
     return () => { active = false; clearTimeout(timer); };
   }, [refresh, anyActive]);
 
+  const artifactRequest = useRef(0);
   const loadArtifacts = useCallback(async () => {
-    try { setArtifacts(await api.listArtifacts(project.id)); } catch { /* Keep the last complete source list visible. */ }
+    const request = ++artifactRequest.current;
+    try {
+      const inventory = await api.listArtifacts(project.id);
+      if (request === artifactRequest.current) setArtifactInventory(inventory);
+    } catch { /* Keep the last complete source list visible. */ }
   }, [project.id]);
   useEffect(() => { void loadArtifacts(); }, [loadArtifacts]);
 
@@ -467,6 +484,56 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
   };
 
   const latest = useLatestResult(project.id, sessions);
+  const latestCodeReview = latest.sourceBaseline;
+  const hasCodeBaseline = Boolean(latestCodeReview);
+  const reloadLatest = latest.reload;
+  const completedReviewId = checks.find(check => check.phase === 'done' && check.reviewId)?.reviewId;
+  useEffect(() => {
+    if (!completedReviewId) return;
+    reloadLatest();
+    void loadArtifacts();
+  }, [completedReviewId, reloadLatest, loadArtifacts]);
+  useEffect(() => {
+    if (!latestCodeReview) return;
+    let active = true;
+    void api.getReviewSourceManifest(project.id, latestCodeReview.id).then(manifest => {
+      if (active && manifest.projectId === project.id && assessReviewSourceCurrency(latestCodeReview, manifest, []).fullyVerified) {
+        setSourceBaseline({ review: latestCodeReview, manifest });
+      }
+    }).catch(() => { /* Leave the last comparable snapshot visible. */ });
+    return () => { active = false; };
+  }, [project.id, latestCodeReview]);
+  useEffect(() => {
+    const refreshSources = () => {
+      if (!isPageVisible()) return;
+      void loadArtifacts();
+      reloadLatest();
+    };
+    const stopPolling = hasCodeBaseline ? setVisibleInterval(() => { void loadArtifacts(); }, SOURCE_POLL_MS) : undefined;
+    window.addEventListener('focus', refreshSources);
+    return () => { stopPolling?.(); window.removeEventListener('focus', refreshSources); };
+  }, [loadArtifacts, reloadLatest, hasCodeBaseline]);
+
+  const baseline = sourceBaseline?.review;
+  const sourceCurrency = useMemo(() => sourceBaseline && assessReviewSourceCurrency(sourceBaseline.review, sourceBaseline.manifest,
+    artifactInventory?.filter(artifact => !artifact.currency?.deprecated) ?? null, !focusedReview(sourceBaseline.review.configJson)),
+  [sourceBaseline, artifactInventory]);
+  const sourceChanged = sourceCurrency?.status === 'changed' || sourceCurrency?.status === 'added';
+  const followUpInProgress = checks.some(check => check.id === followUpCheckId && (check.phase === 'preparing' || check.phase === 'running'));
+  const previousCheck = checks.find(check => baseline && check.reviewId === baseline.id);
+  const repeatMode = hasFolder && previousCheck?.mode === 'both' ? 'both' : 'code';
+  const previousScope = focusedReview(baseline?.configJson) ? baseline?.scope?.artifactIds : undefined;
+  const availableScope = previousScope?.filter(id => artifacts.some(artifact => artifact.id === id && !artifact.currency?.deprecated));
+  const repeatScope = availableScope?.length && availableScope.length === previousScope?.length ? availableScope : undefined;
+  const sourceReminder = sourceChanged && <div className="pc-card pc-source-reminder">
+    <p role="status"><strong>Sources changed</strong> since the last completed Code Check. Run another check to verify the updates.</p>
+    <button type="button" className="ck-button is-small" disabled={followUpInProgress} onClick={() => {
+      setSideChoice({ scope: panelScope, open: false });
+      const check = startCheck({ projectId: project.id, documents: [], focus: previousCheck?.focus ?? '', mode: repeatMode, sourceArtifactIds: repeatScope,
+        startupPermission: prefs.mode }, { api, projects: () => projects });
+      setFollowUpCheckId(check.id);
+    }}>Run another check</button>
+  </div>;
   const savedChecks = sessions.filter(session => session.tests.length).map(session => browserTurnCheck(session, project.name));
   if (latest.review) savedChecks.unshift({
     id: 'saved-review-' + latest.review.id, projectId: project.id, projectName: project.name, title: latest.review.name,
@@ -665,7 +732,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
         setPermission: mode => setMode(project.id, mode),
       }} />}
     sidebar={<ProjectSidePanel project={project} latest={panelLatest} onOpen={openLatest} checkLabel={panelRecord ? panelRecord.title || focusData?.review?.name || checkName(panelRecord) : undefined} open={sideOpen} onToggle={() => toggleSide(!sideOpen)}
-      loadError={focusData?.loadError}
+      loadError={focusData?.loadError} sourceReminder={sourceReminder}
       artifacts={artifacts} onSourcesChanged={loadArtifacts} codeFiles={codeFiles} mode={prefs.mode}
       accountGiven={prefs.accountReminderShown} checks={checks} onNavigate={onNavigate} onRunFullCheck={() => { runFullCheck(); }} onRunAgain={runAgain} onOpenCheck={openCheck} onAsk={askAbout} evidenceAssessment={focusData?.evidenceAssessment} />}>
       <div className="ck-screen"><section className="ck-panel pc-response" aria-label={`Conversation about ${project.name}`}>
@@ -673,6 +740,7 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
             projectAction={<button type="button" className="ck-toolbar-item" data-default onClick={() => { runFullCheck(); }} disabled={!hasFolder} aria-label="Run a full check"
               title={hasFolder ? 'Run a full check' : 'This project has no folder on this computer'}><Icon icon={Play} shape="play" /><CheckActionLabel>Run a full check</CheckActionLabel></button>} />
 
+          {!sideOpen && sourceReminder}
           {checkQuestion && <div className="pc-chat-cards" ref={chatCardsRef}>
             {checkQuestion && <section className="pc-card pc-chat-card" aria-labelledby="pc-check-question">
               <h2 id="pc-check-question" className="pc-card-title" aria-live="polite">Which Check do you mean?</h2>

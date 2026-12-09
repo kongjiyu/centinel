@@ -8,6 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { ApplicationRepositoryError, CentinelApplicationRepository } from './applicationRepository.js';
 import { detectArtifactType, type Artifact, type ArtifactSource, type ArtifactType, type SourceCurrency } from './artifacts.js';
 import type { StoreArtifact, StoreArtifactVersion } from './store/types.js';
+import { SupabaseConnectedSourceRepository } from './integrations/supabaseRepository.js';
 
 /** Files the operating system writes into folders (Finder, Explorer); never part of a project. */
 export function isOsMetadataFile(name: string): boolean {
@@ -189,7 +190,8 @@ function displaySource(artifact: StoreArtifact): ArtifactSource {
 
 export async function toClientArtifact(repository: CentinelApplicationRepository, artifact: StoreArtifact, signal?: AbortSignal): Promise<Artifact> {
   const versions = await repository.listArtifactVersions(artifact.projectId, artifact.id, signal);
-  const latest = versions.at(-1);
+  const selected = artifact.metadata.localRepositoryVersionId;
+  const latest = typeof selected === 'string' ? versions.find(version => version.id === selected) : versions.at(-1);
   return clientArtifact(artifact, latest);
 }
 
@@ -247,7 +249,20 @@ export async function listClientArtifacts(repository: CentinelApplicationReposit
       latestVersions.set(version.artifactId, version);
     }
   }
-  return artifacts.map(artifact => clientArtifact(artifact, latestVersions.get(artifact.id)));
+  const byVersion = new Map(versions.map(version => [version.id, version]));
+  const githubSourceIds = [...new Set(artifacts.flatMap(artifact => artifact.metadata.provider === 'github' && artifact.sourceId ? [artifact.sourceId] : []))];
+  const connected = new SupabaseConnectedSourceRepository(repository.client);
+  const githubItems = (await Promise.all(githubSourceIds.map(sourceId => connected.listSourceItems(sourceId, signal)))).flat();
+  const githubByPath = new Map(githubItems.filter(item => item.projectId === projectId).map(item => [JSON.stringify([item.sourceId, item.path]), item]));
+  return artifacts.flatMap(artifact => {
+    if (artifact.metadata.localRepositoryRemoved === true) return [];
+    const item = artifact.metadata.provider === 'github'
+      ? githubByPath.get(JSON.stringify([artifact.sourceId, artifact.metadata.sourcePath])) : undefined;
+    if (item && item.status !== 'available') return [];
+    const selected = item?.artifactVersionId ?? artifact.metadata.localRepositoryVersionId;
+    const version = typeof selected === 'string' ? byVersion.get(selected) : latestVersions.get(artifact.id);
+    return [clientArtifact(artifact, version?.artifactId === artifact.id ? version : undefined)];
+  });
 }
 
 export async function getClientArtifact(client: SupabaseClient, userId: string, artifactId: string, signal?: AbortSignal): Promise<Artifact | null> {
@@ -291,7 +306,7 @@ export async function uploadClientArtifact(
   input: { projectId: string; fileName: string; content: Buffer; type?: ArtifactType; path?: string; source?: ArtifactSource; sourceId?: string; originalPath?: string | null; git?: Artifact['git']; localRepositoryName?: string },
 ): Promise<Artifact> {
   const type = input.type ?? detectArtifactType(input.fileName);
-  const artifact = await repository.saveArtifact({
+  const artifactInput = {
     projectId: input.projectId,
     sourceId: input.sourceId ?? null,
     path: input.path ?? `uploads/${crypto.randomUUID()}-${input.fileName}`,
@@ -300,13 +315,22 @@ export async function uploadClientArtifact(
     mimeType: 'application/octet-stream',
     metadata: { source: input.source ?? 'documents', originalPath: input.originalPath ?? null, type,
       ...(input.localRepositoryName ? { localRepositoryName: input.localRepositoryName } : {}) },
-  });
-  await repository.uploadArtifactVersion({ projectId: input.projectId, artifactId: artifact.id, content: input.content,
+  };
+  const artifact = await repository.saveArtifact(artifactInput);
+  const version = await repository.uploadArtifactVersion({ projectId: input.projectId, artifactId: artifact.id, content: input.content,
     ...(input.git ? { sourceRevision: input.git.commit, metadata: {
       provider: 'local-git', repository: input.git.repository, commitSha: input.git.commit, branch: input.git.branch, commitSubject: input.git.subject,
     } } : {}),
   });
-  return toClientArtifact(repository, artifact);
+  const latest = await toClientArtifact(repository, artifact);
+  if (input.source === 'repository' && input.originalPath && latest.versionId !== version.id) {
+    // A file can return to previously saved bytes. Reuse that immutable version
+    // while making it the current one, without uploading that file again.
+    const updated = await repository.saveArtifact({ ...artifactInput,
+      metadata: { ...artifactInput.metadata, localRepositoryVersionId: version.id } });
+    return clientArtifact(updated, version);
+  }
+  return latest;
 }
 
 /** Local files are a source of bytes only; every imported version is persisted
@@ -334,6 +358,7 @@ export async function importLocalRepositoryArtifacts(
     failures.push({ filePath, reason });
   };
   let eligibleCount = 0;
+  const observedFiles = observedInventory?.sourceFiles && new Map(observedInventory.sourceFiles.map(file => [file.filePath, file.contentHash]));
   const directories = [root];
   while (directories.length > 0) {
     const current = directories.pop()!;
@@ -361,6 +386,11 @@ export async function importLocalRepositoryArtifacts(
         recordFailure(relativePath, 'file_unreadable');
         continue;
       }
+      if (observedFiles) {
+        const expectedHash = observedFiles.get(relativePath);
+        observedFiles.delete(relativePath);
+        if (expectedHash !== sha256(content)) { recordFailure(relativePath, 'file_unreadable'); continue; }
+      }
       try {
         const blob = gitSnapshot?.blobs.get(relativePath);
         const git = gitSnapshot && blob && crypto.createHash(gitSnapshot.commit.length === 64 ? 'sha256' : 'sha1')
@@ -379,10 +409,13 @@ export async function importLocalRepositoryArtifacts(
       }
     }
   }
+  for (const missingPath of observedFiles?.keys() ?? []) {
+    if (!failures.some(failure => failure.filePath === missingPath)) recordFailure(missingPath, 'file_unreadable');
+  }
   const importedIds = new Set(imported.map(artifact => artifact.id));
   if (observedInventory?.complete && !failures.length) {
     for (const artifactId of new Set(options.pruneArtifactIds ?? [])) {
-      if (!importedIds.has(artifactId)) await repository.deleteArtifact(projectId, artifactId);
+      if (!importedIds.has(artifactId)) await repository.markLocalRepositoryArtifactRemoved(projectId, artifactId);
     }
   }
   const complete = Boolean(observedInventory?.complete && observedInventory.inventoryFingerprint && !failures.length);

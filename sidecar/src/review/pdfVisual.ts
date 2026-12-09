@@ -18,11 +18,11 @@ export type PdfVisualCoverage = {
 
 type PageImage = { number: number; png: Uint8Array };
 
-async function renderPages(bytes: Uint8Array, pageCount: number, limit: number, signal: AbortSignal): Promise<PageImage[]> {
+async function renderPages(bytes: Uint8Array, pageCount: number, selection: { limit: number } | { numbers: number[] }, signal: AbortSignal): Promise<PageImage[]> {
   signal.throwIfAborted();
   const copy = Uint8Array.from(bytes);
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./pdfVisualWorker.mjs', import.meta.url), { workerData: { bytes: copy, pageCount, limit }, transferList: [copy.buffer], env: {}, resourceLimits: { maxOldGenerationSizeMb: 384 } });
+    const worker = new Worker(new URL('./pdfVisualWorker.mjs', import.meta.url), { workerData: { bytes: copy, pageCount, ...selection }, transferList: [copy.buffer], env: {}, resourceLimits: { maxOldGenerationSizeMb: 384 } });
     let settled = false;
     const finish = (pages: PageImage[], abort = false) => {
       if (settled) return;
@@ -61,31 +61,47 @@ export function visualPageReceipts(value: unknown, expected: number[]): PdfVisua
 
 export async function inspectPdfVisuals(artifact: Artifact, bytes: Uint8Array, pageCount: number, limit: number, signal: AbortSignal,
   analyze: (pageNumbers: number[], imagePaths: string[]) => Promise<unknown>): Promise<PdfVisualCoverage> {
-  if (bytes.length > 100 * 1024 * 1024 || sourceByteHash(bytes) !== artifact.contentHash.replace(/^sha256:/i, '').toLowerCase()) {
+  verifyPdfBytes(bytes, artifact.contentHash);
+  const images = await renderPages(bytes, pageCount, { limit: Math.min(pageCount, limit, MAX_PDF_PAGES_PER_REVIEW) }, signal);
+  const coverage: PdfVisualCoverage = { artifactId: artifact.id, fileName: artifact.fileName, sourceVersion: artifact.contentHash, totalPages: pageCount, pages: [] };
+  for (let i = 0; i < images.length; i += PAGES_PER_REQUEST) {
+    const batch = images.slice(i, i + PAGES_PER_REQUEST);
+    const numbers = batch.map(page => page.number);
+    const response = await withPageFiles(batch, signal, paths => analyze(numbers, paths));
+    if (response === undefined) break;
+    coverage.pages.push(...visualPageReceipts(response, numbers));
+  }
+  return coverage;
+}
+
+function verifyPdfBytes(bytes: Uint8Array, contentHash: string) {
+  if (bytes.length > 100 * 1024 * 1024 || sourceByteHash(bytes) !== contentHash.replace(/^sha256:/i, '').toLowerCase()) {
     throw new Error('Original PDF bytes do not match the frozen source.');
   }
-  const images = await renderPages(bytes, pageCount, Math.min(pageCount, limit, MAX_PDF_PAGES_PER_REVIEW), signal);
-  const coverage: PdfVisualCoverage = { artifactId: artifact.id, fileName: artifact.fileName, sourceVersion: artifact.contentHash, totalPages: pageCount, pages: [] };
-  if (!images.length) return coverage;
+}
+
+export async function withSelectedPdfPages<T>(bytes: Uint8Array, contentHash: string, pageCount: number, numbers: number[],
+  signal: AbortSignal, read: (imagePaths: string[]) => Promise<T>): Promise<T | undefined> {
+  if (!numbers.length || numbers.length > PAGES_PER_REQUEST || new Set(numbers).size !== numbers.length
+    || numbers.some(page => !Number.isInteger(page) || page < 1 || page > pageCount)) return undefined;
+  verifyPdfBytes(bytes, contentHash);
+  const images = await renderPages(bytes, pageCount, { numbers }, signal);
+  if (images.length !== numbers.length || images.some((page, index) => page.number !== numbers[index])) return undefined;
+  return withPageFiles(images, signal, read);
+}
+
+async function withPageFiles<T>(images: PageImage[], signal: AbortSignal, read: (imagePaths: string[]) => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
   const folder = await mkdtemp(path.join(tmpdir(), 'centinel-pdf-'));
   const files: string[] = [];
   try {
-    for (let i = 0; i < images.length; i += PAGES_PER_REQUEST) {
-      signal.throwIfAborted();
-      const batch = images.slice(i, i + PAGES_PER_REQUEST);
-      const imagePaths: string[] = [];
-      for (const { number, png } of batch) {
-        const file = path.join(folder, `page-${number}.png`);
-        files.push(file);
-        await writeFile(file, png, { mode: 0o600, flag: 'wx', signal });
-        imagePaths.push(file);
-      }
-      const numbers = batch.map(page => page.number);
-      const response = await analyze(numbers, imagePaths);
-      if (response === undefined) break;
-      coverage.pages.push(...visualPageReceipts(response, numbers));
+    for (const { number, png } of images) {
+      const file = path.join(folder, `page-${number}.png`);
+      files.push(file);
+      await writeFile(file, png, { mode: 0o600, flag: 'wx', signal });
     }
-    return coverage;
+    signal.throwIfAborted();
+    return await read(files);
   } finally {
     await Promise.all(files.map(file => rm(file, { force: true })));
     await rmdir(folder);

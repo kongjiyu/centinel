@@ -129,7 +129,7 @@ describe('check runner', () => {
     const check = startCheck({ folder: '/work/shop', documents: [], focus: '', mode: 'code' }, { api, projects: () => [existing] });
     await until(() => getCheck(check.id)?.phase === 'running');
     expect(api.createProject).not.toHaveBeenCalled();
-    expect(api.importRepoArtifacts).toHaveBeenCalledWith('p-old', '/work/shop');
+    expect(api.importRepoArtifacts).toHaveBeenCalledWith('p-old', '/work/shop', true);
     expect(api.startAutoTest).not.toHaveBeenCalled();
     expect(getCheck(check.id)?.notes).toEqual(['1 file in the folder was not reviewed (unsupported type or too large): logo.png.']);
   });
@@ -165,6 +165,33 @@ describe('check runner', () => {
     expect(api.createProject).toHaveBeenCalledWith('shop', '', '', [{ type: 'github', repoUrl: 'https://github.com/acme/shop' }]);
     expect(api.startAutoTest).not.toHaveBeenCalled();
     expect(getCheck(check.id)?.notes[0]).toMatch(/Browser tests did not run/);
+  });
+
+  it('checks an existing GitHub ref before reading the updated source selection', async () => {
+    const project = { id: 'saved', name: 'Shop', description: '', workspacePath: '', createdAt: '', updatedAt: '' };
+    const syncConnectedSource = vi.fn().mockResolvedValue({ run: { id: 'fixed-head', status: 'success' } });
+    const api = fakeApi({ syncConnectedSource, listConnectedSources: vi.fn().mockResolvedValue([
+      { id: 'repo', kind: 'github_repository', status: 'active', syncStatus: 'ready', remoteRevision: 'old' },
+      { id: 'historical', kind: 'github_repository', status: 'active', selectedScope: { reviewSnapshot: true } },
+    ]) });
+    const check = startCheck({ projectId: project.id, documents: [], focus: 'Check the cart', mode: 'code' }, { api, projects: () => [project] });
+    await until(() => getCheck(check.id)?.phase === 'running');
+    expect(syncConnectedSource).toHaveBeenCalledExactlyOnceWith(project.id, 'repo', expect.objectContaining({ maxPages: 1 }));
+    expect(syncConnectedSource).toHaveBeenCalledBefore(vi.mocked(api.listArtifacts));
+    expect(api.createProject).not.toHaveBeenCalled();
+    expect(api.importRepoArtifacts).not.toHaveBeenCalled();
+  });
+
+  it('keeps stale GitHub sources out of a follow-up when the refresh fails', async () => {
+    const project = { id: 'saved', name: 'Shop', description: '', workspacePath: '', createdAt: '', updatedAt: '' };
+    const api = fakeApi({
+      listConnectedSources: vi.fn().mockResolvedValue([{ id: 'repo', kind: 'github_repository', status: 'active' }]),
+      syncConnectedSource: vi.fn().mockResolvedValue({ run: { status: 'failure' } }),
+    });
+    const check = startCheck({ projectId: project.id, documents: [], focus: '', mode: 'code' }, { api, projects: () => [project] });
+    await until(() => getCheck(check.id)?.phase === 'failed');
+    expect(getCheck(check.id)?.error).toMatch(/GitHub source sync did not finish/);
+    expect(api.createStaticSession).not.toHaveBeenCalled();
   });
 
   it('runs browser-only against the selected saved project when paths match', async () => {

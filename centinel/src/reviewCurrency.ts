@@ -46,6 +46,7 @@ export function assessReviewSourceCurrency(
   review: Pick<StaticSession, 'id' | 'projectId'>,
   manifest: ReviewSourceManifest | null,
   currentArtifacts: Artifact[] | null,
+  includeAdded = true,
 ): ReviewSourceCurrencyAssessment {
   if (!manifest || !currentArtifacts || manifest.sessionId !== review.id || manifest.projectId !== review.projectId || manifest.status === 'unavailable') {
     return { status: 'unverified', changedCount: 0, addedCount: 0, fullyVerified: false };
@@ -105,7 +106,7 @@ export function assessReviewSourceCurrency(
   }
 
   let addedCount = 0;
-  for (const artifact of currentArtifacts) {
+  for (const artifact of includeAdded ? currentArtifacts : []) {
     if (frozenById.has(artifact.id)) continue;
     const createdAt = Date.parse(artifact.createdAt);
     if (!Number.isFinite(createdAt)) {

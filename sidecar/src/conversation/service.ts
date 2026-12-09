@@ -8,6 +8,7 @@ import { isSavedObjectiveOnlyQuestion, presentBrowserCoverage, presentCheckStatu
 import { asksForProjectCoverage, asksForProjectStatus, asksForSavedCheckScope, asksForUnscopedBrowserCheck, asksForUnscopedReview, conversationApproval, conversationQuestionOptions, isCheckModeQuestion, isCodeReviewChoice, namedReviewCheckMode, namedReviewScope } from './intent.js';
 import { resolveAttachmentNames } from './attachmentNames.js';
 import { ReviewCancelledError } from '../review/retry.js';
+import { visualReadFor } from './pdfAttachment.js';
 
 export type Evidence = { id: string; text: string; hash: string; artifactId?: string; versionId?: string; unavailable?: boolean; kind?: 'prior_reply' };
 export type ConversationPlan = { action: NonNullable<ConversationRequest['action']>; reply: string; replyFormat?: 'markdown'; citations: string[]; scope: string[]; explanation?: ConversationRequest['explanation']; questionOptions?: string[] };
@@ -184,7 +185,9 @@ export function validateConversationPlan(raw: unknown, evidence: Evidence[], mod
     throw new ConversationValidationError('citation_unknown', 'The response referenced evidence that was not supplied.');
   }
   const executable = plan.action === 'code' || plan.action === 'browser';
-  const attachedFiles = new Set(evidence.filter(item => !executable && !item.unavailable && item.artifactId && item.id === 'artifact:' + item.artifactId).map(item => item.id));
+  const visualRead = executable ? undefined : visualReadFor(raw);
+  const attachedFiles = new Set(evidence.filter(item => !executable && (!item.unavailable || item.id === visualRead)
+    && item.artifactId && item.id === 'artifact:' + item.artifactId).map(item => item.id));
   if (plan.action === 'code' && plan.scope.some(id => typeof id !== 'string' || !artifacts.has(id))) {
     throw new ConversationValidationError('scope_unbound', 'The proposed scope is not bound to supplied files.');
   }
@@ -300,7 +303,7 @@ function requestedCheckMode(text: string): 'code' | 'browser' | undefined {
   return mode === 'code' || mode === 'browser' ? mode : undefined;
 }
 
-function requestedConversationMode(record: ConversationRequest): 'code' | 'browser' | undefined {
+export function requestedConversationMode(record: ConversationRequest): 'code' | 'browser' | undefined {
   const original = record.reviewContinuation?.sourceRequestId ? record.reviewContinuation.text ?? record.input.text : record.input.text;
   return requestedCheckMode(original)
     ?? (record.continuation?.answerKind === 'custom' && !record.continuation.automatic
@@ -831,7 +834,7 @@ export class ConversationRuntime {
           plan = { action: 'clarify', reply: 'Would you like an explanation, a suggested fix, or a verification run for the attached evidence?', citations: [], scope: [] };
         }
         if (prior && plan.action !== 'clarify' && record.input.references.length > 0
-          && !plan.citations.some(id => current.some(item => item.id === id && !item.unavailable))) {
+          && !plan.citations.some(id => current.some(item => item.id === id && (!item.unavailable || id === visualReadFor(raw))))) {
           plan = { action: 'clarify', reply: 'I could not ground that answer in the newly selected evidence. Select a readable attachment or say if you mean only the earlier reply.',
             citations: [], scope: [] };
         }

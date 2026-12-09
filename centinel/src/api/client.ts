@@ -690,10 +690,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  importRepoArtifacts: (projectId: string, repoPath: string) =>
+  importRepoArtifacts: (projectId: string, repoPath: string, onlyIfChanged = false) =>
     request<{ imported: Artifact[]; skipped: string[]; complete?: boolean; failures?: Array<{ filePath: string; reason: string }> }>(`/projects/${projectId}/artifacts/import-repo`, {
       method: 'POST',
-      body: JSON.stringify({ repoPath }),
+      body: JSON.stringify({ repoPath, ...(onlyIfChanged ? { onlyIfChanged } : {}) }),
     }),
   deleteArtifact: (projectId: string, artifactId: string) =>
     request<{ ok: boolean }>(`/projects/${projectId}/artifacts/${artifactId}`, {

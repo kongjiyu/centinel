@@ -15,7 +15,8 @@ import type { StoreFinding } from '../store/types.js';
 import { loadCurrentProjectFindings } from '../review/currentProjectFindings.js';
 import { analysisMapFromEvents } from '../review/assessmentBatches.js';
 import { deriveRiskLevel, inferPriority } from '../riskPolicy.js';
-import { verifiedSourceText } from '../review/sourceText.js';
+import { isPdfSource, verifiedSourceText, type VerifiedSourceText } from '../review/sourceText.js';
+import { recordPdfAttachment } from './pdfAttachment.js';
 
 const qualityLabels = new Map([
   ['security', 'Security'], ['usability', 'Usability'], ['reliability', 'Reliability'],
@@ -426,22 +427,26 @@ export async function resolveConversationEvidence(client: SupabaseClient, ownerI
       if (!source?.versionId) throw new DynamicContractError(404, 'The attached source version is unavailable.');
       const bytes = await application.downloadFrozenArtifactVersion({ projectId, versionId: source.versionId,
         artifactId: source.id, expectedContentHash: source.contentHash }, signal);
+      const pdf = isPdfSource(source);
+      let extracted: VerifiedSourceText | undefined;
       let text: string | undefined;
       try {
-        const extracted = await verifiedSourceText(source, bytes, signal);
-        if (!extracted.text.includes('\0')) text = extracted.text;
+        extracted = await verifiedSourceText(source, bytes, signal, pdf);
+        if (extracted.hasExtractableText !== false && !extracted.text.includes('\0')) text = extracted.text;
       } catch {
         signal.throwIfAborted();
       }
       const identity = { artifactId: source.id, versionId: source.versionId };
+      const evidenceId = 'artifact:' + source.id;
       if (!text?.trim()) {
-        add('artifact:' + source.id, { path: source.filePath, limitation: 'Readable text is unavailable for this file.' }, { ...identity, unavailable: true });
+        add(evidenceId, { path: source.filePath, limitation: 'Readable text is unavailable for this file.' }, { ...identity, unavailable: true });
       } else {
         let content = text.slice(0, 12_000);
         while (JSON.stringify(content).length > 16_000) content = content.slice(0, Math.floor(content.length / 2));
-        add('artifact:' + source.id, { path: source.filePath, content,
+        add(evidenceId, { path: source.filePath, content,
           ...(content.length < text.length && { limitation: 'Only the beginning of this file is supplied.' }) }, identity);
       }
+      if (pdf && extracted) recordPdfAttachment(evidence.get(evidenceId)!, { ...identity, contentHash: source.contentHash }, extracted, requestText);
     }
   }
   const checkGroups = new Map<string, { reviewId?: string; autoTestId?: string; checkId?: string }>();
