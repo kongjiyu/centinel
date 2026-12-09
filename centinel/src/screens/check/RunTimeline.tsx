@@ -49,7 +49,7 @@ export function stepSentence(step: RunStep, stopped = false): string {
     case 'download_file': return `Downloaded a file${step.target ? ` from ${step.target}` : ''}`;
     case 'invalid': return 'The AI’s next step could not be read';
     case 'finish_success': return 'Finished the steps';
-    case 'finish_failure': return 'Stopped: the goal could not be reached';
+    case 'finish_failure': return 'Finished the steps; the AI saw a different result';
     case 'finish_blocked': return 'Stopped before finishing';
     default: return step.action.replace(/_/g, ' ');
   }
@@ -66,7 +66,9 @@ export function pageLabel(page: string): string {
  * stopped, so it reads as a completed step and the failed check is shown after it.
  */
 export function stoppedAt(steps: RunStep[]): number {
-  return steps.findIndex((step, index) => step.result !== 'success' && !(step.action === 'finish_success' && index === steps.length - 1));
+  // A final finish_success or finish_failure only hands the page to Centinel's own checks, which decide the result
+  // (9 Dec 2026: a proven failure read "Stopped: the goal could not be reached").
+  return steps.findIndex((step, index) => step.result !== 'success' && !((step.action === 'finish_success' || step.action === 'finish_failure') && index === steps.length - 1));
 }
 
 /** Loads a run's timeline; shared by the timeline and the Screenshot button. */

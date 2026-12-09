@@ -6,7 +6,7 @@ import type { EnvironmentInput, EnvironmentProfile } from '../environment/types.
 import type { CheckDefinition, CheckResult, DynamicRun, MissionInput } from '../types.js';
 import type { InstallPlan, LaunchedApp, LaunchEvent } from './launcher.js';
 import { LaunchError } from './launcher.js';
-import { AUTO_TEST_PLAN_SCHEMA, AUTO_TEST_SYSTEM_PROMPT, buildPlanPrompt, MAX_REQUEST_TESTS, planReply, presetToTest, validatePlan, type AutoTest, type AutoTestControl, type AutoTestPreset, type AutoTestRequest, type DroppedTest } from './planner.js';
+import { AUTO_TEST_PLAN_SCHEMA, AUTO_TEST_SYSTEM_PROMPT, buildPlanPrompt, buildRevisionPrompt, MAX_AUTO_TESTS, MAX_REQUEST_TESTS, revisableDrops, planReply, presetToTest, validatePlan, type AutoTest, type AutoTestControl, type AutoTestPreset, type AutoTestRequest, type DroppedTest } from './planner.js';
 import type { RepoDigest, RepoSetup } from './repoDigest.js';
 import { PROVIDER_PAUSE_MESSAGES, reviewProviderPause } from '../../review/providerPause.js';
 import { unitState, type UnitSummary } from './unitTests.js';
@@ -280,10 +280,32 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
       });
       // Counts only, never test content: helps tell a short plan from tests dropped by validation.
       console.info(`[autotest] plan returned ${Array.isArray((raw as { tests?: unknown })?.tests) ? (raw as { tests: unknown[] }).tests.length : 0} tests`);
-      const plan = validatePlan(raw, { appUrl: first.server.url, projectId: session.projectId, digest, discovery, ...(request ? { maxTests: request.base ? 1 : MAX_REQUEST_TESTS } : {}) });
-      session.dropped.push(...plan.dropped);
+      const planContext = { appUrl: first.server.url, projectId: session.projectId, digest, discovery };
+      const plan = validatePlan(raw, { ...planContext, ...(request ? { maxTests: request.base ? 1 : MAX_REQUEST_TESTS } : {}) });
       if (request) session.reply = planReply(raw);
       planned.push(...plan.tests);
+      // A full check asks once more for the tests validation dropped (9 Dec 2026). The answer passes the same
+      // validation; a failed or unreadable answer keeps the first plan, while capacity stops and cancellation still end.
+      const revisable = request ? [] : revisableDrops(plan.dropped);
+      const room = MAX_AUTO_TESTS - plan.tests.length;
+      let revisedNames = new Set<string>();
+      if (revisable.length && room > 0) {
+        const revisedRaw = await deps.generate({ ...planInput, prompt: buildRevisionPrompt(planInput.prompt, revisable, plan.tests.map(test => test.name)) }).catch(error => {
+          if (signal.aborted || reviewProviderPause(error)) throw error;
+          return null;
+        });
+        if (revisedRaw) {
+          const keptNames = new Set(plan.tests.map(test => test.name.toLowerCase()));
+          const rows = Array.isArray((revisedRaw as { tests?: unknown })?.tests) ? (revisedRaw as { tests: unknown[] }).tests : [];
+          const fresh = rows.filter(row => !keptNames.has(String((row as { name?: unknown })?.name ?? '').trim().toLowerCase()));
+          const revised = validatePlan({ tests: fresh }, { ...planContext, maxTests: room });
+          console.info(`[autotest] revision returned ${rows.length} tests, ${revised.tests.length} accepted`);
+          planned.push(...revised.tests);
+          revisedNames = new Set(revised.tests.map(test => test.name.toLowerCase()));
+          session.dropped.push(...revised.dropped.filter(item => !plan.dropped.some(first => first.name.toLowerCase() === item.name.toLowerCase())));
+        }
+      }
+      session.dropped.push(...plan.dropped.filter(item => !revisedNames.has(item.name.toLowerCase())));
       // Fixed full-check tests. Exploration goes first in the queue because it takes the most steps.
       const explorations = suite?.exploratory ? exploratoryTests({ appUrl: first.server.url, projectId: session.projectId, discovery }) : [];
       const usability = suite?.usability ? usabilityTest({ appUrl: first.server.url, projectId: session.projectId }) : null;

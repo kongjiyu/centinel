@@ -193,6 +193,24 @@ function resolvePath(appUrl: string, value: string): string | null {
   }
 }
 
+/** Reasons a second answer cannot fix: limits, duplicates and secret-looking values. */
+const UNREVISABLE = /^(More tests than the limit|Duplicate test name|Contained a value that looks like a real secret)/;
+/** Dropped tests that one revision request may correct (9 Dec 2026). */
+export const revisableDrops = (dropped: DroppedTest[]) => dropped.filter(item => !UNREVISABLE.test(item.reason)).slice(0, MAX_AUTO_TESTS);
+/**
+ * One follow-up request for tests validation dropped (9 Dec 2026: six of ten Sample Shop tests were dropped for
+ * checks that already held at the start). The answer is validated exactly like the first; nothing is repaired here.
+ */
+export function buildRevisionPrompt(basePrompt: string, dropped: DroppedTest[], kept: string[]): string {
+  return [
+    basePrompt,
+    'Your previous answer was checked. These tests were not accepted, for the reason given:',
+    dropped.map(item => `- ${JSON.stringify(item.name)}: ${item.reason}`).join('\n'),
+    kept.length ? `These tests were accepted; do not repeat them: ${kept.map(name => JSON.stringify(name)).join(', ')}.` : '',
+    'Return in "tests" a corrected version of each test above that can be fixed, following every rule, and leave out any that cannot. reply: an empty string.',
+  ].filter(Boolean).join('\n\n');
+}
+
 /** Validate the model's plan. Unsafe or unusable tests are dropped with a reason, never repaired by guessing. */
 export function validatePlan(raw: unknown, input: { appUrl: string; projectId: string; digest: RepoDigest; discovery: DiscoveryResult; maxTests?: number }): AutoTestPlan {
   const limit = input.maxTests ?? MAX_AUTO_TESTS;

@@ -323,6 +323,39 @@ describe('Auto test orchestrator', () => {
     await runAutoTest(newAutoTestSession({ id: 'c'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), fake.deps, new AbortController().signal);
     expect(tries).toBe(1);
   });
+  it('asks once for corrected versions of dropped tests and validates the answer the same way (9 Dec 2026)', async () => {
+    const fake = fakes({ tests: 1, verdicts: ['passed'] });
+    const prompts: string[] = [];
+    const weak = signInTest({ name: 'Weak check', checks: [{ kind: 'url', description: 'Still home', expected: '/', selector: null }] });
+    fake.deps.generate = async input => {
+      prompts.push(input.prompt);
+      return prompts.length === 1
+        ? { tests: [signInTest({ name: 'Kept' }), weak, signInTest({ name: 'Kept' })] }
+        : { tests: [signInTest({ name: 'Kept' }), signInTest({ name: 'Weak check' }), { ...weak, name: 'Still weak' }] };
+    };
+    const result = await runAutoTest(newAutoTestSession({ id: 'a'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), fake.deps, new AbortController().signal);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain('"Weak check": Its only check is that the start page opened');
+    expect(prompts[1]).not.toContain('"Kept": Duplicate');
+    expect(prompts[1]).toContain('do not repeat them: "Kept"');
+    expect(result.tests.map(test => test.name)).toEqual(['Kept', 'Weak check']);
+    expect(result.dropped.map(item => item.name)).toEqual(['Still weak', 'Kept']);
+  });
+  it('keeps the first plan when the revision answer fails, and never revises a typed request', async () => {
+    const fake = fakes({ tests: 1, verdicts: ['passed'] });
+    let calls = 0;
+    fake.deps.generate = async () => { if (++calls === 2) throw new Error('unreadable'); return { tests: [signInTest({ name: 'Kept' }), signInTest({ name: 'Weak', checks: [] })] }; };
+    const result = await runAutoTest(newAutoTestSession({ id: 'a'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), fake.deps, new AbortController().signal);
+    expect(calls).toBe(2);
+    expect(result.tests.map(test => test.name)).toEqual(['Kept']);
+    expect(result.dropped).toEqual([{ name: 'Weak', reason: 'No usable independent check.' }]);
+    const typed = fakes({ tests: 1, verdicts: ['passed'] });
+    let typedCalls = 0;
+    typed.deps.generate = async () => { typedCalls++; return { tests: [signInTest({ name: 'Weak', checks: [] })] }; };
+    const typedResult = await runAutoTest(newAutoTestSession({ id: 'b'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE, request: { text: 'Test sign-in', base: null, history: [] } }), typed.deps, new AbortController().signal);
+    expect(typedResult.error?.reason).toBe('unsupported');
+    expect(typedCalls).toBe(1);
+  });
   it('points a goal that names the scanned app\'s address at the lane\'s own copy (9 Dec 2026)', async () => {
     const fake = fakes({ tests: 2, verdicts: ['passed'] });
     fake.deps.generate = async () => ({ tests: [1, 2].map(index => signInTest({ name: `Test ${index}`, goal: 'Go to http://localhost:6000/. Type "nobody@example.com" and "wrong-password", then click Sign in.' })) });

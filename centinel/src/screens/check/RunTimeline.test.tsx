@@ -49,6 +49,18 @@ describe('browser test steps', () => {
     expect(screen.getByText('Finished the steps', { exact: false })).toBeInTheDocument();
   });
 
+  it('treats a final finish_failure as handing the page to the checks, not as a stop (9 Dec 2026)', async () => {
+    vi.mocked(api.dynamicRunSteps).mockResolvedValue(timeline({ verdict: 'failed', steps: [
+      { step: 1, action: 'click', target: 'Sign in', page: '/', result: 'success', error: null, typedLength: null, screenshot: false },
+      { step: 2, action: 'finish_failure', target: null, page: '/', result: 'failure', error: null, typedLength: null, screenshot: false },
+    ] }));
+    render(<RunTimeline projectId="p" runId="r" checkFailed />);
+    expect(await screen.findByText('Failed here')).toBeInTheDocument();
+    expect(screen.queryByText('Stopped here')).not.toBeInTheDocument();
+    expect(screen.getByText('All 2 steps ran · the check failed')).toBeInTheDocument();
+    expect(screen.getByText('Finished the steps; the AI saw a different result', { exact: false })).toBeInTheDocument();
+  });
+
   it('describes actions in plain words without typed values', () => {
     expect(stepSentence({ step: 1, action: 'type_secret', target: 'Password', page: null, result: 'success', error: null, typedLength: null, screenshot: false })).toBe('Filled a saved secret into Password');
     expect(stepSentence({ step: 1, action: 'navigate', target: null, page: '/orders', result: 'success', error: null, typedLength: null, screenshot: false })).toBe('Opened a page');
