@@ -315,7 +315,7 @@ it('keeps a saved question above the composer and adds the answer only after sav
   await user.click(others);
   const preference = within(card).getByRole('textbox', { name: 'Your preference' });
   expect(others.parentElement).toContainElement(preference);
-  expect(preference).toHaveAttribute('placeholder', 'Write your Preference Here.');
+  expect(preference).toHaveAttribute('placeholder', 'Say Anything');
   expect(within(card).getByRole('button', { name: 'Send' })).toBeDisabled();
   await user.type(preference, 'Verify the confirmation screen');
   expect(within(card).getByRole('button', { name: 'Send' })).toBeEnabled();

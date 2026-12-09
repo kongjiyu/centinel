@@ -72,8 +72,8 @@ export function ConversationQuestion({ request, question, options, deadlineAt, o
       {!checkModeQuestion && <div className="pc-question-answer-choice pc-question-custom-choice">
         <input id={`${id}-others`} type="radio" name={`${id}-answer`} value="custom" checked={customSelected} onChange={() => setChoice('custom')} />
         <label className="pc-question-answer-title" htmlFor={`${id}-others`}>Others</label>
-        {customSelected && <textarea className="pc-question-custom-input" aria-label="Your preference" rows={2} maxLength={2000}
-          value={custom} onChange={event => setCustom(event.target.value)} placeholder="Write your Preference Here." />}
+        {customSelected && <textarea className="pc-question-custom-input" aria-label="Your preference" rows={1} maxLength={2000}
+          value={custom} onChange={event => setCustom(event.target.value)} placeholder="Say Anything" />}
       </div>}
     </fieldset>
     <div className="pc-question-actions">
