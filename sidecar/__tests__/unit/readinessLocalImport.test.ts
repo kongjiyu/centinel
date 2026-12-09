@@ -2,9 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApplicationRepositoryError, type CentinelApplicationRepository } from '../../src/applicationRepository.js';
 import { importLocalRepositoryArtifacts, inspectLocalRepository } from '../../src/applicationApi.js';
+import { assessProjectReadiness } from '../../src/readiness/engine.js';
 
 const temporaryDirectories: string[] = [];
 const temporaryPrefix = 'centinel-readiness-local-import-';
@@ -97,6 +99,81 @@ function fakeRepository(options: { coverageError?: unknown; coverageReject?: Err
 }
 
 describe('importLocalRepositoryArtifacts readiness coverage', () => {
+  it('returns source-backed readiness gaps for the imported Sample Shop documents', async () => {
+    const root = fileURLToPath(new URL('../../../examples/sample-shop/', import.meta.url));
+    const test = fakeRepository();
+    const projectId = 'sample-shop-governance-test';
+    const imported = await importLocalRepositoryArtifacts(test.repository, projectId, root);
+    expect(imported.complete).toBe(true);
+    const artifacts = imported.imported.map(artifact => ({
+      artifact,
+      content: test.savedContents.get(artifact.versionId!)!.toString('utf8'),
+    }));
+    const reviewedSourceIds = artifacts.map(({ artifact }) => artifact.id);
+    const reference = (filePath: string, excerpt: string) => {
+      const entry = artifacts.find(({ artifact }) => artifact.filePath === filePath);
+      expect(entry?.content).toContain(excerpt);
+      return { sourceId: entry!.artifact.id, excerpt };
+    };
+    const retry = reference('docs/requirements.md', 'If checkout is interrupted, the shopper should be able to retry soon.');
+    const confirmation = reference('docs/requirements.md', 'the shop must show the order number and the final amount charged');
+    const checkoutDesign = reference('docs/design.md', "The server's order module calculates the final total and stores the order in memory.");
+    const designedDisplay = reference('docs/design.md', 'the browser renders the returned order number and subtotal before any discount');
+    const singleQuotes = reference('docs/coding-standards.md', 'JavaScript string literals must use single quotes.');
+    const doubleQuotes = reference('docs/coding-standards.md', 'JavaScript string literals must use double quotes.');
+
+    const assessment = (criterion: string, basis: string, evidence: ReturnType<typeof reference>[], status = 'gap') => ({
+      criterion, status, basis, title: 'Check the documented decision', detail: basis,
+      recommendation: 'Document one testable decision for this case.', evidence,
+    });
+    const category = (name: string, classification: ReturnType<typeof reference>, criteria: string[], checks: ReturnType<typeof assessment>[]) => ({
+      category: name,
+      presence: 'present',
+      classificationBasis: 'The cited source contains explicit material for the category.',
+      classificationEvidence: [classification],
+      reviewedSourceIds,
+      scopeCoverage: [],
+      checks: criteria.map(criterion => checks.find(check => check.criterion === criterion)
+        ?? assessment(criterion, 'This fixture supplies no verdict for this criterion.', [], 'unknown')),
+    });
+    const analyze = vi.fn(async () => ({ result: { categories: [
+      category('requirements', confirmation, ['clarity', 'consistency', 'testability', 'business_decisions', 'boundaries', 'exceptions', 'scope'], [
+        assessment('testability', 'The retry statement leaves the failure condition and time limit undefined.', [retry]),
+      ]),
+      category('design', checkoutDesign, ['responsibilities', 'interfaces', 'data', 'flows', 'failure_decisions', 'scope'], [
+        assessment('responsibilities', 'The design assigns order storage and calculation to a server module.', [checkoutDesign], 'pass'),
+        assessment('flows', 'The confirmation displays a pre-discount subtotal where the requirement specifies the amount charged.', [designedDisplay, confirmation]),
+      ]),
+      category('standards', singleQuotes, ['applicability', 'checkability', 'conflicts'], [
+        assessment('conflicts', 'The same group of JavaScript literals is subject to incompatible quoting rules.', [singleQuotes, doubleQuotes]),
+      ]),
+    ] } }));
+
+    const snapshot = await assessProjectReadiness({
+      projectId, description: 'Sample Shop checkout', artifacts, sourceFingerprint: 'sample-shop-governance',
+    }, { analyze });
+    expect(analyze).toHaveBeenCalledTimes(1);
+    for (const [name, criterion, citations] of [
+      ['requirements', 'testability', [retry]],
+      ['design', 'flows', [designedDisplay, confirmation]],
+      ['standards', 'conflicts', [singleQuotes, doubleQuotes]],
+    ] as const) {
+      const result = snapshot.categories.find(category => category.id === name);
+      expect(result?.state).toBe('incomplete');
+      expect(result?.criteria).toContainEqual(expect.objectContaining({ id: criterion, status: 'gap' }));
+      const references = citations.map(({ sourceId, excerpt }) => {
+        const { artifact } = artifacts.find(({ artifact }) => artifact.id === sourceId)!;
+        return expect.objectContaining({ artifactId: sourceId, path: artifact.filePath, excerpt, sourceVersion: artifact.versionId });
+      });
+      expect(snapshot.findings).toContainEqual(expect.objectContaining({
+        category: name,
+        references: expect.arrayContaining(references),
+      }));
+    }
+    expect(snapshot.categories.find(category => category.id === 'design')?.criteria)
+      .toContainEqual(expect.objectContaining({ id: 'responsibilities', status: 'pass' }));
+  });
+
   it('persists supported files as versioned repository artifacts and stores only coverage metadata', async () => {
     const root = await createLocalRepository();
     const test = fakeRepository();
