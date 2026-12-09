@@ -205,6 +205,20 @@ describe('Auto test planner validation', () => {
     expect(buildPlanPrompt({ appUrl: 'http://localhost:5000', digest: digest(), discovery })).toContain('Never write a test that compares two moments');
   });
 
+  it('drops a sign-in with an existing account whose goal does not quote the account details (9 Dec 2026)', () => {
+    const plan = validatePlan({ tests: [
+      signInTest({ name: 'Vague demo sign-in', goal: 'Enter the demo account credentials in the sign-in form and submit.' }),
+      signInTest({ name: 'Sign in as alex', goal: 'Sign in as alex, add Steel Water Bottle to the cart and place the order.' }),
+      signInTest({ name: 'Code only quoted', goal: 'Sign in as the demo shopper, type "SAVE999" into the discount field and place the order.' }),
+      signInTest({ name: 'Quoted demo sign-in', goal: 'Type "demo@example.com" into the Email field. Type "demo-pass" into the Password field. Click Sign in.\nSign in as the demo shopper is now done.' }),
+      signInTest({ name: 'Made-up wrong account', goal: 'Submit the sign-in form with a non-existent email and a wrong password.' }),
+    ] }, ctx);
+    expect(plan.tests.map(test => test.name)).toEqual(['Quoted demo sign-in', 'Made-up wrong account']);
+    expect(plan.dropped.map(item => item.name)).toEqual(['Vague demo sign-in', 'Sign in as alex', 'Code only quoted']);
+    expect(plan.dropped[0].reason).toMatch(/exact account details/);
+    expect(buildPlanPrompt({ appUrl: 'http://localhost:5000', digest: digest(), discovery })).toContain('The browser agent never sees the repository');
+  });
+
   it('turns relative URL checks into app URLs and never trusts missing plans', () => {
     const plan = validatePlan({ tests: [signInTest({ checks: [{ kind: 'url', description: 'Lands on orders', expected: '/orders', selector: null }] })] }, ctx);
     expect(plan.tests[0].mission.checks[0]).toMatchObject({ kind: 'url', expected: 'http://localhost:5000/orders' });

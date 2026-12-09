@@ -146,6 +146,9 @@ export function buildPlanPrompt(input: { appUrl: string; digest: RepoDigest; dis
     '- Say exactly how many times to press each control (for example "click Add to cart for Ceramic Mug twice"), and make checks match those counts.',
     '- Each expected text is the text of one place on the page, for example "Ceramic Mug" or "$12.50". Never join text from separate parts of the page into one expected text (not "Ceramic Mug$12.50"); write two checks instead.',
     '- Sign in only with accounts found in the project\'s seed, fixture data or demo documentation (for example data/*seed*.json or the README). Never take usernames or passwords from test files (*.test.*, *.spec.*, *.cy.*, cypress/, __tests__/), because those accounts may not exist in the running app.',
+    // 9 Dec 2026: every Sample Shop sign-in goal said "enter the demo account credentials" without the values, so
+    // the browser agent, which never sees the repository, typed made-up ones.
+    '- The browser agent never sees the repository, so write every value it must type in double quotes in the goal, for example: Type "shopper@example.com" into the Email field. Type "shopper-password" into the Password field. To sign in with an existing account, copy its exact email or username and password from the README, seed or fixture data. A goal such as "sign in as the demo user" or "enter the demo credentials" without those quoted values cannot be followed.',
     `- A test has at most ${AUTO_TEST_MAX_STEPS} browser steps, and each click, typing or finishing counts as one. Keep every test well inside that, using the fewest presses that show the behaviour.`,
     '',
     `Allowed controls (selector: actions — visible label (pages it was seen on: start the test on one of them); "[hidden]" means not shown when the page loads, for example a mobile-only button or an item in a closed menu: use it only after a step that opens it, and never expect it to be visible otherwise):\n${[...selectors].map(([selector, actions]) => `${selector}: ${[...actions].join(', ')}${labels.get(selector) ? ` — ${labels.get(selector)}` : ''}${where(selector)}${hiddenSelectors.has(selector) ? ' [hidden]' : ''}`).join('\n') || '(none found)'}`,
@@ -158,6 +161,11 @@ export function buildPlanPrompt(input: { appUrl: string; digest: RepoDigest; dis
 }
 
 const SECRET_LIKE = /(sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[abp]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
+const QUOTED_VALUES = /["“`][^"”`\n]+["”`]|(?:^|\s)'[^'\n]+'/g;
+const SIGN_IN_WORDING = /\b(?:sign(?:s|ed|ing)?[ -]?in|log(?:s|ged|ging)?[ -]?in)\b/i;
+const EXISTING_ACCOUNT = /\b(?:sign(?:s|ed)?[ -]?in|log(?:s|ged)?[ -]?in) as\b|\b(?:demo|seeded|existing|registered|valid|correct)\b[^.\n]{0,30}\b(?:account|user|shopper|customer|admin|email|username|credentials|password)\b|\bcredentials\b/i;
+/** A goal that signs in with an account that already exists (not a made-up wrong one). */
+export const namesExistingAccountSignIn = (goal: string) => SIGN_IN_WORDING.test(goal) && EXISTING_ACCOUNT.test(goal);
 const clean = (value: unknown, max: number) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 
 /**
@@ -216,6 +224,9 @@ export function validatePlan(raw: unknown, input: { appUrl: string; projectId: s
     if (SECRET_LIKE.test(JSON.stringify(row))) { drop('Contained a value that looks like a real secret.'); continue; }
     // Checks see only the final page, so a comparison between two moments cannot be checked (30 Nov 2026, DEF-18).
     if (/\bcompare\b[^.]*\b(step|previous|earlier|first|before)\b/i.test(goal)) { drop('Compares two moments, but checks see only the final page; write one test per outcome.'); continue; }
+    // The browser agent sees only the goal, so signing in with an existing account needs the exact values: at least
+    // two quoted ones, the account and its password (9 Dec 2026).
+    if (namesExistingAccountSignIn(goal) && (goal.match(QUOTED_VALUES)?.length ?? 0) < 2) { drop('It signs in with an existing account but does not say the exact account details to type.'); continue; }
     let target = resolvePath(input.appUrl, clean(row.startPath, 500));
     if (!target) { drop('Start page is not on the app.'); continue; }
 
