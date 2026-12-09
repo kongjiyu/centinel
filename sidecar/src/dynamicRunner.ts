@@ -271,6 +271,9 @@ async function createDynamicFinding(
 
 // ─── Main Runner ─────────────────────────────────────────────────────────────
 
+/** Stands in for the goal while the rest of the prompt is redacted; never a value a page or model would produce. */
+const GOAL_PLACEHOLDER='\u0000centinel-goal\u0000';
+
 export async function runDynamicSession(
   session: DynamicSession,
   projectWorkspacePath: string,
@@ -283,6 +286,9 @@ export async function runDynamicSession(
   if(!Number.isInteger(maximumRuntime)||maximumRuntime<1000||maximumRuntime>MAX_RUNTIME_MS)throw Error('Browser runtime budget must be 1–300 seconds.');
   let policyViolated=false;let transportFailed=false;let targetStarted=false;let deniedStartupRequests=0;let deniedOrigin='';const observedOrigins=new Set<string>();const passiveOrigins=new Set<string>();const skippedPassiveOrigins=new Set<string>();const policyTimers=new Set<ReturnType<typeof setTimeout>>();
   const secrets=[...(providers.sensitiveValues??[])];
+  // Values supplied as sensitive stay hidden from the model; values discovered later (typed into private fields) came
+  // from the goal itself, so the goal keeps them (9 Dec 2026).
+  const goalForModel=redactObservation(session.goal,[...secrets]);
   const sanitize=(text:string)=>redactObservation(text,secrets);
   const safeUpdate=(id:string,status:DynamicSessionStatus,summary?:string,reason?:string)=>updateDynamicSessionStatus(id,status,summary===undefined?undefined:sanitize(summary),reason===undefined?undefined:sanitize(reason));
   const recordUsage = providers.recordUsage ?? recordTokenUsage;
@@ -463,9 +469,12 @@ export async function runDynamicSession(
       const aiRequestPath = path.join(aiDir, `step-${String(step).padStart(3, '0')}-request.json`);
       const aiResponsePath = path.join(aiDir, `step-${String(step).padStart(3, '0')}-response.json`);
 
-      let prompt = sanitize(buildPrompt(session.goal, context, actionTrace, step, providers.actionPolicy, providers.checkBrief)+(providers.usabilityConfig?`\nSimulated usability perspective: ${PERSONAS[providers.usabilityConfig.persona].description} Selected rules: ${providers.usabilityConfig.rules.join(', ')}. This perspective does not authorize additional actions or establish a real-user study. Complete only the declared goal within the recorded permissions.`:''));
+      // The goal keeps values discovered during the run: it is the test's own text, already sent at step 0. Redacting a test password the
+      // agent had just typed turned it into "[REDACTED]", which the agent then typed (9 Dec 2026, Sample Shop sign-in).
+      let prompt = sanitize(buildPrompt(GOAL_PLACEHOLDER, context, actionTrace, step, providers.actionPolicy, providers.checkBrief)+(providers.usabilityConfig?`\nSimulated usability perspective: ${PERSONAS[providers.usabilityConfig.persona].description} Selected rules: ${providers.usabilityConfig.rules.join(', ')}. This perspective does not authorize additional actions or establish a real-user study. Complete only the declared goal within the recorded permissions.`:''));
+      prompt=prompt.split(GOAL_PLACEHOLDER).join(goalForModel);
       if(exploration)prompt+=sanitize('\nBounded exploratory task: prioritize relevant untried approved controls for selected objectives. Do not claim exhaustive coverage. Snapshot: '+exploration.planningContext());
-      fs.writeFileSync(aiRequestPath, JSON.stringify({ prompt, context, step }, null, 2));
+      fs.writeFileSync(aiRequestPath, JSON.stringify({ prompt: sanitize(prompt), context, step }, null, 2));
       await addEvidence(session.projectId, session.id, 'ai_request', aiRequestPath, `Step ${step} AI request`);
 
       // Call vision model with retry

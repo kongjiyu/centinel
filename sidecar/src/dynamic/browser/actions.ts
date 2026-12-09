@@ -36,6 +36,8 @@ export async function executeBrowserAction(page:Page,action:AgentAction,options:
  if(action.action==='download_file'){if(!options.downloads)throw new BrowserActionUnavailable('Approved download capture is unavailable.');return {dispatch:'download',fileTransfer:await options.downloads.execute(page,action,options)};}
  if(action.action==='upload_file')return executeApprovedUpload(page,action,options);
  if(action.action==='click_visual')action={action:'click',targetDescription:action.targetDescription,x:action.x,y:action.y,fallbackReason:action.fallbackReason,reasoning:action.reasoning};
+ // A redaction placeholder is never a value to enter (9 Dec 2026: an agent typed "[REDACTED]" as a password).
+ if(action.action==='type'&&action.text.includes('[REDACTED]'))throw new BrowserActionUnavailable('"[REDACTED]" marks a hidden value in Centinel\'s records; type the exact text written in the goal instead.');
  if((action.action==='click'||action.action==='type')&&(action.selector||action.elementRef)&&(action.x!==undefined||action.y!==undefined))throw new BrowserActionUnavailable('Locator and coordinate targets cannot be combined. Use click_visual with viewport coordinates for visual targets.');
  const authorization=options.policy?await authorizeBrowserAction(page,action,{policy:options.policy,origins:options.origins??[],bindings:options.bindings,signal:options.signal}):undefined;
  stopped(options.signal);

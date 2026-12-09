@@ -85,6 +85,20 @@ describe('Dynamic shared provider and run basics', () => {
     expect(updateDynamicSessionStatus).toHaveBeenLastCalledWith(session.id, 'blocked', expect.any(String), expect.any(String));
     expect(db.run).not.toHaveBeenCalled();
   });
+  it('keeps a test password the agent typed in the goal it sees next, and refuses typing the placeholder (9 Dec 2026)', async () => {
+    const goal = 'Type "demo@example.com" into the Email field. Type "demo-pass-77" into the Password field. Click Sign in.';
+    model.analyze.mockResolvedValueOnce({ result: { action: 'type', selector: '#password', text: 'demo-pass-77', targetDescription: 'Password', reasoning: 'From the goal' } })
+      .mockResolvedValueOnce({ result: { action: 'type', selector: '#password', text: '[REDACTED]', targetDescription: 'Password', reasoning: 'Copy' } })
+      .mockResolvedValue({ result: { action: 'finish_failure', summary: 'Done', reasoning: 'Done' } });
+    pageStub.locator = () => ({ count: async () => 0 });
+    pageStub.evaluate = async (fn: () => unknown) => String(fn).includes('querySelectorAll') ? [] : 'Sign in';
+    await runDynamicSession({ ...session, goal, maxSteps: 5 }, workspace, { vision: setting, verifyOutcome: vi.fn().mockResolvedValue('failed') });
+    expect(model.analyze.mock.calls.length).toBeGreaterThanOrEqual(3);
+    for (const call of model.analyze.mock.calls) expect(call[0].prompt).toContain('Type "demo-pass-77" into the Password field.');
+    for (const file of ['step-000-request.json', 'step-001-request.json']) expect(fs.readFileSync(path.join(workspace, 'sessions', session.id, 'ai', file), 'utf8')).not.toContain('demo-pass-77');
+    const trace = JSON.parse(fs.readFileSync(path.join(workspace, 'sessions', session.id, 'logs', 'action-trace.json'), 'utf8'));
+    expect(trace[1]).toMatchObject({ action: 'type', result: 'failure', error: expect.stringContaining('marks a hidden value') });
+  });
   it('hands the page to the checks when the model asserts text an earlier assert did not find (9 Dec 2026)', async () => {
     model.analyze.mockResolvedValue({ result: { action: 'assert_visible', text: 'Email or password is incorrect.', reasoning: 'Verify the message' } });
     pageStub.locator = () => ({ innerText: async () => 'No account uses this email.' });
