@@ -99,6 +99,138 @@ function emptyBatchResponse(request: StaticModelRequest) {
     settings: emptyBatchResponseSettings };
 }
 
+describe('Code Review artifact governance', () => {
+  it.each(['defective', 'clean'] as const)('saves document findings and requirement candidates for the %s checkout', async profile => {
+    const defective = profile === 'defective';
+    const repository = new InMemoryStaticReviewRepository();
+    const grounding = new InMemoryGroundingRepository();
+    const fixtureRoot = new URL('../../../examples/artifact-governance/', import.meta.url);
+    async function source(filePath: string, type: Artifact['type']) {
+      const content = (await readFile(new URL(filePath, fixtureRoot), 'utf8')).replace(/\r\n/g, '\n');
+      const fileName = filePath.split('/').at(-1)!;
+      return {
+        artifact: { ...artifact, id: fileName, fileName, filePath: fileName, type,
+          source: type === 'source_code' ? 'repository' as const : 'documents' as const,
+          contentHash: crypto.createHash('sha256').update(content).digest('hex') },
+        content,
+        line: (number: number) => content.split('\n')[number - 1],
+      };
+    }
+    const [code, requirements, design, standards, notes] = await Promise.all([
+      source('checkout.js', 'source_code'),
+      source(`${profile}/requirements.md`, 'requirement'),
+      source(`${profile}/design.md`, 'design'),
+      source(`${profile}/coding-standards.md`, 'coding_standard'),
+      defective ? undefined : source('clean/release-notes.md', 'other'),
+    ]);
+    const selected = [code, requirements, design, standards, ...(notes ? [notes] : [])];
+    const artifacts = selected.map(entry => entry.artifact);
+    type FixtureSource = typeof requirements;
+    const locator = (document: FixtureSource, lineNumber: number) => ({
+      filePath: document.artifact.filePath, lineNumber, evidence: document.line(lineNumber),
+    });
+    const governanceRef = (document: FixtureSource, line: number) => ({
+      artifactId: document.artifact.id, line, excerpt: document.line(line),
+    });
+    const finding = (title: string, document: FixtureSource, line: number, description: string, relatedLocations = [] as ReturnType<typeof locator>[]) => ({
+      title, ...locator(document, line), description, relatedLocations,
+      category: 'document', severity: 'medium', confidence: 'high',
+      recommendation: 'Specify a single verifiable obligation.',
+    });
+    const findings = defective ? [
+      finding('Conflicting checkout quantity limits', requirements, 5,
+        'The requirement caps quantity at 10 while the design accepts up to 12.', [locator(design, 4)]),
+      finding('Undefined checkout retry timing', requirements, 14,
+        'Soon gives no deadline for when a shopper can retry after a timeout.'),
+      finding('Conflicting JavaScript quote rules', standards, 3,
+        'The same string literals must use both single and double quotes.', [locator(standards, 4)]),
+    ] : [];
+    const candidate = (line: number) => ({
+      statement: requirements.line(line).slice(2),
+      sourceLocator: { excerpt: requirements.line(line).slice(2) },
+    });
+    const requirementDetectionProvider = { analyze: vi.fn(async (request: StaticModelRequest) => ({
+      result: request.prompt.startsWith('Artifact: requirements.md\n')
+        ? { requirements: [candidate(5), candidate(10), ...(defective ? [candidate(14)] : [])],
+          acceptanceCriteria: [candidate(6)] }
+        : { requirements: [] },
+      settings: emptyBatchResponseSettings,
+    })) };
+    const orchestrator = createRawStaticReviewOrchestrator({
+      repository, groundingRepository: grounding, requirementDetectionProvider,
+      artifacts: async () => artifacts,
+      readArtifactContent: async item => selected.find(entry => entry.artifact.id === item.id)!.content,
+      deterministic: async () => [],
+      modelProvider: { analyze: async request => {
+        const settings = emptyBatchResponseSettings;
+        if (request.stage === 'model_analysis:artifact_governance') {
+          return { settings, result: { categories: [
+            { kind: 'standards', presence: 'provided', quality: defective ? 'unclear' : 'clear',
+              items: [{ document: governanceRef(standards, 3), code: defective ? null : governanceRef(code, 3),
+                verdict: defective ? 'unchecked' : 'conforms' }] },
+            { kind: 'design', presence: 'provided', quality: defective ? 'unclear' : 'clear',
+              items: [{ document: governanceRef(design, 4), code: defective ? null : governanceRef(code, 2),
+                verdict: defective ? 'unchecked' : 'conforms' }] },
+          ] } };
+        }
+        if (isCandidateSupportRequest(request)) return { settings, result: candidateSupportResult(request) };
+        const empty = emptyBatchResponse(request);
+        return request.systemPrompt.includes('each supported defect as category document')
+          ? { settings, result: { ...empty.result, findings } }
+          : empty;
+      } },
+    });
+
+    vi.stubEnv('CENTINEL_AI_ASSESSMENT_PAUSED', '0');
+    vi.stubEnv('CENTINEL_AI_ASSESSMENT_PROJECT_ALLOWLIST', artifact.projectId);
+    try {
+      const run = await orchestrator.start({ projectId: artifact.projectId, reviewType: 'code_review', artifacts });
+      expect(await run.completion).toMatchObject({ modelStatus: 'succeeded', modelFindingCount: findings.length });
+      const saved = await repository.listReviewFindings(run.review.id);
+      expect(saved).toHaveLength(findings.length);
+      for (const expected of findings) {
+        const { title, filePath, lineNumber, evidence, relatedLocations } = expected;
+        expect(saved).toContainEqual(expect.objectContaining({
+          title, category: 'document', filePath, lineNumber, evidence,
+          ...(relatedLocations.length ? {
+            relatedLocations: expect.arrayContaining(relatedLocations.map(location => expect.objectContaining(location))),
+          } : {}),
+        }));
+      }
+      expect(await repository.getEvidenceSufficiency(run.review.id)).toMatchObject({ governance: {
+        categories: ['standards', 'design'].map(kind => ({
+          kind, presence: 'provided', items: [{ verdict: defective ? 'unchecked' : 'conforms' }],
+        })),
+      } });
+
+      const candidates = await grounding.listRequirementCandidates(artifact.projectId);
+      const expectedCandidates = [
+        { line: 5, section: 'Quantity', kind: 'requirement' },
+        { line: 6, section: 'Quantity', kind: 'acceptance_criterion' },
+        { line: 10, section: 'Price', kind: 'requirement' },
+        ...(defective ? [{ line: 14, section: 'Recovery', kind: 'requirement' }] : []),
+      ];
+      expect(candidates).toHaveLength(expectedCandidates.length);
+      for (const { line, section, kind } of expectedCandidates) {
+        expect(candidates).toContainEqual(expect.objectContaining({
+          kind, statement: candidate(line).statement, status: 'pending_confirmation',
+          sourceVersion: requirements.artifact.contentHash,
+          sourceLocator: { artifactId: requirements.artifact.id, filePath: requirements.artifact.filePath,
+            lineStart: line, lineEnd: line, section, excerpt: candidate(line).statement },
+        }));
+      }
+      expect(await grounding.listConfirmedRequirements(artifact.projectId)).toEqual([]);
+      expect(requirementDetectionProvider.analyze).toHaveBeenCalledTimes(notes ? 2 : 1);
+      if (notes) {
+        expect(await grounding.listRequirementDetectionReceipts(artifact.projectId))
+          .toContain(`${notes.artifact.id}:${notes.artifact.contentHash}`);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 describe('Parallel Code Review execution', () => {
   it('refills the same worker slots after the first round and reviews governance alongside code', async () => {
     const repository = new InMemoryStaticReviewRepository();
