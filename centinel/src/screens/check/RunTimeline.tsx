@@ -68,7 +68,12 @@ export function pageLabel(page: string): string {
 export function stoppedAt(steps: RunStep[]): number {
   // A final finish_success or finish_failure only hands the page to Centinel's own checks, which decide the result
   // (9 Dec 2026: a proven failure read "Stopped: the goal could not be reached").
-  return steps.findIndex((step, index) => step.result !== 'success' && !((step.action === 'finish_success' || step.action === 'finish_failure') && index === steps.length - 1));
+  // Only the last step can be where the run stopped: a failed step with later steps (an assert that found nothing, a
+  // refused pick) did not end it (9 Dec 2026: "5 steps · stopped at step 4").
+  const last = steps.length - 1;
+  const step = steps[last];
+  if (!step || step.result === 'success' || step.action === 'finish_success' || step.action === 'finish_failure') return -1;
+  return last;
 }
 
 /** Loads a run's timeline; shared by the timeline and the Screenshot button. */
@@ -149,6 +154,7 @@ export function RunTimeline({ projectId, runId, checkFailed, checkSummary, shown
                   {state === 'stopped' && timeline.finalScreenshot && <ShotButton label="Screenshot of the last page the browser saw" onClick={() => open('final')} />}
                 </div>
                 {state === 'stopped' && (() => { const why = plainReason(step.error ?? timeline.reason); return why && why !== shownReason ? <p className="ck-tl-reason">{why}</p> : null; })()}
+                {state === 'done' && step.result !== 'success' && !step.action.startsWith('finish_') && (() => { const why = plainReason(step.error); return why ? <p className="ck-tl-reason">{why}</p> : null; })()}
               </div>
             </li>
           );

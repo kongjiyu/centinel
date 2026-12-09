@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
 import type { RunTimeline as Timeline } from '../../autotest/types';
-import { RunTimeline, stepSentence } from './RunTimeline';
+import { RunTimeline, stepSentence, stoppedAt } from './RunTimeline';
 import { plainReason } from '../../check/plainReason';
 
 vi.mock('../../api/client', () => ({ api: { dynamicRunSteps: vi.fn(), dynamicRunStepScreenshot: vi.fn() } }));
@@ -59,6 +59,18 @@ describe('browser test steps', () => {
     expect(screen.queryByText('Stopped here')).not.toBeInTheDocument();
     expect(screen.getByText('All 2 steps ran · the check failed')).toBeInTheDocument();
     expect(screen.getByText('Finished the steps; the AI saw a different result', { exact: false })).toBeInTheDocument();
+  });
+
+  it('does not mark an earlier failed step as where the run stopped (9 Dec 2026)', async () => {
+    vi.mocked(api.dynamicRunSteps).mockResolvedValue(timeline({ verdict: 'failed', steps: [
+      { step: 1, action: 'click', target: 'Sign in', page: '/', result: 'success', error: null, typedLength: null, screenshot: false },
+      { step: 2, action: 'assert_visible', target: null, page: '/', result: 'failure', error: 'Proposed visible text was not observed.', typedLength: null, screenshot: false },
+      { step: 3, action: 'finish_failure', target: null, page: '/', result: 'failure', error: null, typedLength: null, screenshot: false },
+    ] }));
+    render(<RunTimeline projectId="p" runId="r" checkFailed />);
+    expect(await screen.findByText('All 3 steps ran · the check failed')).toBeInTheDocument();
+    expect(screen.queryByText('Stopped here')).not.toBeInTheDocument();
+    expect(stoppedAt([{ step: 1, action: 'click', target: null, page: '/', result: 'failure', error: 'x', typedLength: null, screenshot: false }])).toBe(0);
   });
 
   it('describes actions in plain words without typed values', () => {
