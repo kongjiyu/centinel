@@ -85,6 +85,16 @@ describe('Dynamic shared provider and run basics', () => {
     expect(updateDynamicSessionStatus).toHaveBeenLastCalledWith(session.id, 'blocked', expect.any(String), expect.any(String));
     expect(db.run).not.toHaveBeenCalled();
   });
+  it('hands the page to the checks when the model asserts text an earlier assert did not find (9 Dec 2026)', async () => {
+    model.analyze.mockResolvedValue({ result: { action: 'assert_visible', text: 'Email or password is incorrect.', reasoning: 'Verify the message' } });
+    pageStub.locator = () => ({ innerText: async () => 'No account uses this email.' });
+    pageStub.evaluate = async (fn: () => unknown) => String(fn).includes('querySelectorAll') ? [] : 'No account uses this email.';
+    const verifyOutcome = vi.fn().mockResolvedValue('failed');
+    await runDynamicSession({ ...session, maxSteps: 5 }, workspace, { vision: setting, verifyOutcome });
+    expect(model.analyze).toHaveBeenCalledTimes(2);
+    expect(verifyOutcome).toHaveBeenCalledOnce();
+    expect(updateDynamicSessionStatus).toHaveBeenLastCalledWith(session.id, 'failure', expect.any(String), 'Independent checks: failed');
+  });
   it('does not let a model success bypass a failed independent check', async () => {
     model.analyze.mockResolvedValue({ result: { action: 'finish_success', summary: 'Everything passed', reasoning: 'Proposal' } });
     const verifyOutcome = vi.fn().mockResolvedValue('failed');

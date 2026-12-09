@@ -363,6 +363,7 @@ export async function runDynamicSession(
   const checkpointExploration=async()=>{if(!exploration)return;const snapshot=exploration.snapshot();fs.writeFileSync(path.join(logsDir,'exploration.json'),JSON.stringify(snapshot,null,2));try{await providers.checkpointExploration?.(snapshot);}catch{controller.abort();throw new BrowserObservationUnavailable('Exploratory progress could not be persisted; execution stopped before further actions.');}};
   const startTime = Date.now();
   let consecutiveFailures = 0;
+  const failedAsserts = new Set<string>();
 
   try {
     debugLog.log('info', 'navigation', 'Launching browser');
@@ -510,7 +511,12 @@ export async function runDynamicSession(
       }
 
       if(signal.aborted||providers.canForward?.()===false)throw new DOMException('Execution stopped','AbortError');
-      const action = aiResult.action as AgentAction;
+      let action = aiResult.action as AgentAction;
+      // Asserting text that a previous assert in this run did not find again only repeats that observation; three
+      // such failures stopped a proven failure as "could not run" (9 Dec 2026). The page goes to the checks instead.
+      if(action.action==='assert_visible'&&providers.verifyOutcome&&failedAsserts.has(action.text.trim().toLowerCase())){
+        action={action:'finish_failure',summary:'The expected text was still not shown on the page.',reasoning:action.reasoning};
+      }
       // Repairs are also proposals and must pass the same private-value boundary.
       const privateTyping=action.action==='type'&&await privateTypingTarget(page,action,bindings,providers.sensitiveSelectors);
       if(privateTyping&&action.action==='type')discoverPrivateValues([action.text]);
@@ -635,6 +641,7 @@ export async function runDynamicSession(
         trace.result = 'failure';
         trace.error = String(err);
         trace.afterUrl = page.url();
+        if(action.action==='assert_visible')failedAsserts.add(action.text.trim().toLowerCase());
         consecutiveFailures++;
         debugLog.log('error', 'action_execute', `Action failed: ${String(err)}`, step, { consecutiveFailures });
         if (consecutiveFailures >= 3) {
