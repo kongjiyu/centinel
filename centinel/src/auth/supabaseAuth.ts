@@ -252,9 +252,13 @@ async function startSocialSignIn(provider: 'google' | 'github'): Promise<boolean
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error('Supabase Auth is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
   const redirectTo = readEnv('VITE_SUPABASE_AUTH_REDIRECT_URL') || (typeof window !== 'undefined' ? window.location.origin : undefined);
+  // The desktop app's webview cannot complete provider sign-in (providers
+  // block embedded logins and a centinel:// redirect inside it goes nowhere),
+  // so Windows and macOS open the system browser and receive the callback
+  // through the registered centinel:// scheme.
   const openExternally = typeof window !== 'undefined'
     && '__TAURI_IPC__' in window
-    && /\bWindows\b/i.test(window.navigator.userAgent)
+    && /\b(Windows|Macintosh|Mac OS X)\b/i.test(window.navigator.userAgent)
     && redirectTo === 'centinel://auth/callback';
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider,

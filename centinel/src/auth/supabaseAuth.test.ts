@@ -30,8 +30,9 @@ describe('Supabase social authentication', () => {
 
   it.each([
     ['Windows NT 10.0', true],
-    ['Macintosh; Intel Mac OS X 10_15_7', false],
-  ])('uses the system browser only for Windows desktop OAuth (%s)', async (userAgent, external) => {
+    ['Macintosh; Intel Mac OS X 10_15_7', true],
+    ['X11; Linux x86_64', false],
+  ])('uses the system browser for Windows and macOS desktop OAuth (%s)', async (userAgent, external) => {
     vi.stubEnv('VITE_SUPABASE_URL', 'https://centinel-test.supabase.co');
     vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'sb_publishable_test');
     vi.stubEnv('VITE_SUPABASE_AUTH_REDIRECT_URL', 'centinel://auth/callback');
