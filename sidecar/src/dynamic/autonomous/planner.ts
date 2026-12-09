@@ -224,6 +224,9 @@ export function validatePlan(raw: unknown, input: { appUrl: string; projectId: s
     if (SECRET_LIKE.test(JSON.stringify(row))) { drop('Contained a value that looks like a real secret.'); continue; }
     // Checks see only the final page, so a comparison between two moments cannot be checked (30 Nov 2026, DEF-18).
     if (/\bcompare\b[^.]*\b(step|previous|earlier|first|before)\b/i.test(goal)) { drop('Compares two moments, but checks see only the final page; write one test per outcome.'); continue; }
+    // ...and so can one that confirms an outcome, then repeats the journey for a second one (9 Dec 2026: "Confirm the
+    // error appears. Reload the page. Type ... Click Sign in again. Confirm ..." stopped on the second Sign in).
+    if (/\b(confirm|verify|check)\b[^.\n]*[.\n][\s\S]*\b(again|a second time)\b[\s\S]*\b(confirm|verify|check)\b/i.test(goal)) { drop('Checks two outcomes in one journey, but checks see only the final page; write one test per outcome.'); continue; }
     // The browser agent sees only the goal, so signing in with an existing account needs the exact values: at least
     // two quoted ones, the account and its password (9 Dec 2026).
     if (namesExistingAccountSignIn(goal) && (goal.match(QUOTED_VALUES)?.length ?? 0) < 2) { drop('It signs in with an existing account but does not say the exact account details to type.'); continue; }

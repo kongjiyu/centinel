@@ -386,7 +386,10 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
           extraPortsByLane.set(lane.id, lanePorts);
           console.info(`[autotest] ${lane.id}: ${Math.max(0, [...lanePorts].filter(port => port !== app.server.port).length)} extra local port(s) allowed`);
           const extraOrigins = appPortOrigins([...lanePorts].slice(0, MAX_EXTRA_PORTS), app.server.port);
-          const mission: MissionInput = { ...test.mission, targetUrl: new URL(new URL(test.mission.targetUrl).pathname + new URL(test.mission.targetUrl).search, origin).href, checks: test.mission.checks.map(check => check.kind === 'url' ? { ...check, expected: new URL(new URL(check.expected).pathname + new URL(check.expected).search, origin).href } : check) };
+          // A planned goal may name the scanned app's address ("Go to http://localhost:54469/"), but each lane runs its own
+          // copy on another port, so the agent would be refused that address (9 Dec 2026).
+          const planOrigin = new URL(test.mission.targetUrl).origin;
+          const mission: MissionInput = { ...test.mission, goal: planOrigin === origin ? test.mission.goal : test.mission.goal.split(planOrigin).join(origin), targetUrl: new URL(new URL(test.mission.targetUrl).pathname + new URL(test.mission.targetUrl).search, origin).href, checks: test.mission.checks.map(check => check.kind === 'url' ? { ...check, expected: new URL(new URL(check.expected).pathname + new URL(check.expected).search, origin).href } : check) };
           const environment = await deps.saveEnvironment({
             name: `Auto test – ${session.folder.split(/[\\/]/).filter(Boolean).pop() ?? 'app'} · ${lane.id.replace('lane-', 'lane ')}`,
             targetUrl: origin + '/', allowedOrigins: [...new Set([origin, ...extraOrigins])], viewport: { width: 1280, height: 720 },

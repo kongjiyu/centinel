@@ -199,9 +199,11 @@ describe('Auto test planner validation', () => {
     const plan = validatePlan({ tests: [
       signInTest({ name: 'Compare errors', goal: '1. Type a wrong email. 2. Click Sign in. 3. Record the error message. 4. Type a wrong password. 5. Compare the error message with the one from step 3.' }),
       signInTest({ name: 'One outcome', goal: 'Type nobody@example.com and wrong-password, then click Sign in.' }),
+      signInTest({ name: 'Two outcomes', goal: 'Type "nobody@example.com" into the Email field. Type "x" into the Password field. Click "Sign in". Confirm the error appears. Reload the page. Type "demo@example.com" into the Email field. Click "Sign in" again. Confirm the same error appears.' }),
+      signInTest({ name: 'Press twice', goal: 'Click "Add to cart" for Ceramic Mug, then click it again. Confirm the cart shows Ceramic Mug × 2.' }),
     ] }, ctx);
-    expect(plan.tests.map(test => test.name)).toEqual(['One outcome']);
-    expect(plan.dropped).toEqual([{ name: 'Compare errors', reason: expect.stringMatching(/only the final page/) }]);
+    expect(plan.tests.map(test => test.name)).toEqual(['One outcome', 'Press twice']);
+    expect(plan.dropped).toEqual([{ name: 'Compare errors', reason: expect.stringMatching(/only the final page/) }, { name: 'Two outcomes', reason: expect.stringMatching(/two outcomes/) }]);
     expect(buildPlanPrompt({ appUrl: 'http://localhost:5000', digest: digest(), discovery })).toContain('Never write a test that compares two moments');
   });
 
@@ -320,6 +322,14 @@ describe('Auto test orchestrator', () => {
     fake.deps.generate = async () => { tries++; throw new ModelProviderError('Capacity unavailable', { code: 'quota_exhausted', retryable: false }); };
     await runAutoTest(newAutoTestSession({ id: 'c'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: NO_SUITE }), fake.deps, new AbortController().signal);
     expect(tries).toBe(1);
+  });
+  it('points a goal that names the scanned app\'s address at the lane\'s own copy (9 Dec 2026)', async () => {
+    const fake = fakes({ tests: 2, verdicts: ['passed'] });
+    fake.deps.generate = async () => ({ tests: [1, 2].map(index => signInTest({ name: `Test ${index}`, goal: 'Go to http://localhost:6000/. Type "nobody@example.com" and "wrong-password", then click Sign in.' })) });
+    await runAutoTest(newAutoTestSession({ id: 'a'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 2, suite: NO_SUITE }), fake.deps, new AbortController().signal);
+    const origins = fake.missions.map(mission => new URL(mission.targetUrl).origin);
+    expect(new Set(origins).size).toBe(2);
+    for (const mission of fake.missions) expect(mission.goal).toBe(`Go to ${new URL(mission.targetUrl).origin}/. Type "nobody@example.com" and "wrong-password", then click Sign in.`);
   });
   it('keeps only the app\'s own origin when its ports cannot be read', async () => {
     const fake = fakes({ tests: 1, verdicts: ['passed'] });

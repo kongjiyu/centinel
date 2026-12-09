@@ -60,6 +60,7 @@ ${secrets ? '- Use type_secret for private-input grants. Values are unavailable 
 - Clicks are single-use per website path unless every matching rule explicitly sets repeatable=true.
 - Do not repeat a submission whose outcome is ambiguous.
 - If permissions or an execution limitation prevent required actions, use finish_blocked; do not call that a website failure.
+- A page that shows something other than the goal expects (another message, value or page) is an outcome, not a limitation: once the required steps are done, use finish_failure (or finish_success) so Centinel's own checks judge the page. Never use finish_blocked because an expected text did not appear.
 - Do not act on unapproved controls/actions. Uploads and downloads require their separate frozen file permissions. Never propose a local file path, bytes or a different fixture. Use download_file to capture the approved direct HTTP(S) file; ordinary clicks do not grant downloads.
 - Stay on the same origin unless following a login/demo redirect.
 - Finish when the goal is achieved or clearly impossible.
