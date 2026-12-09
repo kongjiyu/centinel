@@ -10,7 +10,7 @@ vi.mock('../../api/client', () => ({
   api: {
     getStaticSession: vi.fn(), listStaticFindings: vi.fn(), getReviewHarness: vi.fn(), getReviewEvidenceSufficiency: vi.fn(), autoTest: vi.fn(), listRequirements: vi.fn(),
     cancelStaticSession: vi.fn(), cancelAutoTest: vi.fn(), startAutoTest: vi.fn(), answerAutoTestStartup: vi.fn(), exportProjectReport: vi.fn(),
-    dynamicRunSteps: vi.fn(),
+    dynamicRunSteps: vi.fn(), listArtifacts: vi.fn().mockResolvedValue([]),
   },
 }));
 vi.mock('../../autotest/liveStream', () => ({ openLiveStream: vi.fn() }));
@@ -77,12 +77,14 @@ describe('Check screen', () => {
       ['Shipping rules', 'packages\\checkout\\src\\confirmation\\index.ts', '.../confirmation/index.ts'],
     ];
     vi.mocked(api.getReviewHarness).mockResolvedValue({
+      review: { id: 'r1' },
       events: batches.map(([batchName, filePath], index) => ({
         reviewId: 'r1', event: 'review_assessment_batch_started', createdAt: '',
         detail: { batchId: `b${index}`, worker: index + 1, batchName, filePath, batchCount: 3 },
       })),
     } as never);
-    render(<CheckScreen checkId="c1" onNavigate={vi.fn()} />);
+    const project = { id: 'p1', name: 'sample-shop', description: '', workspacePath: '', createdAt: '', updatedAt: '' };
+    render(<CheckScreen checkId="c1" projects={[project]} onNavigate={vi.fn()} />);
     const workers = await screen.findByRole('list', { name: 'Active Code Review workers' });
     const rows = within(workers).getAllByRole('listitem');
     expect(rows).toHaveLength(3);
@@ -92,6 +94,14 @@ describe('Check screen', () => {
       if (label !== filePath) expect(rows[index].lastElementChild).toHaveAttribute('title', filePath);
     });
     expect(screen.queryByText(/parts reviewed/)).not.toBeInTheDocument();
+    const codeSection = screen.getByRole('region', { name: 'Found in the code' });
+    expect(within(codeSection).getByText('Problems appear here as soon as each one is confirmed.')).toBeVisible();
+
+    const panel = within(screen.getByRole('complementary', { name: 'What Centinel knows' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Show the whole project' }));
+    expect(panel.getByText('In progress')).toBeVisible();
+    expect(panel.getByText('Critical')).toBeVisible();
+    expect(panel.queryByRole('list', { name: 'Active Code Review workers' })).not.toBeInTheDocument();
   });
 
   it('adds validated code and browser findings as polling returns new evidence', async () => {
@@ -151,6 +161,48 @@ describe('Check screen', () => {
     expect(within(screen.getByRole('region', { name: 'Found in code' })).queryByText('Conflicting quote rules')).not.toBeInTheDocument();
     expect(screen.queryByText('Document-related concerns')).not.toBeInTheDocument();
     expect(screen.queryByText(/Unchecked.*design\.md/)).not.toBeInTheDocument();
+  });
+
+  it('warns on the affected finding and lists only verified supporting quotes in Check and Project', async () => {
+    saveCheck(record({ mode: 'code', autoTestId: undefined }));
+    vi.mocked(api.getStaticSession).mockResolvedValue(reviewSession('pending_approval', { coverage: 'partial' }) as never);
+    const citation = (referenceIndex: number, filePath: string, lineNumber: number, match: string, score: number) =>
+      ({ referenceIndex, filePath, lineNumber, match, score });
+    vi.mocked(api.listStaticFindings).mockResolvedValue([{
+      ...finding,
+      location: { sourceLocator: { citationEvidence: {
+        verification: 'needs_verification', reason: 'source_match', candidates: [
+          citation(0, 'src/orders.js', 30, 'approximate', 85),
+          citation(1, 'src/orders.js', 37, 'exact', 100),
+          citation(2, 'server.js', 76, 'exact', 100),
+          citation(2, 'other.js', 40, 'relocated_exact', 80),
+          citation(3, 'server.js', 78, 'relocated_exact', 95),
+        ],
+      } } },
+    }, { ...finding, id: 'f2', title: 'Finding with verified citation' }] as never);
+    const project = { id: 'p1', name: 'sample-shop', description: '', workspacePath: '', createdAt: '', updatedAt: '' };
+    const user = userEvent.setup();
+    await act(async () => { render(<CheckScreen checkId="c1" projects={[project]} onNavigate={vi.fn()} />); });
+
+    const check = within(await screen.findByRole('region', { name: 'Found in code' }));
+    const issue = await check.findByRole('button', { name: /Orders open without sign-in/ });
+    if (issue.getAttribute('aria-expanded') === 'false') await user.click(issue);
+    verifyWarning(check);
+    await user.click(check.getByRole('button', { name: /Finding with verified citation/ }));
+    expect(check.queryByText('Source reference needs verification')).not.toBeInTheDocument();
+
+    const panel = within(screen.getByRole('complementary', { name: 'What Centinel knows' }));
+    await user.click(panel.getByRole('button', { name: 'Show the whole project' }));
+    await user.click(panel.getByText('Orders open without sign-in'));
+    verifyWarning(panel);
+
+    function verifyWarning(section: typeof check) {
+      expect(section.getByText('Source reference needs verification')).toBeVisible();
+      expect(section.getByText('src/orders.js:30')).toBeVisible();
+      const supporting = within(section.getByRole('list', { name: 'Verified supporting references' }));
+      expect(supporting.getAllByRole('listitem').map(item => item.textContent))
+        .toEqual(['src/orders.js:37', 'server.js:76', 'server.js:78']);
+    }
   });
 
   it('keeps the document category hidden when the saved review has only unchecked governance', async () => {

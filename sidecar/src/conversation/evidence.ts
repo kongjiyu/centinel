@@ -479,8 +479,10 @@ export async function resolveConversationEvidence(client: SupabaseClient, ownerI
         const roots = folders.flatMap((folder, index) => folder === module || module === 'automation' && automationDirectories.has(folder)
           ? [path.split('/').slice(0, index + 1).join('/')] : []);
         const exact = (value: string) => value === module || value.startsWith(module + '/');
+        const moduleFile = /\bfeature(?:\s+in\s+code\s+and\s+browser)?[.!?]?$/i.test(requestText.trim())
+          && [module, module + 's'].includes(normalized.split('/').at(-1)?.replace(/\.[^.]+$/, '') ?? '');
         const root = exact(normalized) ? path.slice(0, module.length)
-          : exact(relative) ? path.slice(0, repositoryPrefix.length + module.length) : roots[0];
+          : exact(relative) ? path.slice(0, repositoryPrefix.length + module.length) : roots[0] ?? (moduleFile ? path : undefined);
         return root ? [{ source, path, root }] : [];
       });
       const roots = [...new Set(matches.map(item => item.root))].sort();

@@ -73,7 +73,7 @@ function problemSection(problem: CheckProblem, index: number, data: CheckData, t
     ...(where ? [`- **Where:** ${where}`] : []),
     ...(problem.requirementRef ? [`- **Requirement:** ${text(problem.requirementRef)}`] : []),
     ...(test?.firstAttempt?.state === 'failed' ? ['- **Confirmed:** it failed on two separate fresh copies of the app.'] : []),
-    ...(problem.needsCitationCheck ? ['- **Note:** the cited source lines still need checking by a person.'] : []),
+    ...(problem.citationWarning ? ['- **Note:** the cited source lines still need checking by a person.'] : []),
   ];
   if (problem.browserChecks?.length) {
     lines.push('', '| Expected | What happened |', '| --- | --- |',

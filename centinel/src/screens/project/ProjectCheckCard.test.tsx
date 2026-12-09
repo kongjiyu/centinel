@@ -56,3 +56,8 @@ it('keeps the warning icon on an incomplete Code Review outcome', () => {
   renderOutcome('code', 'failed');
   expect(screen.getByText('I couldn’t finish the Code Review.').closest('.pc-check-outcome')?.querySelector('.ci-triangle')).toBeInTheDocument();
 });
+
+it('labels empty requirement coverage as specific to the saved Check', () => {
+  renderOutcome('code');
+  expect(screen.getByText('No requirements in this check')).toBeVisible();
+});

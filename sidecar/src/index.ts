@@ -899,6 +899,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
                 saved.id === item.id && saved.hash === item.hash && saved.versionId === item.versionId))) {
                 throw new Error('The selected evidence changed. Send a new request.');
               }
+              const combinedReview = record.action === 'code' && record.resolvedCheckMode === 'both';
               if (record.action === 'code') {
                 const repository = new CentinelApplicationRepository(currentClient(), ownerId);
                 const current = await listClientArtifacts(repository, projectId);
@@ -938,14 +939,15 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
                   await runtime.cancel({ reviewId: result.review.id }).catch(() => undefined);
                   throw error;
                 }
-              } else if (record.action === 'browser') {
+              }
+              if (record.action === 'browser' || combinedReview) {
                 const project = await applicationRepository!.getProject(projectId);
                 if (!project) throw new Error('Project unavailable.');
                 const workspace = await withManagedProjectWorkspace(project, ownerId);
                 const folder = workspace.workspacePath || workspace.managedWorkspacePath;
                 if (!folder || !fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new ConversationBrowserStartupError('A local workspace is required.');
                 if (autoTestRuntime.activeFor(projectId)) throw new Error('Another browser check is already running.');
-                const targets = browserTargets(evidence, requestText, clarifiedBrowserTarget(record));
+                const targets = combinedReview ? [] : browserTargets(evidence, requestText, clarifiedBrowserTarget(record));
                 const reuseTests = targets.length > 0 && targets.every(target => !!target.checks);
                 const directTest = visibleTextPreset(targets);
                 const session = newAutoTestSession({ id: randomUUID(), projectId, ownerId, folder, lanes: 1, startupPermission: record.input.permission,
@@ -966,7 +968,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
                   }),
                 });
                 await checkpoint({ verificationBindings: targets.map(target => ({ evidenceId: target.evidenceId, paths: target.paths, criteriaHash: hash(target) })) });
-                childDeps.validatePlanned = async tests => { validateBrowserTargets(tests, targets); };
+                if (!combinedReview) childDeps.validatePlanned = async tests => { validateBrowserTargets(tests, targets); };
                 childDeps.beforeAction = async () => {
                   signal.throwIfAborted();
                   await authGateway.requireProjectMember(currentAuth(), projectId);
@@ -994,7 +996,8 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
                     ? `I found a problem in “${failure.name}”. The page did not meet the saved assertion.`
                     : passed === 0 ? 'The Browser Check finished without verifying the requested behavior.'
                       : `The Browser Check recorded ${passed} passed ${passed === 1 ? 'test' : 'tests'}.`;
-                  await checkpoint({ executionReply });
+                  await checkpoint({ executionReply: combinedReview && record.executionReply
+                    ? record.executionReply + '\n\n' + executionReply : executionReply });
                 } finally { signal.removeEventListener('abort', abort); }
               }
             },

@@ -5,8 +5,25 @@ const namedReview = new RegExp(`^(?:(?:please|can you|could you|would you)\\s+)*
 const unscopedReview = new RegExp(`^(?:(?:please|can you|could you|would you)\\s+)*${reviewVerb}\\s+(?:(?:a|the)\\s+)?(?:(?:code|static)\\s+)?review(?:\\s+check)?[.!]?$`, 'i');
 
 export function namedReviewScope(text: string) {
-  const match = namedReview.exec(text.trim());
+  const request = text.trim()
+    .replace(/^(?:I (?:want|would like) to|I'd like to)\s+/i, '')
+    .replace(/\s+in\s+code\s+and\s+browser(?=[.!?]?$)/i, '')
+    .replace(/\s+feature(?=[.!?]?$)/i, '');
+  const match = namedReview.exec(request);
   return match?.[1].toLowerCase().replace(/^\.\//, '').replace(/\/$/, '');
+}
+
+export function namedReviewCheckMode(text: string, mode: ConversationRequest['input']['mode'], permission: ConversationRequest['input']['permission']) {
+  if (!namedReviewScope(text)) return undefined;
+  if (/\bin\s+code\s+and\s+browser[.!?]?$/i.test(text.trim())) return 'both';
+  if (/\b(?:code|static) review\b/i.test(text)) return 'code';
+  if (mode === 'browser' && permission === 'ask') return undefined;
+  return mode === 'both' ? 'both' : 'code';
+}
+
+export function isCheckModeQuestion(question: string, options: readonly string[]) {
+  return /^Which Check mode should I use[?]$/i.test(question.trim())
+    && options.length === 2 && /^code$/i.test(options[0].trim()) && /^code and browser$/i.test(options[1].trim());
 }
 
 export function asksForUnscopedReview(text: string) {
@@ -15,6 +32,14 @@ export function asksForUnscopedReview(text: string) {
 
 export function asksForProjectStatus(text: string) {
   return /^(?:where (?:are )?we(?: at)?(?: now)?|(?:(?:what(?:'s| is) (?:the |our )?|show me the )?(?:current |project )?)status(?: now)?)[?.!\s]*$/i.test(text.trim());
+}
+
+export function asksForSavedCheckScope(text: string) {
+  const question = text.trim();
+  const subject = String.raw`(?:(?:this|that|the|the last|the latest|the previous)\s+(?:saved\s+)?check|it)`;
+  const coverageQuestion = new RegExp(String.raw`^(?:what(?: scope)?|which (?:files|sources))\s+(?:(?:did|does|do)\s+)?${subject}\s+cover(?:ed)?[?.!]*$`, 'i');
+  return coverageQuestion.test(question)
+    || /^(?:what(?:'s| is| was) the |show (?:me )?the )?(?:saved )?check scope[?.!]*$/i.test(question);
 }
 
 export function asksForProjectCoverage(text: string) {

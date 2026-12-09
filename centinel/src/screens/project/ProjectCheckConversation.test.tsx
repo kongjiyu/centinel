@@ -203,6 +203,55 @@ it('opens a saved card, keeps the result while typing, attaches a problem and re
   expect(screen.getByRole('region', { name: 'Check Order Access' })).toBeInTheDocument();
 });
 
+it('keeps Project follow-ups attachment-free until a saved Check is chosen', async () => {
+  vi.mocked(api.sendConversationRequest).mockImplementation(async (_, input) => ({
+    ...accepted(input), state: 'completed', action: 'explain', reply: 'Saved answer',
+  }));
+  const user = userEvent.setup();
+  const view = render(<Workspace />);
+  await user.click(screen.getByRole('button', { name: 'Open Order Access' }));
+  await user.type(await screen.findByRole('textbox', { name: 'Follow-up check' }), 'Explain this check');
+  await user.click(screen.getByRole('button', { name: 'Send follow-up' }));
+  let prompt = await screen.findByRole('textbox', { name: 'Message to Centinel' });
+  expect(api.sendConversationRequest).toHaveBeenNthCalledWith(1, project.id, expect.objectContaining({
+    references: [expect.objectContaining({ checkId: 'check-one', reviewId })],
+  }));
+
+  await user.type(prompt, 'What is the project called?');
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(prompt).toHaveValue(''));
+  expect(api.sendConversationRequest).toHaveBeenNthCalledWith(2, project.id, expect.objectContaining({ references: [] }));
+
+  await user.type(prompt, 'what scope does this check covered');
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByRole('heading', { name: 'Which Check do you mean?' })).toBeVisible();
+  expect(api.sendConversationRequest).toHaveBeenCalledTimes(2);
+  expect(readConversationDraft(project.id).checkIds).toEqual([]);
+
+  view.unmount();
+  render(<Workspace />);
+  await returnToConversation(user);
+  prompt = await screen.findByRole('textbox', { name: 'Message to Centinel' });
+  expect(prompt).toHaveValue('what scope does this check covered');
+  expect(screen.queryByRole('button', { name: 'Remove check Order Access' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  await user.click(await screen.findByRole('button', { name: 'Use this Check' }));
+  expect(api.sendConversationRequest).toHaveBeenNthCalledWith(3, project.id, expect.objectContaining({
+    references: [expect.objectContaining({ checkId: 'check-one', reviewId })],
+  }));
+});
+
+it('respects removing the attached Check from a Check page message', async () => {
+  vi.mocked(api.sendConversationRequest).mockImplementation(async (_, input) => accepted(input));
+  const user = userEvent.setup();
+  render(<Workspace />);
+  await user.click(screen.getByRole('button', { name: 'Open Order Access' }));
+  await user.click(await screen.findByRole('button', { name: 'Remove check Order Access' }));
+  await user.type(screen.getByRole('textbox', { name: 'Follow-up check' }), 'What did this check cover?');
+  await user.click(screen.getByRole('button', { name: 'Send follow-up' }));
+  expect(api.sendConversationRequest).toHaveBeenCalledWith(project.id, expect.objectContaining({ references: [] }));
+});
+
 it('recovers an accepted message after a lost acknowledgement and restart without posting twice', async () => {
   vi.mocked(api.sendConversationRequest).mockRejectedValueOnce(new Error('Connection lost'));
   const user = userEvent.setup();
@@ -242,30 +291,46 @@ it('restores an unsent project draft only for its original account after session
 
 it('keeps a saved question above the composer and adds the answer only after saving it', async () => {
   const question = { id: 'question-1', createdAt: '2026-11-18T02:00:00Z',
-    text: 'Which verification should I run?', options: ['Code review only', 'Code and browser'] };
+    text: 'I can run a browser review focused on the order feature, but I need one detail: what should I verify in the order flow?',
+    options: ['Review the code', 'Test in the browser'] };
   const legacy = { ...accepted({ id: 'older-question', text: 'Can you verify the result?', mode: 'both', permission: 'ask', references: [] }),
     state: 'completed' as const, action: 'clarify' as const, reply: question.text, questionOptions: [...question.options], pendingQuestionId: question.id, questions: [question] };
   const answered = { ...legacy, selectedOption: 1, revision: 2, pendingQuestionId: undefined,
-    questions: [{ ...question, answer: { kind: 'option' as const, text: 'Code and browser', selectedOption: 1, automatic: false, answeredAt: '2026-11-18T02:01:00Z' } }] };
+    questions: [{ ...question, answer: { kind: 'option' as const, text: 'Test in the browser', selectedOption: 1, automatic: false, answeredAt: '2026-11-18T02:01:00Z' } }] };
   vi.mocked(api.conversationRequests).mockResolvedValue([legacy]);
   vi.mocked(api.answerConversationQuestion).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(answered);
   const user = userEvent.setup();
   render(<Workspace />);
   await returnToConversation(user);
-  const card = await screen.findByRole('region', { name: 'Centinel has a question' });
+  const card = await screen.findByRole('region', { name: 'What should I verify in the order flow?' });
+  expect(within(card).getByRole('radio', { name: 'Review the code (Recommended)' })).toBeVisible();
+  expect(within(card).getByRole('radio', { name: 'Test in the browser' })).toBeVisible();
+  expect(within(card).queryByText(/Centinel has a question|For:|Choose this answer|I need one detail/)).not.toBeInTheDocument();
   expect(card.closest('.pc-thread')).toBeNull();
   expect(screen.queryByRole('dialog')).toBeNull();
   const composer = screen.getByRole('textbox', { name: 'Message to Centinel' });
   await user.type(composer, 'Draft while answering');
   expect(composer).toHaveValue('Draft while answering');
-  await user.click(within(card).getByRole('radio', { name: /Code and browser/ }));
-  await user.click(within(card).getByRole('button', { name: 'Send answer' }));
+  const others = within(card).getByRole('radio', { name: 'Others' });
+  await user.click(others);
+  const preference = within(card).getByRole('textbox', { name: 'Your preference' });
+  expect(others.parentElement).toContainElement(preference);
+  expect(preference).toHaveAttribute('placeholder', 'Write your Preference Here.');
+  expect(within(card).getByRole('button', { name: 'Send' })).toBeDisabled();
+  await user.type(preference, 'Verify the confirmation screen');
+  expect(within(card).getByRole('button', { name: 'Send' })).toBeEnabled();
+  await user.click(within(card).getByRole('radio', { name: 'Test in the browser' }));
+  expect(preference).not.toBeInTheDocument();
+  await user.click(within(card).getByRole('button', { name: 'Send' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The answer could not be saved.');
-  expect(screen.queryByText('You selected')).toBeNull();
-  await user.click(within(card).getByRole('button', { name: 'Send answer' }));
-  expect(await screen.findByText('You selected')).toBeInTheDocument();
-  expect(screen.queryByRole('region', { name: 'Centinel has a question' })).toBeNull();
-  expect(screen.getByText('Question', { exact: true })).toBeInTheDocument();
+  expect(screen.queryByLabelText('Quoted question')).toBeNull();
+  await user.click(within(card).getByRole('button', { name: 'Send' }));
+  const quote = await screen.findByLabelText('Quoted question');
+  const answer = quote.closest('.pc-user-message')!;
+  expect(quote).toHaveTextContent(question.text);
+  expect(within(answer as HTMLElement).getByText('Test in the browser')).toBeVisible();
+  expect(quote.compareDocumentPosition(answer.querySelector('.pc-user-text')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'What should I verify in the order flow?' })).toBeNull();
   expect(api.answerConversationQuestion).toHaveBeenLastCalledWith(project.id, legacy.id, {
     revision: legacy.revision, questionId: question.id, answer: { kind: 'option', selectedOption: 1 }, askFirst: false,
   });
@@ -324,6 +389,30 @@ it('lists a PDF by filename and attaches it through @ for an explanation in Brow
     expect.objectContaining({ mode: 'browser', references: [expect.objectContaining({ artifactId: 'report' })] })));
 });
 
+it('offers only Code and Code and Browser in a Check mode question', async () => {
+  const question = { id: 'mode-question', createdAt: '2026-11-18T02:00:00Z',
+    text: 'Which Check mode should I use?', options: ['Code', 'Code and Browser'] };
+  const saved = { ...accepted({ id: 'review-orders', text: 'I want to review order feature', mode: 'browser', permission: 'ask', references: [] }),
+    state: 'completed' as const, action: 'clarify' as const, reply: question.text, pendingQuestionId: question.id, questions: [question] };
+  vi.mocked(api.conversationRequests).mockResolvedValue([saved]);
+  vi.mocked(api.answerConversationQuestion).mockResolvedValue({ ...saved, revision: saved.revision + 1,
+    pendingQuestionId: undefined, state: 'awaiting_permission', action: 'code', resolvedCheckMode: 'both',
+    questions: [{ ...question, answer: { kind: 'option', selectedOption: 1, text: 'Code and Browser', automatic: false, answeredAt: question.createdAt } }] });
+  const user = userEvent.setup();
+  render(<Workspace />);
+  await returnToConversation(user);
+
+  const card = within(await screen.findByRole('region', { name: question.text }));
+  expect(card.getAllByRole('radio')).toHaveLength(2);
+  expect(card.getByRole('radio', { name: 'Code (Recommended)' })).toBeVisible();
+  await user.click(card.getByRole('radio', { name: 'Code and Browser' }));
+  await user.click(card.getByRole('button', { name: 'Send' }));
+  expect(api.answerConversationQuestion).toHaveBeenCalledWith(project.id, saved.id, expect.objectContaining({
+    questionId: question.id, answer: { kind: 'option', selectedOption: 1 },
+  }));
+  expect(screen.getByRole('combobox', { name: 'Check mode' })).toHaveTextContent('Code and browser');
+});
+
 it('shows the original choice and the Review approval after continuing a saved Code answer', async () => {
   const question = 'Which verification should I run for the automation module?';
   const saved = { ...accepted({ id: 'answered-automation-question', text: 'try again', mode: 'both', permission: 'ask', references: [] }),
@@ -340,7 +429,7 @@ it('shows the original choice and the Review approval after continuing a saved C
   await user.click(await screen.findByRole('button', { name: 'Continue Code Review' }));
   expect(await screen.findByText('Review Cypress files.')).toBeInTheDocument();
   expect(screen.getByText(question)).toBeInTheDocument();
-  expect(screen.getByText('You selected')).toBeInTheDocument();
+  expect(screen.getByLabelText('Quoted question').closest('.pc-user-message')).toHaveTextContent('Code review only');
   expect(api.answerConversationQuestion).toHaveBeenCalledWith(project.id, saved.id, {
     revision: saved.revision, questionId: saved.id, answer: { kind: 'option', selectedOption: 0 }, askFirst: false,
   });
@@ -363,7 +452,7 @@ it.each(['proceed', 'proceed with Code only first'])('switches Browser to Code a
   expect(mode).toHaveTextContent('Browser');
   await user.click(screen.getByRole('combobox', { name: 'Project conversation permission' }));
   await user.click(screen.getByRole('option', { name: /Ask first/i }));
-  await user.type(prompt, 'Conduct a review on automation module{Enter}');
+  await user.type(prompt, 'Conduct a code review on automation module{Enter}');
   await screen.findByRole('button', { name: 'Run this scope' });
   expect(mode).toHaveTextContent(/^Code$/);
   expect(mode).toHaveClass('ck-mode-changed');
@@ -408,7 +497,7 @@ it('tracks and approves a newly submitted Review by ID when history is unavailab
   await returnToConversation(user);
   await screen.findByText(/Conversation history is temporarily unavailable/);
   const prompt = screen.getByRole('textbox', { name: 'Message to Centinel' });
-  await user.type(prompt, 'proceed a review on automation module{Enter}');
+  await user.type(prompt, 'proceed a code review on automation module{Enter}');
   await screen.findByRole('button', { name: 'Run this scope' });
   expect(api.sendConversationRequest).toHaveBeenCalledWith(project.id, expect.objectContaining({ mode: 'code' }));
   expect(api.conversationRequest).toHaveBeenCalledWith(project.id, saved!.id);

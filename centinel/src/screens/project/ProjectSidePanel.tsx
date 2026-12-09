@@ -13,9 +13,7 @@ import type { ProblemAttachment } from '../../check/conversation';
 import { ProjectOverviewMain, ProjectOverviewRail, ReviewState, problemLook, useReviewTrace } from './ProjectOverview';
 import { RequirementsSection, SourcesSection } from './ProjectManage';
 import { rememberRetriedReview, useChecks } from '../../check/store';
-import type { ReviewLiveView } from '../../check/live';
 import { parseReviewProgress } from '../../reviewViewModel';
-import { CodeReviewWorkers } from '../check/CodeReviewWorkers';
 import { projectLocalFolder } from '../../check/projectWorkspace';
 import type { CheckData } from '../../check/useCheckData';
 import type { CheckRecord } from '../../check/types';
@@ -31,7 +29,7 @@ const DAY: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
  * Expanded over the conversation: risk counts, every problem with its evidence, requirements and sources
  * to manage, how it is tested and checks. Everything is read from saved records.
  */
-export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, artifacts, onSourcesChanged, codeFiles, mode, accountGiven, checks, onNavigate, onRunFullCheck, onRunAgain, checkLabel, onOpenCheck, onAsk, evidenceAssessment, live, loadError }: {
+export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, artifacts, onSourcesChanged, codeFiles, mode, accountGiven, checks, onNavigate, onRunFullCheck, onRunAgain, checkLabel, onOpenCheck, onAsk, evidenceAssessment, loadError }: {
   project: Project; latest: LatestResult; onOpen(): void; open: boolean; onToggle(): void;
   artifacts: Artifact[]; onSourcesChanged(): void; codeFiles: number;
   mode: PermissionMode; accountGiven: boolean;
@@ -40,7 +38,6 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
   onAsk?(attachment: ProblemAttachment): void; evidenceAssessment?: EvidenceSufficiencyAssessment | null;
   /** Opens a saved check in this panel instead of on its own page. */
   onOpenCheck?(check: ReturnType<typeof useChecks>[number]): void;
-  live?: ReviewLiveView;
   loadError?: string | null;
 }) {
   const [exporting, setExporting] = useState(false);
@@ -158,9 +155,6 @@ export function ProjectSidePanel({ project, latest, onOpen, open, onToggle, arti
         <div className="pc-side-body" id="pc-side-more">
           <section className="pc-side-col pc-side-main pc-side-extra" aria-label="Latest check">
             {latest.loading && !loadError && <p className="pc-empty" role="status">Loading the selected Check…</p>}
-            {result?.codeState === 'running' && (live?.workers.length
-              ? <CodeReviewWorkers workers={live.workers} />
-              : <p className="pc-empty" role="status">{live?.stageLabel ?? 'The code review is queued.'}</p>)}
             <ProjectOverviewMain projectId={project.id} latest={latest} trace={trace}
               onReplay={onRunAgain} onAsk={onAsk} evidenceAssessment={evidenceAssessment} />
           </section>
@@ -228,5 +222,5 @@ export function CheckProjectSidebar({ project, check, data, onNavigate, open, on
     artifacts={artifacts} onSourcesChanged={() => setVersion(value => value + 1)}
     codeFiles={artifacts.filter(item => item.source === 'repository').length}
     mode={prefs.mode} accountGiven={prefs.accountReminderShown} checks={checks} onNavigate={onNavigate}
-    onAsk={onAsk} evidenceAssessment={data.evidenceAssessment} live={data.live} loadError={data.loadError} />;
+    onAsk={onAsk} evidenceAssessment={data.evidenceAssessment} loadError={data.loadError} />;
 }

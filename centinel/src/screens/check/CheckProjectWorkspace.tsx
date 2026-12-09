@@ -24,6 +24,7 @@ import { findCheckMention } from './checkMention';
 import { rankMentionChecks, rankMentionProjects, useMentionSelection } from './checkMentionSelection';
 import { CheckAttachmentCount } from './CheckAttachmentCount';
 import { CheckComposerNotices } from './CheckComposerNotices';
+import { namedReviewCheckMode } from '../../../../sidecar/src/conversation/intent';
 import { acknowledgeConversationDraft, asksForProjectStatus, checkReference, conversationApproval, draftContentSignature, loadConversationReplySource, mentionedCheckCandidates, namedReviewScope, readConversationDraft, recoverConversationRequest, rememberAcknowledgedRequest, requestsFullCheck, sendConversationDraft, writeConversationDraft, type ProblemAttachment } from '../../check/conversation';
 import type { ConversationRequest } from '../../check/conversationTypes';
 import { useProblemMentions } from '../../check/problemMentions';
@@ -36,6 +37,7 @@ import './Check.css';
 type Navigate = (screen: Screen) => void;
 type ConversationComposer = {
   latestRequest?: ConversationRequest;
+  answeredMode?: { mode: 'code' | 'both' };
   latestCheck?: CheckRecord;
   savedChecks?: CheckRecord[];
   question?: ReactNode;
@@ -249,6 +251,12 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
   const [replyToTurnId, setReplyToTurnId] = useState(conversation ? saved.replyToTurnId : undefined);
   const [mode, setMode] = useState<CheckMode>(() => saved.mode ?? check.mode);
   const [modeChangedByOrin, setModeChangedByOrin] = useState(false);
+  const answeredMode = conversation?.answeredMode;
+  useEffect(() => {
+    if (!answeredMode) return;
+    setMode(answeredMode.mode);
+    setModeChangedByOrin(true);
+  }, [answeredMode]);
   const codeFallback = check.mode === 'code' && check.requestedMode === 'both';
   useEffect(() => { if (codeFallback) setMode('code'); }, [codeFallback]);
   const [expanded, setExpanded] = useState(false);
@@ -339,8 +347,9 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
       if (!record) return;
       if (acknowledgeConversationDraft(projectId, record, check.id)) {
         resetDraft();
-        if (saved.mode === 'browser' && record.input.mode === 'code' && namedReviewScope(record.input.text)) {
-          setMode('code');
+        const recoveredMode = record.resolvedCheckMode ?? (namedReviewScope(record.input.text) ? record.input.mode : undefined);
+        if (recoveredMode && recoveredMode !== saved.mode) {
+          setMode(recoveredMode);
           setModeChangedByOrin(true);
         }
       }
@@ -423,12 +432,13 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
         const selection = chosenCheck.current?.text === focus ? chosenCheck.current.check : undefined;
         chosenCheck.current = undefined;
         let selectedChecks = attachedChecks;
-        if (!selectedChecks.length && !attachedProblems.length && !replyToTurnId && !moduleReview) {
+        if (conversation && !selectedChecks.length && !attachedProblems.length && !replyToTurnId && !moduleReview) {
           const projectChecks = candidates.filter(item => item.projectId === project.id);
-          const options = selection ? [selection] : asksForProjectStatus(focus)
+          const projectStatus = asksForProjectStatus(focus);
+          const options = selection ? [selection] : projectStatus
             ? projectChecks.filter(item => item.reviewId || item.autoTestId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 1)
             : mentionedCheckCandidates(focus, projectChecks, previous, conversation?.latestCheck);
-          if (options.length > 1 && conversation?.chooseCheck) {
+          if (options.length && !selection && !projectStatus && conversation?.chooseCheck) {
             conversation.chooseCheck(options, selected => {
               chosenCheck.current = { text: focus, check: selected };
               composer.current?.requestSubmit();
@@ -474,7 +484,8 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
             return;
           }
         }
-        const sendMode = !replyToTurnId && moduleReview && effectiveMode === 'browser' && !references.length ? 'code' : effectiveMode;
+        const requestedMode = !replyToTurnId && !references.length ? namedReviewCheckMode(focus, effectiveMode, prefs.mode) : undefined;
+        const sendMode = requestedMode ?? effectiveMode;
         const accepted = await sendConversationDraft(project.id, { text: focus, mode: sendMode, permission: prefs.mode, references,
           ...(replyToTurnId ? { replyToTurnId } : {}) }, check.id);
         if (owner !== sessionStorage.getItem('centinel:supabase-user-id')) return;
@@ -570,7 +581,7 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
       <Select aria-label="Check mode" className={`ck-mode-select${modeChangedByOrin ? ' ck-mode-changed' : ''}`} value={effectiveMode} disabled={!!conversation?.editing || sending}
         options={CHECK_MODES.map(option => ({ ...option, disabled: !hasFolder && (conversation ? option.value === 'both' : option.value !== 'code') }))}
         onChange={value => { setModeChangedByOrin(false); setMode(value as CheckMode); }} />
-      {modeChangedByOrin && <span className="visually-hidden" role="status">Centinel changed Check mode to Code.</span>}
+      {modeChangedByOrin && <span className="visually-hidden" role="status">Centinel changed Check mode to {effectiveMode === 'both' ? 'Code and Browser' : 'Code'}.</span>}
       {conversation?.stop ? <button type="button" aria-label="Stop Centinel" title="Stop Centinel" className="ck-round ck-follow-up-send"
         disabled={conversation.stop.busy} onClick={conversation.stop.run}><Icon icon={Square} /></button>
         : <button type="submit" aria-label={conversation ? "Send" : "Send follow-up"} className="ck-round ck-follow-up-send" disabled={!canSend}><Icon icon={ArrowUp} /></button>}

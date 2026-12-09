@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronDown, ChevronUp, Clock, Code, Download, FileText, Flag, Folder, Image, Info, ListX, LoaderCircle, MessageCircle, MonitorCheck, OctagonAlert, Plus, Sparkles, Square, TriangleAlert } from 'lucide-react';
 import { UnitTestsSummary } from './UnitTestsSummary';
+import { FindingCitationNotice } from './FindingCitationNotice';
 import { CodeReviewFile, CodeReviewWorkers } from './CodeReviewWorkers';
 import { RunScreenshotButton, RunTimeline } from './RunTimeline';
 import { api } from '../../api/client';
@@ -365,6 +366,7 @@ function ProblemRow({ problem, open, onToggle, check, onExplain }: {
       </button>
       {open && (
         <div className="ck-row-body ck-problem-body" id={bodyId}>
+          {problem.citationWarning && <FindingCitationNotice warning={problem.citationWarning} />}
           <div className={`ck-pair${problem.codeSummary && problem.browserChecks ? '' : ' is-single'}`}>
             {problem.codeSummary && (
               <div className="ck-evidence">
@@ -372,7 +374,6 @@ function ProblemRow({ problem, open, onToggle, check, onExplain }: {
                 <p><InlineText text={problem.codeSummary} /></p>
                 {problem.codeEvidence && <pre className="ck-excerpt">{problem.codeEvidence}</pre>}
                 {problem.recommendation && <div className="ck-fix"><strong>Suggested fix</strong><p><InlineText text={problem.recommendation} /></p></div>}
-                {problem.needsCitationCheck && <p className="ck-col-note"><Icon icon={Info} />The location of this problem could not be matched exactly. Check it in the code.</p>}
               </div>
             )}
             {problem.browserChecks && (
@@ -461,7 +462,7 @@ function NumberCard({ icon, label, children }: { icon: typeof Info; label: strin
 
 function RequirementsValue({ result }: { result: CheckResult }) {
   const tally = result.requirements;
-  if (!tally) return <span className="ck-number-text">No requirements provided</span>;
+  if (!tally) return <span className="ck-number-text">No requirements in this check</span>;
   if (tally.notMet === 0 && tally.notChecked === 0) return <span className="ck-number-text">All {tally.total} met</span>;
   return <><b>{tally.notMet}</b><small>of {tally.total}{tally.notChecked ? ` · ${tally.notChecked} not checked` : ''}</small></>;
 }

@@ -44,7 +44,7 @@ function SavedCheckDisclosure({ record, projectId, heading, children, counts }: 
   const unchecked = result?.finished ? result.notChecked.length + result.stuckTests.length : 0;
   const requirements = data?.requirementsState === 'ready' ? result?.requirements : undefined;
   const requirementsLabel = result && data?.requirementsState === 'ready' || !record && counts.noRequirements
-    ? 'No requirements provided'
+    ? 'No requirements in this check'
     : record && !data?.loadError && (!result || data?.requirementsState === 'loading') ? 'Loading…' : 'Unavailable';
   return <>
     <button type="button" className="pc-saved-check-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
@@ -92,7 +92,13 @@ export function ConversationEvidence({ explanation, projectId, references = [], 
       passed: 'Passed', failed: 'Failed', uncertain: 'Unclear', blocked: 'Could not finish', not_tested: 'Not run', cancelled: 'Stopped' }[value] ?? value.replaceAll('_', ' '));
     const displayMode = record?.mode ?? check.mode;
     const mode = CHECK_MODES.find(item => item.value === displayMode)?.label;
-    const detailLimitations = (section.limitations ?? []).filter(limit => !['Some Code coverage is incomplete.', 'Some Code coverage remains unchecked.',
+    const codeCoverageNotes = ['Some Code coverage is incomplete.', 'Some Code coverage remains unchecked.'];
+    const codeCoverageIncomplete = code?.coverageIncomplete || section.limitations?.some(limit => codeCoverageNotes.includes(limit));
+    const codeStatus = code?.status ? resultLabel(code.status) : undefined;
+    const codeResult = codeStatus === 'Completed' && codeCoverageIncomplete ? 'Completed with gaps' : codeStatus;
+    const browserResult = browser?.status ? resultLabel(browser.status) : undefined;
+    const singlePartResult = displayMode === 'code' ? codeResult : displayMode === 'browser' ? browserResult : undefined;
+    const detailLimitations = (section.limitations ?? []).filter(limit => ![...codeCoverageNotes,
       'The Browser test list is partial.', 'The Browser Check stopped before it finished. Remaining behavior is unchecked.',
       'Some Browser behavior remains unchecked.', 'Some Browser results are incomplete. Remaining behavior is unchecked.'].includes(limit));
     const browserCoverageNote = browser?.testCountPartial
@@ -106,9 +112,9 @@ export function ConversationEvidence({ explanation, projectId, references = [], 
       }} heading={<span className="pc-check-card-title">
           <span className="pc-saved-reference-label">Saved Check</span>
           <strong className="pc-saved-check-name">{title}</strong>
-          <span className="pc-saved-check-mode">{mode}{displayMode !== 'both' && (displayMode === 'code' ? code?.status : browser?.status) && <> · {resultLabel((displayMode === 'code' ? code?.status : browser?.status)!)}</>}</span>
+          <span className="pc-saved-check-mode">{mode}{singlePartResult && <> · {singlePartResult}</>}</span>
         </span>}>
-      {(code?.coverageIncomplete || section.limitations?.includes('Some Code coverage is incomplete.') || section.limitations?.includes('Some Code coverage remains unchecked.')) && <p className="pc-label">Some Code coverage remains unchecked.</p>}
+      {codeCoverageIncomplete && <p className="pc-label">Some Code coverage remains unchecked.</p>}
       {browserCoverageNote && <p className="pc-label">{browserCoverageNote}</p>}
         {renderCheckContext()}
       </SavedCheckDisclosure>
@@ -119,7 +125,7 @@ export function ConversationEvidence({ explanation, projectId, references = [], 
       {section.summary && section.summary !== code?.summary && <p><InlineText text={section.summary} /></p>}
       {code && <section className="pc-saved-group" aria-label="Found in code">
         <h3>Code findings</h3>
-        {displayMode === 'both' && code.status && <p className="pc-ov-meta">{resultLabel(code.status)}</p>}
+        {displayMode === 'both' && codeResult && <p className="pc-ov-meta">{codeResult}</p>}
         {code.summary && <p><InlineText text={code.summary} /></p>}
         {!!code.problems?.length && <div className="pc-ov-issues">
           {code.problems.map((problem, problemIndex) => <SavedProjectProblem key={problem.findingId ?? problemIndex} problem={problem} projectId={projectId} />)}
@@ -158,7 +164,7 @@ export function ConversationEvidence({ explanation, projectId, references = [], 
 
       {browser && <section className="pc-saved-group" aria-label="Proven in the browser">
         <h3>Browser tests</h3>
-        {displayMode === 'both' && browser.status && <p className="pc-ov-meta">{resultLabel(browser.status)}</p>}
+        {displayMode === 'both' && browserResult && <p className="pc-ov-meta">{browserResult}</p>}
         <div className="pc-table-scroll"><table aria-label="Saved Browser measurements"><tbody>
           <tr><th scope="row">Failed Browser assertions</th><td>{browser.failedAssertionCount === null || browser.failedAssertionCount === undefined ? 'Unavailable' : `${browser.failedAssertionCount}${browser.assertionCountPartial ? ' · partial count' : ''}`}</td></tr>
           {browser.passedTestCount !== null && browser.passedTestCount !== undefined && <tr><th scope="row">Passed Browser tests</th><td>{browser.passedTestCount}</td></tr>}

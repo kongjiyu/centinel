@@ -110,7 +110,7 @@ describe('check runner', () => {
     expect(onProjectCreated).toHaveBeenCalled();
     expect(api.uploadArtifact).toHaveBeenCalledWith('p-new', { fileName: 'requirements.md', content: 'IyBSZXE=', type: 'requirement' });
     const payload = vi.mocked(api.createStaticSession).mock.calls[0][1];
-    expect(payload).toMatchObject({ instructions: 'sign-in', scopeMode: 'full', artifactIds: ['a1'], standardIds: ['a2'], requirementIds: ['req-1'] });
+    expect(payload).toMatchObject({ instructions: 'sign-in', scopeMode: 'full', artifactIds: ['a1', 'a2'], standardIds: [], requirementIds: ['req-1'] });
     expect(api.startAutoTest).toHaveBeenCalledWith('p-new', { folder: '/work/shop', startupPermission: 'auto' });
     expect(getCheck(check.id)).toMatchObject({ projectId: 'p-new', reviewId: 'review-1', autoTestId: 'auto-1', phase: 'running' });
   });

@@ -5,6 +5,7 @@ import { announceConversationQuestions } from './conversationQuestionQueue';
 import { getCheck, saveCheck, updateCheck } from './store';
 import type { CheckDocument, CheckRecord } from './types';
 import type { ConversationInput, ConversationReference, ConversationRequest } from './conversationTypes';
+import { asksForSavedCheckScope } from '../../../sidecar/src/conversation/intent';
 
 const ACTIVE_REFRESH_MS = 2500;
 const IDLE_REFRESH_MS = 30_000;
@@ -124,8 +125,9 @@ export function checkReference(check: CheckRecord): ConversationReference {
 
 export function mentionedCheckCandidates(text: string, checks: CheckRecord[], previous?: ConversationRequest, previousCheck?: CheckRecord) {
   const target = /\b(that|this|the last|the latest|previous)\s+(?:saved\s+)?check\b/i.exec(text)?.[1].toLowerCase();
+  const scopeQuestion = asksForSavedCheckScope(text);
   const indirect = !target && /\bits\s+(?:objective|scope|findings|results?|verdict)\b/i.test(text);
-  if (!target && !indirect) return [];
+  if (!target && !indirect && !scopeQuestion) return [];
   const available = checks.filter(check => check.reviewId || check.autoTestId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   if (target === 'the last' || target === 'the latest') return available.slice(0, 1);
   if (previousCheck && available.some(check => check.id === previousCheck.id)) return [previousCheck];
@@ -137,7 +139,7 @@ export function mentionedCheckCandidates(text: string, checks: CheckRecord[], pr
         && ((reference.reviewId && reference.reviewId === check.reviewId) || (reference.autoTestId && reference.autoTestId === check.autoTestId)))));
     if (matches.length === 1) return matches;
   }
-  return indirect ? [] : available;
+  return indirect && !scopeQuestion ? [] : available;
 }
 // Bridge the acknowledged POST and the first history poll, keyed by account and project.
 const acknowledged = new Map<string, ConversationRequest[]>();

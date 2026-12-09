@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import { api } from '../../api/client';
 import { rememberAcknowledgedRequest } from '../../check/conversation';
 import { readPrefs } from '../../check/projectPrefs';
+import { isCheckModeQuestion } from '../../../../sidecar/src/conversation/intent';
 import type { ConversationQuestion as SavedQuestion, ConversationRequest } from '../../check/conversationTypes';
 
 type AnswerChoice = { kind: 'option'; selectedOption: number } | { kind: 'custom'; text: string };
@@ -32,8 +33,9 @@ export function ConversationQuestion({ request, question, options, deadlineAt, o
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!active || active.answer) return null;
-  const customSelected = choice === 'custom';
-  const canSend = customSelected ? !!custom.trim() : /^option:\d+$/.test(choice);
+  const checkModeQuestion = isCheckModeQuestion(active.text, choices);
+  const customSelected = !checkModeQuestion && choice === 'custom';
+  const canSend = customSelected ? !!custom.trim() : /^option:\d+$/.test(choice) && Number(choice.slice(7)) < choices.length;
   const secondsRemaining = deadlineAt === undefined ? undefined : Math.max(0, Math.ceil((deadlineAt - Date.now()) / 1000));
   const send = async (answer: AnswerChoice) => {
     setSaving(true);
@@ -54,32 +56,32 @@ export function ConversationQuestion({ request, question, options, deadlineAt, o
     } finally { setSaving(false); }
   };
 
-  return <section className="pc-card pc-chat-card pc-question-panel" aria-labelledby={`${id}-heading`}>
-    <h2 id={`${id}-heading`} className="pc-card-title">Centinel has a question</h2>
-    <p className="pc-question-context">For: {request.input.text}</p>
-    <div className="pc-markdown pc-question-copy"><ReactMarkdown skipHtml disallowedElements={['img']} components={{ a: ({ children }) => <span>{children}</span> }}>{active.text}</ReactMarkdown></div>
+  const prompt = active.text.trim().replace(/^I can [^?\n]+, but I need one detail:\s+([a-z])([^\n]+\?)$/i,
+    (_, first: string, rest: string) => first.toUpperCase() + rest);
+  return <section className="pc-card pc-chat-card pc-question-panel" aria-labelledby={`${id}-question`}>
+    <div id={`${id}-question`} className="pc-markdown pc-question-copy">
+      <ReactMarkdown skipHtml disallowedElements={['img']} components={{ a: ({ children }) => <span>{children}</span> }}>{prompt}</ReactMarkdown>
+    </div>
     <fieldset className="pc-question-answer-list" disabled={saving}>
       <legend className="ck-visually-hidden">Choose an answer</legend>
       {choices.map((option, index) => <label className="pc-question-answer-choice" key={`${active.id}:${index}`}>
         <input type="radio" name={`${id}-answer`} value={`option:${index}`} checked={choice === `option:${index}`}
           onChange={() => setChoice(`option:${index}`)} />
-        <span className="pc-question-answer-copy"><span className="pc-question-answer-title">{option}</span>
-          <span className="pc-question-answer-description">{index === 0 ? 'Recommended' : 'Choose this answer'}</span></span>
+        <span className="pc-question-answer-title">{checkModeQuestion ? index === 0 ? 'Code' : 'Code and Browser' : option}{index === 0 && <> <small>(Recommended)</small></>}</span>
       </label>)}
-      <label className="pc-question-answer-choice pc-question-custom-choice">
-        <input type="radio" name={`${id}-answer`} value="custom" checked={customSelected} onChange={() => setChoice('custom')} />
-        <span className="pc-question-answer-copy"><span className="pc-question-answer-title">Custom answer</span>
-          <span className="pc-question-answer-description">Write a different answer</span></span>
-      </label>
-      {customSelected && <textarea className="pc-question-custom-input" aria-label="Custom answer" rows={2} maxLength={2000}
-        value={custom} onChange={event => setCustom(event.target.value)} placeholder="Type your answer" />}
+      {!checkModeQuestion && <div className="pc-question-answer-choice pc-question-custom-choice">
+        <input id={`${id}-others`} type="radio" name={`${id}-answer`} value="custom" checked={customSelected} onChange={() => setChoice('custom')} />
+        <label className="pc-question-answer-title" htmlFor={`${id}-others`}>Others</label>
+        {customSelected && <textarea className="pc-question-custom-input" aria-label="Your preference" rows={2} maxLength={2000}
+          value={custom} onChange={event => setCustom(event.target.value)} placeholder="Write your Preference Here." />}
+      </div>}
     </fieldset>
     <div className="pc-question-actions">
+      {secondsRemaining !== undefined && <p className="pc-question-countdown" role="status">Automatic answer in <span>{secondsRemaining}</span> seconds</p>}
       <button type="button" className="ck-button is-small is-primary" disabled={saving || !canSend}
         onClick={() => void send(customSelected ? { kind: 'custom', text: custom } : { kind: 'option', selectedOption: Number(choice.slice('option:'.length)) })}>
-        {saving ? 'Sending answer…' : 'Send answer'}
+        {saving ? 'Sending…' : 'Send'}
       </button>
-      {secondsRemaining !== undefined && <p className="pc-question-countdown" role="status">Automatic answer in <span>{secondsRemaining}</span> seconds</p>}
     </div>
     {error && <p role="alert">{error}</p>}
   </section>;
