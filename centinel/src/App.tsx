@@ -186,6 +186,10 @@ function App() {
         setGithubAccountLogin(githubUsernameFor(session));
         setSwitchingAccount(false);
         setEntryMode('workspace');
+        // Same as the in-app sign-in: the workspace was loaded (or is still
+        // loading) without a bearer, so load it again with the new session.
+        setAuthReady(true);
+        void loadData();
       },
       () => {
         // A malformed, expired, or cancelled browser hand-off leaves the

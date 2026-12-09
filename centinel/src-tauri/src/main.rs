@@ -19,14 +19,30 @@ const SIDECAR_PORT: u16 = 37701;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-#[cfg(target_os = "windows")]
+/// The OAuth redirect is `centinel://auth/callback`; `AUTH_CALLBACK_EVENT`
+/// (`centinel://auth-callback`) is only the internal event name. macOS used to
+/// compare against the event name, so every real callback was dropped.
 fn is_auth_callback(url: &str) -> bool {
     url.split(['?', '#']).next() == Some("centinel://auth/callback")
 }
 
-#[cfg(not(target_os = "windows"))]
-fn is_auth_callback(url: &str) -> bool {
-    url.starts_with(AUTH_CALLBACK_EVENT)
+#[cfg(test)]
+mod auth_callback_tests {
+    use super::is_auth_callback;
+
+    #[test]
+    fn accepts_the_registered_callback_with_tokens_or_code() {
+        assert!(is_auth_callback("centinel://auth/callback#access_token=a&refresh_token=b"));
+        assert!(is_auth_callback("centinel://auth/callback?code=abc"));
+        assert!(is_auth_callback("centinel://auth/callback"));
+    }
+
+    #[test]
+    fn rejects_other_centinel_links() {
+        assert!(!is_auth_callback("centinel://auth-callback#access_token=a"));
+        assert!(!is_auth_callback("centinel://auth/callbackx"));
+        assert!(!is_auth_callback("centinel://other"));
+    }
 }
 
 struct PendingAuthCallback(Mutex<Option<String>>);

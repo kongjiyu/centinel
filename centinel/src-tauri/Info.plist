@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the bundle's Info.plist by tauri build. macOS only routes
+     centinel:// URLs (the Supabase sign-in callback centinel://auth/callback)
+     to an app that declares the scheme here; tauri-plugin-deep-link cannot
+     register it at runtime on macOS. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>com.centinel.app</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>centinel</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>
