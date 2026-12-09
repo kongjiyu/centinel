@@ -288,7 +288,7 @@ fs.writeFileSync(path.join(process.env.COREPACK_HOME,'args.json'),JSON.stringify
     const approveInstall = vi.fn(async () => true);
     const app = await launchRepository({ folder: dir, home, approveInstall, resolvers: { ...berryResolvers, corepack: () => corepack } });
     servers.push(app.server);
-    expect(approveInstall).toHaveBeenCalledWith(expect.objectContaining({ command: 'node corepack.js yarn@4.6.0 install --immutable' }));
+    expect(approveInstall).toHaveBeenCalledWith(expect.objectContaining({ command: `${path.basename(process.execPath)} corepack.js yarn@4.6.0 install --immutable` }));
     expect(JSON.parse(fs.readFileSync(path.join(home, 'corepack', 'args.json'), 'utf8'))).toEqual({ args: ['yarn@4.6.0', 'install', '--immutable'], network: '1' });
     expect(await get(app.server.url)).toMatch(/^berry run dev --port \d+ --strictPort --host 127\.0\.0\.1$/);
   });

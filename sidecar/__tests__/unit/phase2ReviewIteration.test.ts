@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Artifact } from '../../src/artifacts.js';
 import { InMemoryStaticReviewRepository } from '../../src/review/repository.js';
 import { createStaticReviewOrchestrator } from '../../src/review/orchestrator.js';
-import type { StaticAnalysisModelProvider } from '../../src/review/types.js';
+import type { StaticAnalysisModelProvider, StaticModelRequest } from '../../src/review/types.js';
 
 const artifact: Artifact = {
   id: 'artifact-frozen', projectId: 'project-1', type: 'other', source: 'documents',
@@ -25,11 +25,13 @@ async function makeParent(repository: InMemoryStaticReviewRepository, decision: 
   return repository.getReview(parent.id);
 }
 
-function provider(onPrompt: (prompt: string) => void): StaticAnalysisModelProvider {
+function provider(onRequest: (request: StaticModelRequest) => void): StaticAnalysisModelProvider {
   return {
     analyze: async request => {
-      onPrompt(request.prompt);
-      return { result: { findings: [], featureAssessments: [] }, settings: { provider: 'mimo', apiFormat: 'openai-compatible', model: 'test-model' } };
+      onRequest(request);
+      const result = request.stage === 'model_analysis:artifact_governance'
+        ? { categories: [] } : { findings: [], featureAssessments: [] };
+      return { result, settings: { provider: 'mimo', apiFormat: 'openai-compatible', model: 'test-model' } };
     },
   };
 }
@@ -53,9 +55,8 @@ describe('Request Changes Review iteration lifecycle', () => {
   it('prepares an immutable child without model work and runs only after an explicit start', async () => {
     const repository = new InMemoryStaticReviewRepository();
     const original = await makeParent(repository);
-    const modelPrompts: string[] = [];
-    let calls = 0;
-    const modelProvider = provider(prompt => { calls++; modelPrompts.push(prompt); });
+    const modelRequests: StaticModelRequest[] = [];
+    const modelProvider = provider(request => { modelRequests.push(request); });
     const orchestrator = createStaticReviewOrchestrator({
       repository,
       modelProvider,
@@ -68,15 +69,18 @@ describe('Request Changes Review iteration lifecycle', () => {
 
     const prepared = await orchestrator.prepareReviewIteration({ reviewId: 'parent-review', sourceChoice: 'reuse', actorId: 'reviewer-user' });
     expect(prepared).toMatchObject({ status: 'prepared', sourceManifestId: original?.sourceManifestId, lineage: { parentReviewId: 'parent-review', lineageRootId: 'root-review', reusedSourceManifest: true }, iteration: { feedback: 'Please verify tenant ownership before returning account data.', reviewer: 'Ada Reviewer', sourceChoice: 'reuse' } });
-    expect(calls).toBe(0);
+    expect(modelRequests).toHaveLength(0);
     expect(await repository.getReview('parent-review')).toEqual(original);
 
     const started = await orchestrator.startPreparedIteration({ reviewId: prepared.id });
     expect(started.reused).toBe(false);
     const finished = await started.completion;
     expect(finished.status).toBe('pending_approval');
-    expect(calls).toBe(1);
-    expect(modelPrompts[0]).toContain('Please verify tenant ownership before returning account data.');
+    const governance = modelRequests.filter(request => request.stage === 'model_analysis:artifact_governance');
+    const assessments = modelRequests.filter(request => request.stage !== 'model_analysis:artifact_governance');
+    expect(governance).toHaveLength(1);
+    expect(assessments).toHaveLength(1);
+    expect(assessments[0].prompt).toContain('Please verify tenant ownership before returning account data.');
     expect(finished.sourceManifestId).toBe(original?.sourceManifestId);
     expect(await repository.getReview('parent-review')).toEqual(original);
     expect(repository.findingCorrelations.get(prepared.id)?.parentReviewId).toBe('parent-review');

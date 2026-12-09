@@ -29,7 +29,16 @@ function provider(result: (request: StaticModelRequest) => unknown): StaticAnaly
   return { analyze: async request => ({ settings: { provider: 'custom', apiFormat: 'openai-compatible', model: 'offline' }, result: isCandidateSupportRequest(request) ? candidateSupportResult(request) : result(request) }) };
 }
 function service(repository: InMemoryStaticReviewRepository, modelProvider: StaticAnalysisModelProvider, readArtifactContent: (source: Artifact) => Promise<string> = async () => content) {
-  return createStaticReviewOrchestrator({ repository, readArtifactContent, deterministic: async () => [], modelProvider, retry: { sleep: async () => undefined } });
+  const providerWithGovernance: StaticAnalysisModelProvider = {
+    ...modelProvider,
+    analyze: async (request, signal) => request.stage === 'model_analysis:artifact_governance'
+      ? { settings: { provider: 'custom', apiFormat: 'openai-compatible', model: 'offline' }, result: { categories: [] } }
+      : modelProvider.analyze(request, signal),
+  };
+  return createStaticReviewOrchestrator({
+    repository, readArtifactContent, deterministic: async () => [], modelProvider: providerWithGovernance,
+    retry: { sleep: async () => undefined },
+  });
 }
 
 describe('Assessment acceptance boundary', () => {
