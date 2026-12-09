@@ -18,7 +18,20 @@ const MAX_FILES = 3000;
 
 const norm = (value: string) => value.replace(/\s+/g, ' ').trim();
 
-export type RepositoryTexts = { literals: Set<string>; docs: string[] };
+export type RepositoryTexts = { literals: Set<string>; docs: string[]; sections?: Map<string, string[]> };
+
+/** Requirement sections of a document, keyed by an id such as "REQ-4", from headings or lines that start with it. */
+export function requirementSections(text: string): Map<string, string> {
+  const sections = new Map<string, string>();
+  let current: string | null = null; let lines: string[] = [];
+  const flush = () => { if (current) sections.set(current, `${sections.get(current) ?? ''} ${norm(lines.join(' '))}`.trim()); };
+  for (const line of text.split(/\r?\n/)) {
+    const id = /^\s*(?:#{1,6}\s*)?(?:\*\*)?([A-Z][A-Z0-9]*-\d+)\b/.exec(line)?.[1];
+    if (id) { flush(); current = id.toUpperCase(); lines = [line]; } else if (current) lines.push(line);
+  }
+  flush();
+  return sections;
+}
 
 export function textsFromCode(text: string): string[] {
   const found: string[] = [];
@@ -32,6 +45,7 @@ export async function repositoryTexts(folder: string): Promise<RepositoryTexts> 
   const walked = await walkLocalRepository(root, 20_000);
   const literals = new Set<string>();
   const docs: string[] = [];
+  const sections = new Map<string, string[]>();
   let read = 0;
   for (const file of walked.files) {
     if (read >= MAX_FILES) break;
@@ -42,14 +56,25 @@ export async function repositoryTexts(folder: string): Promise<RepositoryTexts> 
     const text = readContained(root, file.path);
     if (text === null) continue;
     read++;
-    if (doc) docs.push(norm(text));
+    if (doc) {
+      docs.push(norm(text));
+      for (const [id, section] of requirementSections(text)) sections.set(id, [...(sections.get(id) ?? []), section]);
+    }
     else for (const value of textsFromCode(text)) literals.add(value);
   }
-  return { literals, docs };
+  return { literals, docs, sections };
 }
 
-export function textIsGrounded(texts: RepositoryTexts, expected: string): boolean {
+/**
+ * When the text is only in documents and the test names a requirement those documents define, it must come from that
+ * requirement's own section (9 Dec 2026, Sample Shop: a REQ-4 test expected REQ-1's sign-in message after Place order).
+ */
+export function textIsGrounded(texts: RepositoryTexts, expected: string, requirementRef?: string | null): boolean {
   const wanted = norm(expected);
   if (!wanted) return true;
-  return texts.literals.has(wanted) || texts.docs.some(doc => doc.includes(wanted));
+  if (texts.literals.has(wanted)) return true;
+  const ref = requirementRef?.trim().toUpperCase();
+  const own = ref ? texts.sections?.get(ref) : undefined;
+  if (own?.length) return own.some(section => section.includes(wanted));
+  return texts.docs.some(doc => doc.includes(wanted));
 }

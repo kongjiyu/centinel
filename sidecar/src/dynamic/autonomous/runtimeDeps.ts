@@ -78,10 +78,10 @@ export function createAutoTestDeps(input: {
     discover: (url, paths, options) => discoverControls(new URL(url), { paths, maxPaths: 19, maxControls: 60, ...(options?.collectHealth ? { collectHealth: true } : {}) }),
     generate: request => analyze('autotest-plan', request),
     runUnitTests: ({ folder, signal }) => runProjectUnitTests({ folder, signal, ownerId: input.ownerId, projectId, receiptRoot: path.join(path.dirname(input.home), 'autotest-unit') }),
-    groundText: async (folder, texts) => {
+    groundText: async (folder, texts, requirementRef) => {
       groundingCache ??= repositoryTexts(folder);
       const repository = await groundingCache;
-      return texts.map(text => textIsGrounded(repository, text));
+      return texts.map(text => textIsGrounded(repository, text, requirementRef));
     },
     explainFailure: async ({ test, run, excerpts, signal }) => {
       const checks = (run.checks ?? []).map(result => {

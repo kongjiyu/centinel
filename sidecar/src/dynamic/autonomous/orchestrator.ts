@@ -81,7 +81,7 @@ export type AutoTestDeps = {
   runUnitTests?(input: { folder: string; signal: AbortSignal }): Promise<UnitSummary>;
   explainFailure?(input: { test: AutoTestEntry; run: DynamicRun; excerpts: string; signal: AbortSignal }): Promise<string | null>;
   /** For each expected text: whether the repository's code or requirements contain it (see textGrounding.ts). */
-  groundText?(folder: string, texts: string[]): Promise<boolean[]>;
+  groundText?(folder: string, texts: string[], requirementRef?: string | null): Promise<boolean[]>;
   saveEnvironment(input: EnvironmentInput, id?: string): Promise<EnvironmentProfile>;
   /** Other local ports the started app listens on (its API, for example); they become allowed localhost origins. */
   appPorts?(app: LaunchedApp): Promise<number[]>;
@@ -507,11 +507,11 @@ export async function runAutoTest(session: AutoTestSession, deps: AutoTestDeps, 
           const failed = entry.checks.filter(check => failedIds.has(check.id));
           const texts = failed.flatMap(check => check.kind === 'visible_text' && check.expected ? [check.expected] : []);
           if (failed.length && texts.length === failed.length) {
-            const grounded = await deps.groundText(session.folder, texts).catch(() => texts.map(() => true));
+            const grounded = await deps.groundText(session.folder, texts, entry.requirementRef ?? null).catch(() => texts.map(() => true));
             const invented = texts.filter((_, index) => !grounded[index]);
             if (invented.length === texts.length) {
               entry.state = 'uncertain';
-              entry.reason = `The expected text “${invented[0].slice(0, 80)}” does not appear in the app's code or requirements, so the test may have expected the wrong text. It is not counted as a problem.`;
+              entry.reason = `The expected text “${invented[0].slice(0, 80)}” does not appear in the app's code or requirements${entry.requirementRef ? ` for ${entry.requirementRef}` : ''}, so the test may have expected the wrong text. It is not counted as a problem.`;
             }
           }
         }
