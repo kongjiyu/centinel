@@ -241,8 +241,8 @@ describe('ArtifactsPanel', () => {
     expect(within(dialog).getByRole('button', { name: /Upload files/ })).toBeEnabled();
     expect(within(dialog).getByRole('button', { name: /Import local folder/ })).toBeEnabled();
     expect(within(dialog).getByRole('button', { name: /GitHub/ })).toBeEnabled();
-    expect(within(dialog).getByRole('button', { name: /Google Drive/ })).toBeEnabled();
-    expect(within(dialog).getByRole('button', { name: /Slack/ })).toBeEnabled();
+    expect(within(dialog).queryByRole('button', { name: /Google Drive/ })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /Slack/ })).not.toBeInTheDocument();
     expect(within(dialog).getByText(/Manage app connections in Settings/i)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: /GitHub/ }));
     expect(openSettings).toHaveBeenCalledOnce();
@@ -529,24 +529,6 @@ describe('ArtifactsPanel', () => {
     await user.click(screen.getByRole('button', { name: /Import local folder/ }));
     await waitFor(() => expect(api.importRepoArtifacts).toHaveBeenCalledWith('p-1', 'C:/repo'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  });
-
-  it.each([
-    { provider: 'google_drive' as const, label: 'Google Drive', entry: { id: 'folder', name: 'Product docs', kind: 'folder' as const }, scope: { resourceKind: 'folder' } },
-    { provider: 'slack' as const, label: 'Slack', entry: { id: 'channel', name: 'team-specs', kind: 'channel' as const }, scope: { channelId: 'channel' } },
-  ])('preserves $label source selection and import scope', async ({ provider, label, entry, scope }) => {
-    const user = userEvent.setup();
-    vi.mocked(api.getConnectedSourceStatus).mockResolvedValue({ provider, connected: true, accountLabel: 'Connected account' } as never);
-    vi.mocked(api.browseConnectedSources).mockResolvedValue({ items: [entry], nextCursor: null });
-    vi.mocked(api.importConnectedSource).mockResolvedValue({} as never);
-    render(<ArtifactsPanel projectId="p-1" />);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Add source' })).toBeEnabled());
-    await user.click(screen.getByRole('button', { name: 'Add source' }));
-    await user.click(screen.getByRole('button', { name: new RegExp(label) }));
-    const dialog = await screen.findByRole('dialog', { name: `Import from ${label}` });
-    await user.click(await within(dialog).findByRole('button', { name: new RegExp(entry.name) }));
-    await user.click(within(dialog).getByRole('button', { name: 'Import and sync' }));
-    await waitFor(() => expect(api.importConnectedSource).toHaveBeenCalledWith('p-1', expect.objectContaining({ provider, remoteId: entry.id, selectedScope: scope, sync: true })));
   });
 
   it('does not offer to open an invented or unsafe original location', async () => {

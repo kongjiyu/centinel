@@ -26,7 +26,7 @@ export type ConnectedSourceRouteDependencies = {
   onSourcesRead?: (auth: AuthenticatedRequest, projectId: string, sources: ConnectedSource[]) => void;
 };
 
-const sourceKinds = new Set(['github_repository', 'google_drive', 'slack_channel']);
+const sourceKinds = new Set(['github_repository']);
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -150,7 +150,7 @@ export async function handleConnectedSourceRoute(
         ownerId: auth.userId,
         projectId,
         provider,
-        kind: kind as 'github_repository' | 'google_drive' | 'slack_channel',
+        kind: kind as 'github_repository',
         remoteId,
         name,
         remoteUrl: typeof body.remoteUrl === 'string' ? body.remoteUrl : null,

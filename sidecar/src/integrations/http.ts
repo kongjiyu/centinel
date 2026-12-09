@@ -73,7 +73,7 @@ export async function requestResponse(
   // refresh tokens) retain their original single-attempt behavior.
   const method = requestMethod(input, init);
   if ((method === 'GET' || method === 'HEAD') && client.retry) {
-    const service = label.startsWith('Google Drive') ? 'Google Drive' : label.split(' ')[0] || 'Connected source provider';
+    const service = label.split(' ')[0] || 'Connected source provider';
     return client.retry(send, service, label);
   }
   return send(1);

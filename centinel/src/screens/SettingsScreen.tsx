@@ -15,6 +15,7 @@ import { Modal } from '../components/Modal';
 import { Select } from '../components/Select';
 import { userFacingError } from '../utils/userFacingError';
 import { openExternalUrl } from '../utils/openExternalUrl';
+import { GitHubDeviceCode } from '../components/GitHubDeviceCode';
 import { readTheme, saveTheme } from '../theme';
 
 type Props = {
@@ -502,8 +503,9 @@ export function SettingsScreen({ settings, onRefresh, initialSection, headingId,
   const [connectionStatusMessage, setConnectionStatusMessage] = useState<string | null>(null);
   const [connectionBusy, setConnectionBusy] = useState(false);
   const [connectionMessage, setConnectionMessage] = useState<string | null>(null);
-  const pendingConnectionRef = useRef<{ provider: 'github' | 'google_drive' | 'slack'; priorUpdatedAt: string | null } | null>(null);
+  const pendingConnectionRef = useRef<{ provider: 'github'; priorUpdatedAt: string | null; deviceState?: string } | null>(null);
   const [pendingConnection, setPendingConnection] = useState(false);
+  const [deviceCode, setDeviceCode] = useState<{ userCode: string; verificationUri: string } | null>(null);
 
   const refreshConnections = async () => {
     setConnectionStatusChecking(true);
@@ -525,6 +527,15 @@ export function SettingsScreen({ settings, onRefresh, initialSection, headingId,
       setConnectionStatusUnavailable(false);
       setConnectionStatusMessage(null);
       const pending = pendingConnectionRef.current;
+      if (pending?.deviceState && typeof api.githubDeviceStatus === 'function') {
+        const device = await api.githubDeviceStatus(pending.deviceState).catch(() => null);
+        if (device && device.status !== 'pending' && device.status !== 'connected' && pendingConnectionRef.current === pending) {
+          pendingConnectionRef.current = null;
+          setPendingConnection(false);
+          setConnectionMessage(device.message ?? 'The GitHub connection did not finish. Start it again.');
+          return;
+        }
+      }
       const refreshedRecord = connected.find(item => item.provider === pending?.provider && item.status === 'connected');
       if (pending && refreshedRecord && (pending.provider !== 'github' || github.connected)
         && (!pending.priorUpdatedAt || refreshedRecord.updatedAt !== pending.priorUpdatedAt)) {
@@ -556,11 +567,15 @@ export function SettingsScreen({ settings, onRefresh, initialSection, headingId,
   }, []);
 
   useEffect(() => {
+    if (!pendingConnection) setDeviceCode(null);
+  }, [pendingConnection]);
+
+  useEffect(() => {
     if (!pendingConnection) return;
     return setVisibleInterval(() => { void refreshConnections(); }, 2500);
   }, [pendingConnection]);
 
-  const backendProvider = (connection: ConnectionDefinition): 'github' | 'google_drive' | 'slack' => connection.id === 'google-drive' ? 'google_drive' : connection.id;
+  const backendProvider = (connection: ConnectionDefinition): 'github' => connection.id;
   const isConnected = (connection: ConnectionDefinition): boolean => {
     const provider = backendProvider(connection);
     return provider === 'github' ? Boolean(githubStatus?.connected) : integrations.some(item => item.provider === provider && item.status === 'connected');
@@ -570,8 +585,6 @@ export function SettingsScreen({ settings, onRefresh, initialSection, headingId,
     if (connectionStatusUnavailable) return 'unavailable';
     if (!hasConnectionSnapshot) return connectionStatusChecking ? 'checking' : 'unavailable';
     if (!isConnected(connection)) return 'disconnected';
-    const record = connectedRecord(connection);
-    if (backendProvider(connection) === 'slack' && slackMissingScopes(record?.scopes ?? '').length) return 'reauthorization_required';
     return 'connected';
   };
 
@@ -580,10 +593,20 @@ export function SettingsScreen({ settings, onRefresh, initialSection, headingId,
     setConnectionMessage(null);
     try {
       const result = await api.startIntegration(backendProvider(connection));
+      const provider = backendProvider(connection);
+      const priorUpdatedAt = integrations.find(item => item.provider === provider)?.updatedAt ?? null;
+      if (result.userCode) {
+        // Device flow: the code stays on screen; GitHub's page is a convenience.
+        pendingConnectionRef.current = { provider, priorUpdatedAt, deviceState: result.state };
+        setPendingConnection(true);
+        setDeviceCode({ userCode: result.userCode, verificationUri: result.authorizeUrl });
+        const opened = await openReleasePage(result.authorizeUrl);
+        setConnectionMessage(opened ? 'GitHub is open in your browser. Enter the code there.' : 'Open github.com/login/device in your browser and enter the code.');
+        return;
+      }
       const opened = await openReleasePage(result.authorizeUrl);
       if (opened) {
-        const provider = backendProvider(connection);
-        pendingConnectionRef.current = { provider, priorUpdatedAt: integrations.find(item => item.provider === provider)?.updatedAt ?? null };
+        pendingConnectionRef.current = { provider, priorUpdatedAt };
         setPendingConnection(true);
       }
       setConnectionMessage(opened ? `The ${connection.label} authorization page is open. Complete it, then return here.` : `Centinel could not open the ${connection.label} authorization page.`);
@@ -680,9 +703,10 @@ export function SettingsScreen({ settings, onRefresh, initialSection, headingId,
         {connectionDialog && <>
           <ConnectionAccessDetails connection={connectionDialog} />
           <p className="connection-dialog-security">You'll finish authorization in your browser. Return to Centinel after granting access.</p>
+          {deviceCode && <GitHubDeviceCode userCode={deviceCode.userCode} verificationUri={deviceCode.verificationUri} />}
           {connectionMessage && <p className="connection-dialog-copy" role="status">{connectionMessage}</p>}
           <div className="connection-dialog-actions">
-            <button type="button" className="btn-primary connection-primary-button" data-autofocus onClick={() => void beginConnection(connectionDialog)} disabled={connectionBusy}><ExternalLink size={15} aria-hidden="true" /> {connectionBusy ? 'Opening…' : `Connect ${connectionDialog.label}`}</button>
+            <button type="button" className="btn-primary connection-primary-button" data-autofocus onClick={() => void beginConnection(connectionDialog)} disabled={connectionBusy}><ExternalLink size={15} aria-hidden="true" /> {connectionBusy ? 'Opening…' : deviceCode ? 'Get a new code' : `Connect ${connectionDialog.label}`}</button>
             <button type="button" className="btn-secondary" onClick={() => { pendingConnectionRef.current = null; setPendingConnection(false); setConnectionDialog(null); setConnectionMessage(null); }}>Close</button>
           </div>
         </>}
@@ -697,14 +721,14 @@ export function SettingsScreen({ settings, onRefresh, initialSection, headingId,
       >
         {managedConnection && <>
           <ConnectionAccountSummary connection={managedConnection} details={accountDetails(managedConnection)} />
-          {connectionState(managedConnection) === 'reauthorization_required' && <p className="connection-dialog-security" role="alert">Reconnect Slack to grant the missing read scopes: {slackMissingScopes(connectedRecord(managedConnection)?.scopes ?? '').join(', ')}. Sync stays disabled until authorization is updated.</p>}
           <ConnectionAccessDetails connection={managedConnection} />
           <p className="connection-dialog-security">You can reconnect to update access or disconnect this account from Centinel.</p>
         </>}
+        {managedConnection && deviceCode && <GitHubDeviceCode userCode={deviceCode.userCode} verificationUri={deviceCode.verificationUri} />}
         {connectionMessage && <p className="connection-dialog-copy" role="status">{connectionMessage}</p>}
         <div className="connection-dialog-actions">
           {managedConnection && <button type="button" className="btn-danger" onClick={() => void disconnect(managedConnection)} disabled={connectionBusy}>Disconnect</button>}
-          {managedConnection && <button type="button" className="btn-primary connection-primary-button" data-autofocus onClick={() => void beginConnection(managedConnection)} disabled={connectionBusy}><ExternalLink size={15} aria-hidden="true" /> {connectionBusy ? 'Opening…' : 'Reconnect'}</button>}
+          {managedConnection && <button type="button" className="btn-primary connection-primary-button" data-autofocus onClick={() => void beginConnection(managedConnection)} disabled={connectionBusy}><ExternalLink size={15} aria-hidden="true" /> {connectionBusy ? 'Opening…' : deviceCode ? 'Get a new code' : 'Reconnect'}</button>}
           <button type="button" className="btn-secondary" onClick={() => { pendingConnectionRef.current = null; setPendingConnection(false); setManagedConnection(null); }}>Close</button>
         </div>
       </Modal>
@@ -717,7 +741,7 @@ function SectionTitleIcon({ Icon }: { Icon: typeof PackageCheck }) {
 }
 
 type ConnectionDefinition = {
-  id: 'google-drive' | 'github' | 'slack';
+  id: 'github';
   label: string;
   description: string;
   asset: string;
@@ -726,7 +750,7 @@ type ConnectionDefinition = {
 };
 
 type IntegrationSummary = {
-  provider: 'github' | 'google_drive' | 'slack';
+  provider: 'github';
   accountLabel: string;
   accountId: string;
   scopes: string;
@@ -736,30 +760,12 @@ type IntegrationSummary = {
 
 type ConnectionState = 'connected' | 'disconnected' | 'reauthorization_required' | 'checking' | 'unavailable';
 
-const SLACK_REQUIRED_READ_SCOPES = ['channels:history', 'channels:read', 'groups:history', 'groups:read', 'users:read', 'files:read'] as const;
-
-function slackMissingScopes(scopes: string): string[] {
-  const granted = new Set(scopes.split(/[\s,]+/).map(scope => scope.trim()).filter(Boolean));
-  return SLACK_REQUIRED_READ_SCOPES.filter(scope => !granted.has(scope));
-}
-
 type ConnectionAccountDetails = {
   primary: string | null;
   secondary: string | null;
 };
 
 const CONNECTIONS: ConnectionDefinition[] = [
-  {
-    id: 'google-drive',
-    label: 'Google Drive',
-    description: 'Import and review shared documents and requirements.',
-    asset: '/assets/connectors/google-drive.svg',
-    access: [
-      'Read files and folders so you can import Drive content as project sources.',
-      'Read file metadata such as names, owners, and modified dates to identify sources.',
-      'Centinel does not edit or delete your Google Drive content.',
-    ],
-  },
   {
     id: 'github',
     label: 'GitHub',
@@ -769,17 +775,6 @@ const CONNECTIONS: ConnectionDefinition[] = [
       'Read repository files and metadata for repositories you choose to import.',
       'Read pull-request context and GitHub account information for review workflows.',
       'Centinel can invite collaborators to a selected project repository only when you explicitly request it.',
-    ],
-  },
-  {
-    id: 'slack',
-    label: 'Slack',
-    description: 'Share review updates and collaborate with your team.',
-    asset: '/assets/connectors/slack.svg',
-    access: [
-      'Read public channel names and metadata to identify collaboration context.',
-      'Read messages in channels the connected Slack app can access.',
-      'Read basic user information; the current connection does not send Slack messages.',
     ],
   },
 ];

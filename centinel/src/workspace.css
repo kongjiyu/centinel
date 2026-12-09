@@ -4640,6 +4640,46 @@ div.app-shell.has-window-chrome .sidebar {
   line-height: 21px;
 }
 
+.github-device-code {
+  margin: 16px 0 0;
+  padding: 14px;
+  border: 1px solid var(--shell-border-strong, var(--color-border));
+  border-radius: 8px;
+  background: var(--shell-surface, var(--color-surface));
+}
+
+.github-device-code-label,
+.github-device-code-help {
+  margin: 0;
+  color: var(--shell-text-muted, var(--color-text-muted));
+  font-size: var(--font-size-support);
+  line-height: 19px;
+}
+
+.github-device-code-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+
+.github-device-code-value {
+  margin-right: auto;
+  color: var(--shell-text, var(--color-text));
+  font-family: var(--font-mono, 'Cascadia Mono', monospace);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  user-select: all;
+}
+
+.github-device-code-row .btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .connection-dialog-security {
   margin: 16px 0 0;
   padding: 12px 14px;

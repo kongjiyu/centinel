@@ -374,10 +374,12 @@ export const api = {
   githubStatus: () =>
     request<{ connected: boolean; login: string | null; message: string }>('/github/status'),
   listIntegrations: () =>
-    request<Array<{ id: string; provider: 'github' | 'google_drive' | 'slack'; accountLabel: string; accountId: string; scopes: string; expiresAt: string | null; status: 'connected' | 'expired' | 'error'; createdAt: string; updatedAt: string }>>('/integrations'),
-  startIntegration: (provider: 'github' | 'google_drive' | 'slack') =>
-    request<{ authorizeUrl: string; state: string }>(`/integrations/${provider}/connect`, { method: 'POST' }),
-  disconnectIntegration: (provider: 'github' | 'google_drive' | 'slack') =>
+    request<Array<{ id: string; provider: 'github'; accountLabel: string; accountId: string; scopes: string; expiresAt: string | null; status: 'connected' | 'expired' | 'error'; createdAt: string; updatedAt: string }>>('/integrations'),
+  startIntegration: (provider: 'github') =>
+    request<{ authorizeUrl: string; state: string; userCode?: string; expiresAt?: string }>(`/integrations/${provider}/connect`, { method: 'POST' }),
+  githubDeviceStatus: (state: string) =>
+    request<{ status: 'pending' | 'connected' | 'expired' | 'denied' | 'failed'; message: string | null }>(`/integrations/github/device/${encodeURIComponent(state)}`),
+  disconnectIntegration: (provider: 'github') =>
     request<{ ok: boolean }>(`/integrations/${provider}`, { method: 'DELETE' }),
   getConnectedSourceStatus: (provider: IntegrationProvider, projectId: string) =>
     request<ConnectedSourceStatusResult>(`/integrations/${provider}/source-status?projectId=${encodeURIComponent(projectId)}`),

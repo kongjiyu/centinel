@@ -255,15 +255,6 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
     setReplySelection({ projectId: project.id, ownerId: historyOwner, turnId });
   };
   const chatCardsRef = useRef<HTMLDivElement>(null);
-  const [driveAttention, setDriveAttention] = useState<{ projectId: string; status: string } | null>(null);
-  useEffect(() => {
-    let current = true;
-    void api.getConnectedSourceStatus('google_drive', project.id).then(connection => {
-      if (!current || connection.connected || !connection.sources.some(source => source.status !== 'removed')) return;
-      setDriveAttention({ projectId: project.id, status: connection.status });
-    }).catch(() => undefined);
-    return () => { current = false; };
-  }, [project.id]);
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const initializedScroll = useRef(false);
@@ -641,18 +632,6 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
   }, [checkQuestion]);
   return <>
     <StartupQuestionDialog session={startupSession} onAnswered={() => void refresh()} />
-    <Modal isOpen={!startupSession && driveAttention?.projectId === project.id} title="Google Drive needs attention"
-      onClose={() => setDriveAttention(null)}
-      footer={<>
-        <button type="button" className="btn-primary" onClick={() => { setDriveAttention(null); onNavigate({ name: 'settings', section: 'connections' }); }}>
-          Open connections
-        </button>
-        <button type="button" className="btn-secondary" onClick={() => setDriveAttention(null)}>Dismiss</button>
-      </>}>
-      <p>{driveAttention?.status === 'expired'
-        ? 'The Google Drive connection has expired. Reconnect it to sync this project’s Drive sources.'
-        : 'This project’s Google Drive sources cannot sync. Connect Google Drive in Centinel to resume syncing.'}</p>
-    </Modal>
     <CheckProjectLayout projectHeader expanded={sideOpen} onCloseSidebar={() => toggleSide(false)}
     composer={<CheckFollowUp key={`${historyOwner}:${project.id}:${composerVersion}`} check={{ id: '', projectId: project.id,
       mode: projectCodeFallback ? 'code' : 'browser', requestedMode: projectCodeFallback ? 'both' : undefined }} projects={projects}

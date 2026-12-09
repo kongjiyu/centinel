@@ -6,9 +6,14 @@ import {
   buildAuthorizeUrl,
   exchangeCode,
   fetchIdentity,
+  githubAuthMode,
+  githubDeviceClientId,
+  pollGitHubDeviceToken,
   redirectUri,
+  requestGitHubDeviceCode,
   SUPPORTED_PROVIDERS,
   type IntegrationProvider,
+  type OAuthTokens,
 } from './integrations/oauthConfig.js';
 
 export type Integration = {
@@ -79,15 +84,155 @@ export async function deleteIntegration(provider: IntegrationProvider, ownerId: 
   return true;
 }
 
-export function startIntegrationOAuth(provider: IntegrationProvider, ownerId: string, accessToken?: string | null): { authorizeUrl: string; state: string } {
+export type IntegrationStart = {
+  authorizeUrl: string;
+  state: string;
+  /** Device flow only: the code the person types at `authorizeUrl`, and when it stops working. */
+  userCode?: string;
+  expiresAt?: string;
+};
+
+export function startIntegrationOAuth(provider: IntegrationProvider, ownerId: string, accessToken?: string | null): IntegrationStart | Promise<IntegrationStart> {
   const bearer = accessToken?.trim();
   if (!bearer) throw new Error('An authenticated Supabase bearer is required for integrations.');
   integrationClient(bearer);
   assertProviderConfigured(provider);
   cleanPending();
+  if (provider === 'github' && githubAuthMode() === 'device') return startGitHubDeviceFlow(ownerId, bearer);
   const state = crypto.randomBytes(24).toString('hex');
   pendingOAuth.set(state, { provider, ownerId, accessToken: bearer, createdAt: Date.now() });
   return { state, authorizeUrl: buildAuthorizeUrl(provider, state) };
+}
+
+async function saveIntegration(provider: IntegrationProvider, ownerId: string, bearer: string, tokens: OAuthTokens): Promise<{ integration: Integration; accountLabel: string }> {
+  const identity = await fetchIdentity(provider, tokens.accessToken);
+  const now = new Date().toISOString();
+  // Only encrypted credentials are stored; API responses expose metadata.
+  const accessReference = encryptSecret(JSON.stringify({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken }));
+  const supabase = integrationClient(bearer);
+  const { error } = await supabase.from('integrations').upsert({
+    owner_id: ownerId,
+    provider,
+    token_reference: accessReference,
+    expires_at: tokens.expiresAt,
+    scopes: tokens.scopes,
+    account_label: identity.accountLabel,
+    account_id: identity.accountId,
+    status: 'connected',
+    updated_at: now,
+  }, { onConflict: 'owner_id,provider' });
+  if (error) throw new Error(`Supabase integration save failed: ${error.message}`);
+  const integration = await getIntegration(provider, ownerId, bearer);
+  if (!integration) throw new Error('Connection was saved but could not be read back.');
+  return { integration, accountLabel: identity.accountLabel };
+}
+
+// GitHub device flow (installed apps hold no client secret). The sidecar polls GitHub in
+// the background at GitHub's interval and saves the connection with the newest bearer the
+// same owner has sent, so a long wait cannot outlive the original Supabase session.
+export type DeviceAuthorizationStatus = 'pending' | 'connected' | 'expired' | 'denied' | 'failed';
+type PendingDevice = {
+  ownerId: string;
+  accessToken: string;
+  deviceCode: string;
+  clientId: string;
+  intervalMs: number;
+  expiresAt: number;
+  status: DeviceAuthorizationStatus;
+  message: string | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  finishedAt: number | null;
+};
+const pendingDevice = new Map<string, PendingDevice>();
+const DEVICE_RESULT_TTL_MS = 10 * 60 * 1000;
+
+function cleanDevice(now = Date.now()): void {
+  for (const [state, entry] of pendingDevice) {
+    if (entry.finishedAt !== null && entry.finishedAt + DEVICE_RESULT_TTL_MS < now) pendingDevice.delete(state);
+  }
+}
+
+function finishDevice(entry: PendingDevice, status: DeviceAuthorizationStatus, message: string | null): void {
+  if (entry.timer) clearTimeout(entry.timer);
+  entry.timer = null;
+  entry.status = status;
+  entry.message = message;
+  entry.finishedAt = Date.now();
+}
+
+async function startGitHubDeviceFlow(ownerId: string, bearer: string): Promise<IntegrationStart> {
+  cleanDevice();
+  // One live code per owner: starting again replaces the earlier wait.
+  for (const entry of pendingDevice.values()) {
+    if (entry.ownerId === ownerId && entry.status === 'pending') finishDevice(entry, 'expired', 'A newer GitHub code replaced this one.');
+  }
+  const clientId = githubDeviceClientId();
+  const code = await requestGitHubDeviceCode(clientId);
+  const state = crypto.randomBytes(24).toString('hex');
+  const entry: PendingDevice = {
+    ownerId, accessToken: bearer, deviceCode: code.deviceCode, clientId,
+    intervalMs: Math.max(5, code.interval) * 1000,
+    expiresAt: Date.now() + code.expiresIn * 1000,
+    status: 'pending', message: null, timer: null, finishedAt: null,
+  };
+  pendingDevice.set(state, entry);
+  scheduleDevicePoll(entry);
+  return { state, authorizeUrl: code.verificationUri, userCode: code.userCode, expiresAt: new Date(entry.expiresAt).toISOString() };
+}
+
+function scheduleDevicePoll(entry: PendingDevice): void {
+  entry.timer = setTimeout(() => { void pollDeviceOnce(entry); }, entry.intervalMs);
+  entry.timer.unref?.();
+}
+
+/** One GitHub poll for a waiting device code. Exported for tests. */
+export async function pollDeviceOnce(entry: PendingDevice): Promise<void> {
+  entry.timer = null;
+  if (entry.status !== 'pending') return;
+  if (Date.now() >= entry.expiresAt) return finishDevice(entry, 'expired', 'The GitHub code expired. Start the connection again.');
+  try {
+    const result = await pollGitHubDeviceToken(entry.deviceCode, entry.clientId);
+    if (entry.status !== 'pending') return;
+    if (result.kind === 'token') {
+      const saved = await saveIntegration('github', entry.ownerId, entry.accessToken, result.tokens);
+      return finishDevice(entry, 'connected', `Connected as ${saved.accountLabel}.`);
+    }
+    if (result.kind === 'expired') return finishDevice(entry, 'expired', 'The GitHub code expired. Start the connection again.');
+    if (result.kind === 'denied') return finishDevice(entry, 'denied', 'GitHub access was not granted.');
+    if (result.kind === 'failed') return finishDevice(entry, 'failed', `GitHub could not complete the connection (${result.error}).`);
+    if (result.kind === 'slow_down') entry.intervalMs = Math.max(entry.intervalMs + 5000, (result.interval ?? 0) * 1000);
+    scheduleDevicePoll(entry);
+  } catch (cause) {
+    if (entry.status !== 'pending') return;
+    finishDevice(entry, 'failed', cause instanceof Error ? cause.message : 'The GitHub connection failed.');
+  }
+}
+
+/** Keep a waiting device flow on the owner's newest verified Supabase bearer. */
+export function adoptIntegrationBearer(ownerId: string, accessToken?: string | null): void {
+  const bearer = accessToken?.trim();
+  if (!bearer) return;
+  for (const entry of pendingDevice.values()) if (entry.ownerId === ownerId && entry.status === 'pending') entry.accessToken = bearer;
+}
+
+export function deviceAuthorizationStatus(state: string, ownerId: string): { status: DeviceAuthorizationStatus; message: string | null } | null {
+  cleanDevice();
+  const entry = pendingDevice.get(state);
+  if (!entry || entry.ownerId !== ownerId) return null;
+  if (entry.status === 'pending' && Date.now() >= entry.expiresAt) finishDevice(entry, 'expired', 'The GitHub code expired. Start the connection again.');
+  return { status: entry.status, message: entry.message };
+}
+
+/** Test hook: register a waiting device flow without calling GitHub. */
+export function registerPendingDeviceForTest(state: string, entry: Pick<PendingDevice, 'ownerId' | 'accessToken' | 'deviceCode'> & Partial<PendingDevice>): PendingDevice {
+  const full: PendingDevice = { clientId: 'test-client', intervalMs: 5000, expiresAt: Date.now() + 900_000, status: 'pending', message: null, timer: null, finishedAt: null, ...entry };
+  pendingDevice.set(state, full);
+  return full;
+}
+
+export function resetPendingDevicesForTest(): void {
+  for (const entry of pendingDevice.values()) if (entry.timer) clearTimeout(entry.timer);
+  pendingDevice.clear();
 }
 
 export async function completeIntegrationOAuth(provider: IntegrationProvider, code: string, state: string): Promise<{ integration: Integration | null; html: string }> {
@@ -100,26 +245,8 @@ export async function completeIntegrationOAuth(provider: IntegrationProvider, co
 
   try {
     const tokens = await exchangeCode(provider, code);
-    const identity = await fetchIdentity(provider, tokens.accessToken);
-    const now = new Date().toISOString();
-    // Only encrypted credentials are stored; API responses expose metadata.
-    const accessReference = encryptSecret(JSON.stringify({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken }));
-    const supabase = integrationClient(pending.accessToken);
-    const { error } = await supabase.from('integrations').upsert({
-      owner_id: pending.ownerId,
-      provider,
-      token_reference: accessReference,
-      expires_at: tokens.expiresAt,
-      scopes: tokens.scopes,
-      account_label: identity.accountLabel,
-      account_id: identity.accountId,
-      status: 'connected',
-      updated_at: now,
-    }, { onConflict: 'owner_id,provider' });
-    if (error) throw new Error(`Supabase integration save failed: ${error.message}`);
-    const integration = await getIntegration(provider, pending.ownerId, pending.accessToken);
-    if (!integration) throw new Error('Connection was saved but could not be read back.');
-    return { integration, html: renderCallbackPage(provider, true, `Connected as ${identity.accountLabel}.`) };
+    const { integration, accountLabel } = await saveIntegration(provider, pending.ownerId, pending.accessToken, tokens);
+    return { integration, html: renderCallbackPage(provider, true, `Connected as ${accountLabel}.`) };
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : 'The provider connection failed.';
     return { integration: null, html: renderCallbackPage(provider, false, message) };
@@ -141,7 +268,7 @@ function escapeHtml(value: string): string {
 }
 
 function providerLabel(provider: IntegrationProvider): string {
-  return provider === 'google_drive' ? 'Google Drive' : provider === 'github' ? 'GitHub' : 'Slack';
+  return provider === 'github' ? 'GitHub' : provider;
 }
 
 export function renderCallbackPage(provider: IntegrationProvider, ok: boolean, message: string): string {

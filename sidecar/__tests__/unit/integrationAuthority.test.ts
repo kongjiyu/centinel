@@ -6,12 +6,16 @@ import { completeIntegrationOAuth, deleteIntegration, getIntegrationCredentials,
 vi.mock('../../src/supabase.js', () => ({ requireSupabaseClient: vi.fn() }));
 vi.mock('../../src/tokenVault.js', () => ({ encryptSecret: vi.fn((value: string) => `encrypted:${value}`), decryptSecret: vi.fn() }));
 vi.mock('../../src/integrations/oauthConfig.js', () => ({
-  SUPPORTED_PROVIDERS: ['github', 'google_drive', 'slack'],
+  SUPPORTED_PROVIDERS: ['github'],
   assertProviderConfigured: vi.fn(),
   buildAuthorizeUrl: vi.fn(() => 'https://example.test/authorize'),
   exchangeCode: vi.fn(async () => ({ accessToken: 'github-token', refreshToken: null, expiresAt: null, scopes: 'repo read:user' })),
   fetchIdentity: vi.fn(async () => ({ accountId: 'github-user-id', accountLabel: '@github-user' })),
   redirectUri: vi.fn(),
+  githubAuthMode: vi.fn(() => 'web'),
+  githubDeviceClientId: vi.fn(),
+  pollGitHubDeviceToken: vi.fn(),
+  requestGitHubDeviceCode: vi.fn(),
 }));
 
 describe('integration credential authority', () => {
@@ -71,7 +75,7 @@ describe('integration credential authority', () => {
     };
     vi.mocked(requireSupabaseClient).mockReturnValue({ from: vi.fn(() => query) } as unknown as SupabaseClient);
 
-    const { state } = startIntegrationOAuth('github', 'owner-1', 'bearer-1');
+    const { state } = await startIntegrationOAuth('github', 'owner-1', 'bearer-1');
     const result = await completeIntegrationOAuth('github', 'oauth-code', state);
 
     expect(result.integration).toMatchObject({ id: 'integration-1', accountLabel: '@github-user', status: 'connected' });

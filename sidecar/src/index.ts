@@ -125,7 +125,9 @@ import { REVIEW_HARNESS } from './review/harness.js';
 import { handlePhase2ReviewRoute, isPhase2ReviewRoutePath } from './review/phase2Routes.js';
 import { SupabaseCentinelStore } from './store/index.js';
 import {
+  adoptIntegrationBearer,
   completeIntegrationOAuth,
+  deviceAuthorizationStatus,
   getIntegration,
   listIntegrations,
   normalizeProvider,
@@ -331,6 +333,11 @@ function matchIntegration(url: string): { provider: string } | null {
 function matchIntegrationConnect(url: string): { provider: string } | null {
   const m = url.match(/^\/integrations\/([^/]+)\/connect$/);
   return m ? { provider: m[1] } : null;
+}
+
+function matchGitHubDeviceStatus(url: string): { state: string } | null {
+  const m = url.match(/^\/integrations\/github\/device\/([a-f0-9]{48})$/);
+  return m ? { state: m[1] } : null;
 }
 
 function matchIntegrationCallback(url: string): { provider: string } | null {
@@ -1182,6 +1189,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
     }
 
     if (req.method === 'GET' && url === '/github/status') {
+      adoptIntegrationBearer(ownerId, accessToken);
       try {
         const integration = await getIntegration('github', ownerId, accessToken);
         if (integration?.status === 'connected') {
@@ -1197,6 +1205,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
     // External integrations. Tokens stay encrypted in the sidecar database;
     // these routes return metadata or an OAuth URL only.
     if (req.method === 'GET' && url === '/integrations') {
+      adoptIntegrationBearer(ownerId, accessToken);
       try {
         return json(res, 200, await listIntegrations(ownerId, accessToken));
       } catch (cause) {
@@ -1209,10 +1218,16 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
       const provider = normalizeProvider(integrationConnectMatch.provider);
       if (!provider) return json(res, 404, { error: 'Unsupported integration provider' });
       try {
-        return json(res, 200, startIntegrationOAuth(provider, ownerId, accessToken));
+        return json(res, 200, await startIntegrationOAuth(provider, ownerId, accessToken));
       } catch (cause) {
         return json(res, 503, { error: String(cause) });
       }
+    }
+    const deviceStatusMatch = matchGitHubDeviceStatus(url);
+    if (deviceStatusMatch && req.method === 'GET') {
+      adoptIntegrationBearer(ownerId, accessToken);
+      const status = deviceAuthorizationStatus(deviceStatusMatch.state, ownerId);
+      return status ? json(res, 200, status) : json(res, 404, { error: 'This GitHub connection request is not known. Start the connection again.' });
     }
     const integrationCallbackMatch = matchIntegrationCallback(url);
     if (integrationCallbackMatch && req.method === 'GET') {

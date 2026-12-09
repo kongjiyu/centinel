@@ -48,7 +48,7 @@ describe('automatic GitHub source checks', () => {
   it('skips local and other providers, recent checks, disconnected and active imports', async () => {
     const api = { listConnectedSources: vi.fn(async () => [
       source({ provider: 'local' as ConnectedSource['provider'], kind: 'local_directory' as ConnectedSource['kind'] }),
-      source({ provider: 'google_drive' }), source({ status: 'disconnected' }), source({ status: 'inaccessible' }),
+      source({ provider: 'slack' as ConnectedSource['provider'] }), source({ status: 'disconnected' }), source({ status: 'inaccessible' }),
       source({ syncStatus: 'syncing' }), source({ lastSyncedAt: new Date(now - 1).toISOString() }),
       source({ latestSyncRun: { status: 'partial' } as ConnectedSource['latestSyncRun'] }),
       source({ latestSyncRun: { status: 'queued' } as ConnectedSource['latestSyncRun'] }),

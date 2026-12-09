@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Cloud, ExternalLink, FileText, Folder, GitBranch, MessageSquare, Plus, Search } from 'lucide-react';
+import { Cloud, ExternalLink, FileText, Folder, GitBranch, Plus, Search } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/tauri';
 import { api } from '../../api/client';
 import { Icon } from '../../components/Icon';
@@ -58,31 +58,6 @@ export function githubDestination(value: string | null | undefined) {
         && /^\/[a-z\d][a-z\d-]*\/[a-z\d_.-]+\/?$/i.test(url.pathname)) return url.href;
   } catch { /* Unavailable saved destination. */ }
   return undefined;
-}
-
-function providerDestination(value: string | null | undefined, provider: 'google_drive' | 'slack') {
-  if (!value) return undefined;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:' || url.port || url.username || url.password) return undefined;
-    if (provider === 'google_drive' && ['drive.google.com', 'docs.google.com'].includes(url.hostname)
-      && /^\/(?:file\/d\/|drive\/(?:u\/\d+\/)?folders\/|(?:document|spreadsheets|presentation|forms|drawings)\/d\/)/.test(url.pathname)) return url.href;
-    if (provider === 'google_drive' && url.hostname === 'drive.google.com' && url.pathname === '/open' && /^[\w-]+$/.test(url.searchParams.get('id') ?? '')) {
-      const id = url.searchParams.get('id');
-      return `https://drive.google.com/open?id=${id}`;
-    }
-    if (provider === 'slack' && /^[a-z\d-]+\.slack\.com$/i.test(url.hostname) && /^\/(?:archives\/|client\/)/.test(url.pathname)) return url.href;
-  } catch { /* Unavailable saved destination. */ }
-  return undefined;
-}
-
-function connectedDestination(source: ConnectedSource) {
-  if (source.kind === 'google_drive') {
-    return providerDestination(source.remoteUrl, 'google_drive') ?? (/^[\w-]+$/.test(source.remoteId)
-      ? source.selectedScope.resourceKind === 'folder' ? `https://drive.google.com/drive/folders/${source.remoteId}`
-        : `https://drive.google.com/open?id=${source.remoteId}` : undefined);
-  }
-  return providerDestination(source.remoteUrl, 'slack');
 }
 
 function repositoryGroups(library: CheckLibrary) {
@@ -167,25 +142,14 @@ function RepositorySource({ repo }: { repo: { name: string; folder?: string; url
 
 export function CheckLibraryGroups({ library, onOpenArtifact }: { library: CheckLibrary; onOpenArtifact: (artifact: Artifact) => void }) {
   const repos = repositoryGroups(library);
-  const connected = (library.connected ?? []).filter(source => source.kind !== 'github_repository');
-  const connectedIds = new Set(connected.map(source => source.id));
-  const files = (library.items ?? []).filter(item => item.source !== 'repository' && (!item.sourceId || !connectedIds.has(item.sourceId)));
+  const files = (library.items ?? []).filter(item => item.source !== 'repository');
   return <>
     {[...repos].map(([key, repo]) => <RepositorySource key={key} repo={repo} />)}
-    {connected.map(source => {
-      const url = connectedDestination(source);
-      const copy = !url && source.selectedScope.resourceKind === 'file' ? library.items?.find(item => item.sourceId === source.id) : undefined;
-      return <LibrarySourceRow key={source.id} name={source.name} icon={source.kind === 'google_drive' ? Cloud : MessageSquare} url={url}
-        onOpen={!url && copy ? () => onOpenArtifact(copy) : undefined} />;
-    })}
-    {files.map(item => {
-      const url = item.source === 'drive' ? providerDestination(item.originalPath, 'google_drive') : undefined;
-      return <LibrarySourceRow key={item.id} name={documentName(item)} icon={item.source === 'drive' ? Cloud : FileText} url={url}
-        onOpen={url ? undefined : () => onOpenArtifact(item)} />;
-    })}
+    {files.map(item => <LibrarySourceRow key={item.id} name={documentName(item)} icon={item.source === 'drive' ? Cloud : FileText}
+      onOpen={() => onOpenArtifact(item)} />)}
     {library.error || library.connectedError ? <p role="status">Some sources could not be loaded.</p>
       : !library.items ? <p role="status">Loading project sources…</p>
-        : !repos.size && !connected.length && !files.length ? <p>No sources in this project yet.</p> : null}
+        : !repos.size && !files.length ? <p>No sources in this project yet.</p> : null}
   </>;
 }
 

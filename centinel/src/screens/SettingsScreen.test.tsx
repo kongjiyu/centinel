@@ -90,13 +90,11 @@ describe('SettingsScreen information architecture and capability boundary', () =
     expect(screen.getByRole('button', { name: 'API provider' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByText('Text AI')).not.toBeInTheDocument();
     expect(screen.queryByText('Vision AI')).not.toBeInTheDocument();
-    expect(screen.getByText('Google Drive')).toBeInTheDocument();
     expect(screen.getByText('GitHub')).toBeInTheDocument();
-    expect(screen.getByText('Slack')).toBeInTheDocument();
-    expect(screen.getByText('Import and review shared documents and requirements.')).toBeInTheDocument();
+    expect(screen.queryByText('Google Drive')).not.toBeInTheDocument();
+    expect(screen.queryByText('Slack')).not.toBeInTheDocument();
     expect(screen.getByText('Connect repositories and pull request context to reviews.')).toBeInTheDocument();
-    expect(screen.getByText('Share review updates and collaborate with your team.')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^Connect / })).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: /^Connect / })).toHaveLength(1);
     expect(screen.getByText('Current version')).toBeInTheDocument();
     expect(screen.getByText('Latest version')).toBeInTheDocument();
     // The current version comes from the app; the latest one is shown only after a check.
@@ -185,51 +183,53 @@ describe('SettingsScreen information architecture and capability boundary', () =
     });
     render(<SettingsScreen settings={settings} onRefresh={vi.fn().mockResolvedValue(undefined)} />);
 
-    await user.click(screen.getByRole('button', { name: 'Connect Google Drive' }));
-    expect(screen.getByRole('dialog', { name: 'Connect Google Drive' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Connect GitHub' }));
+    expect(screen.getByRole('dialog', { name: 'Connect GitHub' })).toBeInTheDocument();
     expect(screen.getByText(/finish authorization in your browser/i)).toBeInTheDocument();
   });
 
   it('closes the connection dialog after OAuth completes and the account becomes connected', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.startIntegration).mockResolvedValue({ authorizeUrl: 'https://slack.com/oauth/authorize', state: 'opaque' });
+    vi.mocked(api.startIntegration).mockResolvedValue({ authorizeUrl: 'https://github.com/login/oauth/authorize', state: 'opaque' });
     render(<SettingsScreen settings={settings} onRefresh={vi.fn().mockResolvedValue(undefined)} />);
 
-    await user.click(screen.getByRole('button', { name: 'Connect Slack' }));
-    await user.click(within(screen.getByRole('dialog', { name: 'Connect Slack' })).getByRole('button', { name: 'Connect Slack' }));
-    await waitFor(() => expect(tauriShell.open).toHaveBeenCalledWith('https://slack.com/oauth/authorize'));
+    await user.click(screen.getByRole('button', { name: 'Connect GitHub' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Connect GitHub' })).getByRole('button', { name: 'Connect GitHub' }));
+    await waitFor(() => expect(tauriShell.open).toHaveBeenCalledWith('https://github.com/login/oauth/authorize'));
 
+    vi.mocked(api.githubStatus).mockResolvedValue({ connected: true, login: 'octocat', message: 'Connected to GitHub as octocat.' });
     vi.mocked(api.listIntegrations).mockResolvedValue([{
-      id: 'slack-1', provider: 'slack', accountLabel: 'Acme workspace', accountId: 'T123',
-      scopes: 'channels:history channels:read groups:history groups:read users:read files:read', expiresAt: null,
+      id: 'github-1', provider: 'github', accountLabel: '@octocat', accountId: '1',
+      scopes: 'repo read:user', expiresAt: null,
       status: 'connected', createdAt: '2026-09-26T10:00:00.000Z', updatedAt: '2026-09-26T10:00:00.000Z',
     }]);
     window.dispatchEvent(new Event('focus'));
 
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Connect Slack' })).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Manage Slack connection' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Connect GitHub' })).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Manage GitHub connection' })).toBeInTheDocument();
   });
 
   it('keeps a reconnect dialog open until the existing connection is actually refreshed', async () => {
     const user = userEvent.setup();
     const existing = {
-      id: 'slack-1', provider: 'slack' as const, accountLabel: 'Acme workspace', accountId: 'T123',
-      scopes: 'channels:history channels:read groups:history groups:read users:read files:read', expiresAt: null,
+      id: 'github-1', provider: 'github' as const, accountLabel: '@octocat', accountId: '1',
+      scopes: 'repo read:user', expiresAt: null,
       status: 'connected' as const, createdAt: '2026-09-25T10:00:00.000Z', updatedAt: '2026-09-25T10:00:00.000Z',
     };
+    vi.mocked(api.githubStatus).mockResolvedValue({ connected: true, login: 'octocat', message: 'Connected to GitHub as octocat.' });
     vi.mocked(api.listIntegrations).mockResolvedValue([existing]);
-    vi.mocked(api.startIntegration).mockResolvedValue({ authorizeUrl: 'https://slack.com/oauth/authorize', state: 'opaque' });
+    vi.mocked(api.startIntegration).mockResolvedValue({ authorizeUrl: 'https://github.com/login/oauth/authorize', state: 'opaque' });
     render(<SettingsScreen settings={settings} onRefresh={vi.fn().mockResolvedValue(undefined)} />);
 
-    await user.click(await screen.findByRole('button', { name: 'Manage Slack connection' }));
-    await user.click(within(screen.getByRole('dialog', { name: 'Manage Slack' })).getByRole('button', { name: 'Reconnect' }));
+    await user.click(await screen.findByRole('button', { name: 'Manage GitHub connection' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Manage GitHub' })).getByRole('button', { name: 'Reconnect' }));
     await waitFor(() => expect(tauriShell.open).toHaveBeenCalled());
     window.dispatchEvent(new Event('focus'));
-    expect(screen.getByRole('dialog', { name: 'Manage Slack' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Manage GitHub' })).toBeInTheDocument();
 
     vi.mocked(api.listIntegrations).mockResolvedValue([{ ...existing, updatedAt: '2026-09-26T10:00:00.000Z' }]);
     window.dispatchEvent(new Event('focus'));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Manage Slack' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Manage GitHub' })).not.toBeInTheDocument());
   });
 
   it('configures and tests the saved embedding provider inside Model Provider', async () => {
@@ -289,11 +289,11 @@ describe('SettingsScreen information architecture and capability boundary', () =
     const user = userEvent.setup();
     vi.mocked(api.githubStatus).mockResolvedValue({ connected: true, login: 'Cstan0824', message: 'Connected to GitHub as Cstan0824.' });
     vi.mocked(api.listIntegrations).mockResolvedValue([{
-      id: 'google-drive-1',
-      provider: 'google_drive',
-      accountLabel: 'Tancs Drive',
-      accountId: 'tancs8803@gmail.com',
-      scopes: 'drive.readonly',
+      id: 'github-1',
+      provider: 'github',
+      accountLabel: '@Cstan0824',
+      accountId: '42',
+      scopes: 'repo read:user',
       expiresAt: null,
       status: 'connected',
       createdAt: '2026-09-15T10:00:00.000Z',
@@ -302,13 +302,12 @@ describe('SettingsScreen information architecture and capability boundary', () =
 
     render(<SettingsScreen settings={settings} onRefresh={vi.fn().mockResolvedValue(undefined)} />);
 
-    expect(await screen.findAllByText('Connected')).toHaveLength(2);
-    expect(screen.getAllByText('Disconnected')).toHaveLength(1);
+    expect(await screen.findAllByText('Connected')).toHaveLength(1);
+    expect(screen.queryByText('Disconnected')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Manage GitHub connection' }));
 
     const dialog = screen.getByRole('dialog', { name: 'Manage GitHub' });
     expect(within(dialog).getByText('@Cstan0824')).toBeInTheDocument();
-    expect(within(dialog).queryByText('tancs8803@gmail.com')).not.toBeInTheDocument();
     expect(within(dialog).getByText(/Read repository files/)).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
     expect(within(dialog).getByText('Connected')).toBeInTheDocument();
@@ -317,14 +316,13 @@ describe('SettingsScreen information architecture and capability boundary', () =
   it('keeps the last confirmed integrations visible and marks status unavailable after a time-validation failure', async () => {
     vi.mocked(api.githubStatus).mockResolvedValue({ connected: true, login: 'Cstan0824', message: 'Connected to GitHub as Cstan0824.' });
     vi.mocked(api.listIntegrations).mockResolvedValue([{
-      id: 'drive-1', provider: 'google_drive', accountLabel: 'Tancs Drive', accountId: 'drive@example.test',
-      scopes: 'drive.readonly', expiresAt: null, status: 'connected',
+      id: 'github-1', provider: 'github', accountLabel: '@Cstan0824', accountId: '42',
+      scopes: 'repo read:user', expiresAt: null, status: 'connected',
       createdAt: '2026-09-15T10:00:00.000Z', updatedAt: '2026-09-15T10:00:00.000Z',
     }]);
     render(<SettingsScreen settings={settings} onRefresh={vi.fn().mockResolvedValue(undefined)} />);
 
     expect(await screen.findByRole('button', { name: 'Manage GitHub connection' })).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Manage Google Drive connection' })).toBeInTheDocument();
 
     vi.mocked(api.githubStatus).mockRejectedValue(new ApiError(
       'Supabase rejected the session timestamp. Check the device date and time, then retry.',
@@ -334,27 +332,9 @@ describe('SettingsScreen information architecture and capability boundary', () =
     act(() => window.dispatchEvent(new Event('focus')));
 
     expect(await screen.findByText(/Verify that the device date and time are correct/)).toBeInTheDocument();
-    expect(screen.getAllByText('Status unavailable')).toHaveLength(3);
+    expect(screen.getAllByText('Status unavailable')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Manage GitHub connection' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Manage Google Drive connection' })).toBeInTheDocument();
     expect(screen.queryByText('Disconnected')).not.toBeInTheDocument();
-  });
-
-  it('guides an existing Slack connection through reauthorization when scopes are incomplete', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.listIntegrations).mockResolvedValue([{
-      id: 'slack-1', provider: 'slack', accountLabel: 'Acme workspace', accountId: 'T123',
-      scopes: 'channels:read channels:history', expiresAt: null, status: 'connected',
-      createdAt: '2026-09-15T10:00:00.000Z', updatedAt: '2026-09-15T10:00:00.000Z',
-    }]);
-
-    render(<SettingsScreen settings={settings} onRefresh={vi.fn().mockResolvedValue(undefined)} />);
-
-    expect(await screen.findByText('Reconnect required')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Manage Slack connection' }));
-    const dialog = screen.getByRole('dialog', { name: 'Manage Slack' });
-    expect(within(dialog).getByRole('alert')).toHaveTextContent('groups:history');
-    expect(within(dialog).getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
   });
 
   it('reports a truthful release-check error without exposing an installer action', async () => {

@@ -9,23 +9,15 @@ const MAX_PROJECTS_PER_PASS = 10;
 const MAX_SOURCES_PER_PASS = 10;
 const MAX_PAGES: Record<IntegrationProvider, number> = {
   github: 1,
-  google_drive: 5,
-  slack: 5,
 };
 
 export type ConnectedSourceReconciliationApi = {
   projects(): Promise<Array<{ id: string }>>;
   listConnectedSources(projectId: string): Promise<ConnectedSource[]>;
   syncConnectedSource(projectId: string, sourceId: string, options: { maxPages: number; idempotencyKey: string }): Promise<unknown>;
-  getConnectedSourceSyncHistory?(projectId: string, sourceId: string): Promise<Array<{ id: string; status: string }>>;
-  resumeConnectedSourceSync?(projectId: string, sourceId: string, runId: string, options: { maxPages: number }): Promise<unknown>;
 };
 
 type ReconciliationResult = { nextProjectIndex: number; attempted: boolean };
-
-function hasProviderCursor(source: ConnectedSource): boolean {
-  return typeof source.syncCursor?.pageToken === 'string' && source.syncCursor.pageToken.length > 0;
-}
 
 function lastAttemptAt(projectId: string, source: ConnectedSource, attempts: Map<string, number>): number {
   const saved = Date.parse(source.lastSyncedAt ?? '');
@@ -34,14 +26,12 @@ function lastAttemptAt(projectId: string, source: ConnectedSource, attempts: Map
 }
 
 function eligible(source: ConnectedSource, projectId: string, now: number, attempts: Map<string, number>): boolean {
-  if (!['github', 'google_drive', 'slack'].includes(source.provider)
+  if (source.provider !== 'github'
     || source.status !== 'active' || source.syncStatus === 'syncing') return false;
   const run = source.latestSyncRun;
   if (run && (run.status === 'queued' || run.status === 'running')) return false;
-  // A clean partial run is already handed to the durable source worker. Slack
-  // keeps its historical explicit continuation path for a saved page cursor.
-  if (run?.status === 'partial' && !run.errorCode && !run.retryable
-    && !(source.provider === 'slack' && hasProviderCursor(source))) return false;
+  // A clean partial run is already handed to the durable source worker.
+  if (run?.status === 'partial' && !run.errorCode && !run.retryable) return false;
   if (run?.nextAttemptAt && Date.parse(run.nextAttemptAt) > now) return false;
   return now - lastAttemptAt(projectId, source, attempts) >= CONNECTED_SOURCE_RECONCILIATION_INTERVAL_MS;
 }
@@ -89,21 +79,11 @@ export async function reconcileOneDueConnectedSource(
     attempts.set(`${projectId}:${source.id}`, now);
     attempted = true;
     const maxPages = MAX_PAGES[source.provider];
-    const run = source.latestSyncRun;
-    const slackPartial = source.provider === 'slack' && hasProviderCursor(source) && run?.status === 'partial';
     try {
-      const latestRuns = slackPartial && run && api.getConnectedSourceSyncHistory
-        ? await api.getConnectedSourceSyncHistory(projectId, source.id)
-        : [];
-      if (!isActive()) break;
-      if (slackPartial && run && latestRuns[0]?.id === run.id && api.resumeConnectedSourceSync) {
-        await api.resumeConnectedSourceSync(projectId, source.id, run.id, { maxPages });
-      } else {
-        await api.syncConnectedSource(projectId, source.id, {
-          maxPages,
-          idempotencyKey: `source-periodic:${source.provider}:${source.id}:${Math.floor(now / CONNECTED_SOURCE_RECONCILIATION_INTERVAL_MS)}`,
-        });
-      }
+      await api.syncConnectedSource(projectId, source.id, {
+        maxPages,
+        idempotencyKey: `source-periodic:${source.provider}:${source.id}:${Math.floor(now / CONNECTED_SOURCE_RECONCILIATION_INTERVAL_MS)}`,
+      });
     } catch {
       // The authenticated importer records retry timing and safe source errors.
     }

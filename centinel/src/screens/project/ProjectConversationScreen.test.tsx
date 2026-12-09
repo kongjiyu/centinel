@@ -61,18 +61,6 @@ describe('project conversation', () => {
     vi.mocked(api.startAutoTest).mockResolvedValue(session({ stage: 'reading', tests: [], reply: null }));
   });
 
-  it('offers Connections when a saved Google Drive source cannot sync', async () => {
-    vi.mocked(api.getConnectedSourceStatus).mockResolvedValueOnce({
-      connected: false, status: 'disconnected', sources: [{ status: 'active' }],
-    } as never);
-    const navigate = renderScreen();
-    const attention = await screen.findByRole('dialog', { name: 'Google Drive needs attention' });
-    expect(api.getConnectedSourceStatus).toHaveBeenCalledWith('google_drive', project.id);
-    await userEvent.click(within(attention).getByRole('button', { name: 'Open connections' }));
-    expect(navigate).toHaveBeenCalledWith({ name: 'settings', section: 'connections' });
-    expect(screen.queryByRole('dialog', { name: 'Google Drive needs attention' })).not.toBeInTheDocument();
-  });
-
   it.each(['toolbar', 'message'])('routes the %s through the combined Check entry point', async (entry) => {
     renderScreen();
     if (entry === 'toolbar') {
@@ -148,21 +136,12 @@ describe('project conversation', () => {
     expect(api.sendConversationRequest).not.toHaveBeenCalled();
   });
 
-  it('skips the Google Drive alert if the project has no retained Drive sources', async () => {
-    vi.mocked(api.getConnectedSourceStatus).mockResolvedValueOnce({
-      connected: false, status: 'disconnected', sources: [{ status: 'removed' }],
-    } as never);
-    renderScreen();
-    await waitFor(() => expect(api.getConnectedSourceStatus).toHaveBeenCalled());
-    expect(screen.queryByRole('dialog', { name: 'Google Drive needs attention' })).not.toBeInTheDocument();
-  });
-
   it('opens a saved Check card in the project side panel without navigating away', async () => {
     const user = userEvent.setup();
     vi.mocked(api.autoTests).mockResolvedValue([session()]);
     const navigate = renderScreen();
     const card = within(await screen.findByRole('region', { name: 'Check Two mugs total $24.00' }));
-    expect(card.getByText('Proven in the browser')).toBeInTheDocument();
+    expect(await card.findByText('Proven in the browser')).toBeInTheDocument();
     await user.click(card.getByRole('button', { name: 'View' }));
     expect(screen.getByRole('complementary', { name: 'What Centinel knows' })).toHaveClass('is-open');
     expect(within(screen.getByRole('complementary', { name: 'What Centinel knows' }))

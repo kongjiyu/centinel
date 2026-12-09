@@ -11,7 +11,7 @@ export type ConnectedSource = {
   projectId: string;
   integrationId: string;
   provider: IntegrationProvider;
-  kind: 'github_repository' | 'google_drive' | 'slack_channel';
+  kind: 'github_repository';
   remoteId: string;
   remoteUrl: string | null;
   name: string;

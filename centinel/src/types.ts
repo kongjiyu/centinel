@@ -65,7 +65,7 @@ export type CollaboratorInviteResult = {
   status: 'invited' | 'already_collaborator';
 };
 
-export type IntegrationProvider = 'github' | 'google_drive' | 'slack';
+export type IntegrationProvider = 'github';
 
 export type ConnectedSourceStatus = 'active' | 'removed' | 'inaccessible' | 'disconnected';
 export type ConnectedSourceSyncStatus = 'idle' | 'syncing' | 'ready' | 'error';
@@ -75,7 +75,7 @@ export type ConnectedSource = {
   projectId: string;
   integrationId: string;
   provider: IntegrationProvider;
-  kind: 'github_repository' | 'google_drive' | 'slack_channel';
+  kind: 'github_repository';
   remoteId: string;
   remoteUrl: string | null;
   name: string;

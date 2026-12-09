@@ -60,14 +60,13 @@ function required<T>(value: T | null | undefined, label: string): T {
 
 function providerFor(kind: string): IntegrationProvider | null {
   if (kind === 'github_repository') return 'github';
-  if (kind === 'google_drive') return 'google_drive';
-  if (kind === 'slack_channel') return 'slack';
   return null;
 }
 
 function mapSource(row: Row): ConnectedSource | null {
   const provider = optionalText(row, 'provider') ?? providerFor(text(row, 'kind'));
-  if (provider !== 'github' && provider !== 'google_drive' && provider !== 'slack') return null;
+  // Google Drive and Slack sources were removed (9 December 2026); their stored rows are ignored.
+  if (provider !== 'github') return null;
   return {
     id: text(row, 'id'), projectId: text(row, 'project_id'), integrationId: optionalText(row, 'integration_id') ?? '',
     provider, kind: text(row, 'kind') as ConnectedSource['kind'], remoteId: text(row, 'remote_id'), remoteUrl: optionalText(row, 'remote_url'),
@@ -390,9 +389,7 @@ export class SupabaseConnectedSourceRepository implements ConnectedSourceReposit
     // Project artifacts are keyed by path, while two connected sources may
     // contain the same remote path. Namespace durable paths by source identity
     // and keep the unmodified provider path in metadata/source_items.
-    const artifactIdentity = input.provider === 'google_drive' && input.remoteId
-      ? `drive/${input.remoteId}`
-      : input.path;
+    const artifactIdentity = input.path;
     const path = safeArtifactPath(`connected/${input.sourceId}/${artifactIdentity}`);
     const contentHash = digest(input.content);
     let { data: artifactData, error: artifactLookupError } = await this.client.from('artifacts').select('*').eq('project_id', input.projectId).eq('path', path).maybeSingle();

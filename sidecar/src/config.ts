@@ -31,13 +31,9 @@ export function getOAuthCallbackBaseUrl(): string {
 
 export function getRuntimeConfigStatus(): RuntimeConfigStatus {
   const supabaseVariables = ['SUPABASE_URL', 'SUPABASE_ANON_KEY'];
-  const oauthGroups = [
-    ['GITHUB_REPO_CLIENT_ID', 'GITHUB_REPO_CLIENT_SECRET'],
-    ['GOOGLE_DRIVE_CLIENT_ID', 'GOOGLE_DRIVE_CLIENT_SECRET'],
-    ['SLACK_CLIENT_ID', 'SLACK_CLIENT_SECRET'],
-  ];
   const missingSupabaseVariables = supabaseVariables.filter(name => !present(name) && !present(name === 'SUPABASE_URL' ? 'VITE_SUPABASE_URL' : 'VITE_SUPABASE_ANON_KEY'));
-  const missingOAuthVariables = oauthGroups.flatMap(group => group.filter(name => !present(name)));
+  // GitHub repository access needs no OAuth variables: installed apps use the device flow.
+  const missingOAuthVariables: string[] = [];
   return {
     supabaseConfigured: missingSupabaseVariables.length === 0,
     missingSupabaseVariables,

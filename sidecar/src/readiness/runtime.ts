@@ -99,7 +99,7 @@ export async function inspectReadinessSources(auth: AuthenticatedRequest, projec
       || run && ['failure', 'cancelled'].includes(run.status) || run?.status === 'partial' && (run.errorCode || run.retryable)
       || items.some(item => item.status === 'inaccessible' || item.status === 'unsupported')) {
       unavailable.push({ artifact: { id: `source:${source.id}`, projectId, type: 'other',
-        source: source.provider === 'github' ? 'repository' : source.provider === 'google_drive' ? 'drive' : 'documents',
+        source: source.provider === 'github' ? 'repository' : 'documents',
         fileName: source.name, filePath: `source:${source.id}`, originalPath: null, contentHash: '', createdAt: source.createdAt },
         content: null, unavailableReason: sourceSyncIssue(run?.errorCode, run?.status === 'partial'), error: 'This connected source has an incomplete import or unavailable content. Complete the sync or restore access before relying on complete coverage.' });
     }

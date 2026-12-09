@@ -5,7 +5,4 @@ export * from './evidenceState.js';
 export * from './supabaseRepository.js';
 export * from './oauthConfig.js';
 export * from './providers/github.js';
-export * from './providers/googleDrive.js';
-export * from './providers/slack.js';
-export * from './slackMarkdown.js';
 export * from './routes.js';

@@ -21,19 +21,15 @@ function apiWith(sources: ConnectedSource[]) {
   return {
     listConnectedSources: vi.fn(async (_projectId: string) => sources),
     syncConnectedSource: vi.fn(async (_projectId: string, _sourceId: string, _options: { maxPages: number; idempotencyKey: string }) => undefined),
-    getConnectedSourceSyncHistory: vi.fn(async (_projectId: string, _sourceId: string) => [] as Array<{ id: string; status: string }>),
-    resumeConnectedSourceSync: vi.fn(async (_projectId: string, _sourceId: string, _runId: string, _options: { maxPages: number }) => undefined),
   };
 }
 
 describe('authenticated connected-source reconciliation', () => {
   afterEach(() => vi.useRealTimers());
 
-  it('checks every supported connected provider incrementally with bounded page budgets', async () => {
+  it('checks GitHub sources incrementally with bounded page budgets', async () => {
     for (const [provider, kind, maxPages] of [
       ['github', 'github_repository', 1],
-      ['google_drive', 'google_drive', 5],
-      ['slack', 'slack_channel', 5],
     ] as const) {
       const api = apiWith([source({ id: `${provider}-1`, provider, kind })]);
       await expect(reconcileOneDueConnectedSource(['project-1'], 0, api, now, new Map())).resolves.toEqual({ nextProjectIndex: 0, attempted: true });
@@ -60,28 +56,16 @@ describe('authenticated connected-source reconciliation', () => {
     expect(api.syncConnectedSource.mock.calls[0][1]).toBe('oldest');
   });
 
-  it('resumes a cursor-backed Slack partial run without starting a forced/full sync', async () => {
-    const api = apiWith([source({
-      id: 'slack-1', provider: 'slack', kind: 'slack_channel',
-      syncCursor: { pageToken: 'next-page' },
-      latestSyncRun: { id: 'partial-1', status: 'partial' } as ConnectedSource['latestSyncRun'],
-    })]);
-    api.getConnectedSourceSyncHistory.mockResolvedValue([{ id: 'partial-1', status: 'partial' }]);
-    await reconcileOneDueConnectedSource(['project-1'], 0, api, now, new Map());
-    expect(api.resumeConnectedSourceSync).toHaveBeenCalledWith('project-1', 'slack-1', 'partial-1', { maxPages: 5 });
-    expect(api.syncConnectedSource).not.toHaveBeenCalled();
-  });
-
   it('does not starve later projects after an inaccessible project', async () => {
     const api = {
-      ...apiWith([source({ projectId: 'project-2', provider: 'google_drive', kind: 'google_drive' })]),
+      ...apiWith([source({ projectId: 'project-2' })]),
       listConnectedSources: vi.fn(async (projectId: string) => {
         if (projectId === 'project-1') throw new Error('inaccessible');
-        return [source({ projectId: 'project-2', provider: 'google_drive', kind: 'google_drive' })];
+        return [source({ projectId: 'project-2' })];
       }),
     };
     await expect(reconcileOneDueConnectedSource(['project-1', 'project-2'], 0, api, now, new Map())).resolves.toEqual({ nextProjectIndex: 0, attempted: true });
-    expect(api.syncConnectedSource).toHaveBeenCalledWith('project-2', 'github-1', expect.objectContaining({ maxPages: 5 }));
+    expect(api.syncConnectedSource).toHaveBeenCalledWith('project-2', 'github-1', expect.objectContaining({ maxPages: 1 }));
   });
 
   it('does not start a sync after the signed-in workspace becomes inactive during the source read', async () => {

@@ -9,12 +9,10 @@ import remarkGfm from 'remark-gfm';
 import {
   ArrowLeft,
   ChevronRight,
-  Cloud,
   ExternalLink,
   File,
   Folder,
   GitBranch,
-  MessageSquare,
   Plus,
   RotateCw,
   Search,
@@ -67,14 +65,10 @@ const CATEGORY_LABELS: Record<Artifact['type'], string> = {
 
 const CONNECTOR_LABELS: Record<IntegrationProvider, string> = {
   github: 'GitHub',
-  google_drive: 'Google Drive',
-  slack: 'Slack',
 };
 
 const CONNECTOR_KINDS: Record<IntegrationProvider, ConnectedSource['kind']> = {
   github: 'github_repository',
-  google_drive: 'google_drive',
-  slack: 'slack_channel',
 };
 
 type RepoGroup = {
@@ -853,12 +847,6 @@ export function ArtifactsPanel({ projectId, onOpenSettings, initialView = 'sourc
       await browseConnector('github', { remoteId: entry.id });
       return;
     }
-    if (connectorProvider === 'google_drive' && entry.kind === 'folder') {
-      setConnectorParent(entry);
-      setConnectorSelection(entry);
-      await browseConnector('google_drive', { remoteId: entry.id });
-      return;
-    }
     setConnectorSelection(entry);
   };
 
@@ -869,11 +857,7 @@ export function ArtifactsPanel({ projectId, onOpenSettings, initialView = 'sourc
     setConnectorLoading(true);
     setConnectorError(null);
     try {
-      const selectedScope = connectorProvider === 'github'
-        ? { branch: connectorSelection.id }
-        : connectorProvider === 'google_drive'
-          ? { resourceKind: connectorSelection.kind === 'folder' ? 'folder' : 'file' }
-          : { channelId: connectorSelection.id };
+      const selectedScope = { branch: connectorSelection.id };
       await api.importConnectedSource(projectId, {
         provider: connectorProvider,
         kind: CONNECTOR_KINDS[connectorProvider],
@@ -1275,8 +1259,6 @@ export function ArtifactsPanel({ projectId, onOpenSettings, initialView = 'sourc
               </div><div className="source-compact-drop">{renderDropzone('source-dropzone', 'Drop source files to upload')}</div></section>
               <section aria-labelledby="source-apps-heading"><h4 id="source-apps-heading">Connected apps</h4><div className="source-import-options source-app-options">
                 <button type="button" className="source-import-option" onClick={() => void openConnector('github')} disabled={uploading || importing || connectorLoading}><GitBranch size={20} aria-hidden="true" /><span><strong>GitHub</strong><small>Repository and branch</small></span></button>
-                <button type="button" className="source-import-option" onClick={() => void openConnector('google_drive')} disabled={uploading || importing || connectorLoading}><Cloud size={20} aria-hidden="true" /><span><strong>Google Drive</strong><small>Files and folders</small></span></button>
-                <button type="button" className="source-import-option" onClick={() => void openConnector('slack')} disabled={uploading || importing || connectorLoading}><MessageSquare size={20} aria-hidden="true" /><span><strong>Slack</strong><small>Channel messages</small></span></button>
               </div><p className="source-section-note">Manage app connections in Settings. If an app is disconnected, selecting it opens Settings.</p>{connectorLoading && <p role="status">Opening connection…</p>}</section>
             </> : <div className="connected-source-browser">
               <div className="connected-source-browser-header">

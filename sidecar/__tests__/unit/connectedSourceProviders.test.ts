@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SourceHttpClient } from '../../src/integrations/http.js';
 import { GitHubConnectedSourceAdapter } from '../../src/integrations/providers/github.js';
-import { GoogleDriveConnectedSourceAdapter } from '../../src/integrations/providers/googleDrive.js';
-import { SlackConnectedSourceAdapter } from '../../src/integrations/providers/slack.js';
 import type { ConnectedSource, IntegrationCredential } from '../../src/integrations/types.js';
 
 const credentials: IntegrationCredential = { accessToken: 'fake-token', refreshToken: null, expiresAt: null, scopes: 'read' };
@@ -188,84 +186,4 @@ describe('connected source provider adapters', () => {
     expect(new URL(http.calls[1]!.url).pathname).toBe('/repos/acme/demo/commits/develop');
   });
 
-  it('exports a selected Google spreadsheet and retains its Drive revision', async () => {
-    const http = new FakeHttp([
-      json({ startPageToken: 'drive-start' }),
-      json({ id: 'file-1', name: 'control-matrix', mimeType: 'application/vnd.google-apps.spreadsheet', modifiedTime: '2026-09-20T10:00:00Z', headRevisionId: 'rev-8', webViewLink: 'https://drive.google.com/file/d/file-1' }),
-      new Response('id,control\n1,approve', { status: 200 }),
-    ]);
-    const adapter = new GoogleDriveConnectedSourceAdapter({ http });
-    const driveSource: ConnectedSource = { ...source, provider: 'google_drive', kind: 'google_drive', remoteId: 'file-1', selectedScope: { resourceKind: 'file' } };
-
-    const snapshot = await adapter.prepareSync(credentials, driveSource);
-    const page = await adapter.listItems(credentials, driveSource, snapshot, snapshot.cursor);
-    expect(page.completeSnapshot).toBe(true);
-    expect(page.items[0]).toMatchObject({ remoteId: 'file-1', name: 'control-matrix.csv', mimeType: 'text/csv', revision: 'rev-8', metadata: { fileId: 'file-1', exportMimeType: 'text/csv', headRevisionId: 'rev-8' } });
-    expect(Buffer.from(page.items[0]!.content).toString('utf8')).toContain('approve');
-    expect(decodeURIComponent(http.calls[2]!.url)).toContain('mimeType=text/csv');
-  });
-
-  it('recursively baselines a folder discovered by the Google Drive changes feed', async () => {
-    const http = new FakeHttp([
-      json({ changes: [{ fileId: 'folder-new', file: { id: 'folder-new', name: 'New controls', mimeType: 'application/vnd.google-apps.folder', parents: ['folder-root'] } }], newStartPageToken: 'drive-next' }),
-      json({ files: [{ id: 'doc-new', name: 'approval.txt', mimeType: 'text/plain', modifiedTime: '2026-09-22T10:00:00Z', parents: ['folder-new'] }] }),
-      new Response('two reviewers required', { status: 200 }),
-    ]);
-    const adapter = new GoogleDriveConnectedSourceAdapter({ http });
-    const driveSource: ConnectedSource = {
-      ...source,
-      provider: 'google_drive', kind: 'google_drive', remoteId: 'folder-root', selectedScope: { resourceKind: 'folder' },
-      syncCursor: { mode: 'changes', pageToken: 'drive-current', folderIds: ['folder-root'] },
-    };
-
-    const changes = await adapter.listItems(credentials, driveSource, { remoteRevision: null, cursor: driveSource.syncCursor }, driveSource.syncCursor);
-    expect(changes.done).toBe(false);
-    expect(changes.nextCursor).toMatchObject({ mode: 'baseline', startPageToken: 'drive-next', activeFolder: 'folder-new', folderIds: ['folder-root', 'folder-new'] });
-
-    const baseline = await adapter.listItems(credentials, driveSource, { remoteRevision: null, cursor: changes.nextCursor }, changes.nextCursor);
-    expect(baseline.items[0]).toMatchObject({ remoteId: 'doc-new', name: 'approval.txt' });
-    expect(Buffer.from(baseline.items[0]!.content).toString('utf8')).toBe('two reviewers required');
-    expect(baseline.nextCursor).toMatchObject({ mode: 'changes', pageToken: 'drive-next', folderIds: ['folder-root', 'folder-new'] });
-  });
-
-  it('browses Slack channels and preserves workspace, message, author, timestamp, and permalink provenance', async () => {
-    const http = new FakeHttp([
-      json({ ok: true, channels: [{ id: 'C123', name: 'release-planning', is_private: true, num_members: 4 }] }),
-      json({ ok: true, team_id: 'T123', team: 'Acme', url: 'https://acme.slack.com/' }),
-      json({ ok: true, messages: [{ user: 'U123', ts: '1789999999.000001', text: 'Ship *safely* <https://example.com|today>' }], has_more: false }),
-    ]);
-    const adapter = new SlackConnectedSourceAdapter({ http });
-    const browse = await adapter.browse(credentials);
-    expect(browse.items[0]).toMatchObject({ id: 'C123', name: '#release-planning', kind: 'channel', metadata: { isPrivate: true } });
-    const slackSource: ConnectedSource = { ...source, provider: 'slack', kind: 'slack_channel', remoteId: 'C123', name: '#release-planning', selectedScope: { workspaceId: 'T123', channelName: 'release-planning' } };
-    const snapshot = await adapter.prepareSync(credentials, slackSource);
-    const page = await adapter.listItems(credentials, slackSource, snapshot, snapshot.cursor);
-    expect(page.items[0]).toMatchObject({ remoteId: 'C123:1789999999.000001', mimeType: 'text/markdown', metadata: { workspaceId: 'T123', channelId: 'C123', authorId: 'U123', messageTs: '1789999999.000001', permalink: 'https://acme.slack.com/archives/C123/p1789999999000001' } });
-    expect(Buffer.from(page.items[0]!.content).toString('utf8')).toContain('**safely**');
-    expect(page.completeSnapshot).toBe(true);
-  });
-
-  it('periodically performs a bounded Slack full reconciliation for edits, deletions, and older replies', async () => {
-    const http = new FakeHttp([
-      json({ ok: true, team_id: 'T123', team: 'Acme', url: 'https://acme.slack.com/' }),
-      json({ ok: true, messages: [{ user: 'U123', ts: '1700000000.000001', text: 'Edited policy text' }], has_more: false }),
-    ]);
-    const now = Date.parse('2026-09-22T12:00:00.000Z');
-    const adapter = new SlackConnectedSourceAdapter({ http, now: () => now, fullReconciliationIntervalMs: 60_000 });
-    const slackSource: ConnectedSource = {
-      ...source, provider: 'slack', kind: 'slack_channel', remoteId: 'C123', name: '#release-planning',
-      selectedScope: { workspaceId: 'T123', channelName: 'release-planning' },
-      syncCursor: { mode: 'incremental', newestTs: '1800000000.000001', lastFullReconciliationAt: '2026-09-22T10:00:00.000Z', workspaceId: 'T123' },
-    };
-
-    const snapshot = await adapter.prepareSync(credentials, slackSource);
-    expect(snapshot.cursor).toMatchObject({ mode: 'baseline', oldest: null });
-    const page = await adapter.listItems(credentials, slackSource, snapshot, snapshot.cursor);
-
-    expect(page.completeSnapshot).toBe(true);
-    expect(page.nextCursor).toMatchObject({ mode: 'incremental', lastFullReconciliationAt: '2026-09-22T12:00:00.000Z' });
-    const historyUrl = new URL(http.calls[1]!.url);
-    expect(historyUrl.searchParams.has('oldest')).toBe(false);
-    expect(Buffer.from(page.items[0]!.content).toString('utf8')).toContain('Edited policy text');
-  });
 });

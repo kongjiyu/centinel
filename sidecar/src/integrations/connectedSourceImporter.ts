@@ -4,8 +4,6 @@ import type { StoreIntegration } from '../store/types.js';
 import { ConnectedSourceHttpError, fetchSourceHttpClient, type SourceHttpClient } from './http.js';
 import { runExternalOperation, sleepWithCancellation, type ExternalRetryScheduledEvent } from '../review/retry.js';
 import { createGitHubAdapter } from './providers/github.js';
-import { createGoogleDriveAdapter } from './providers/googleDrive.js';
-import { createSlackAdapter } from './providers/slack.js';
 import type { IntegrationProvider } from './oauthConfig.js';
 import type {
   BrowseOptions,
@@ -65,11 +63,11 @@ export class ConnectedSourceImporterError extends Error {
 }
 
 function defaultAdapters(http: SourceHttpClient): ConnectedSourceProviderAdapter[] {
-  return [createGitHubAdapter({ http }), createGoogleDriveAdapter({ http }), createSlackAdapter({ http })];
+  return [createGitHubAdapter({ http })];
 }
 
 function validProvider(provider: string): provider is IntegrationProvider {
-  return provider === 'github' || provider === 'google_drive' || provider === 'slack';
+  return provider === 'github';
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -120,20 +118,8 @@ function scopesList(scopes: string): string[] {
   return scopes.split(/[\s,]+/).map(scope => scope.trim()).filter(Boolean);
 }
 
-const SLACK_REQUIRED_READ_SCOPES = [
-  'channels:history', 'channels:read', 'groups:history', 'groups:read', 'users:read', 'files:read',
-] as const;
-
-function missingProviderScopes(provider: IntegrationProvider, scopes: string): string[] {
-  if (provider !== 'slack') return [];
-  const granted = new Set(scopesList(scopes));
-  return SLACK_REQUIRED_READ_SCOPES.filter(scope => !granted.has(scope));
-}
-
 function kindMatches(provider: IntegrationProvider, kind: ConnectedSource['kind']): boolean {
-  return provider === 'github' ? kind === 'github_repository'
-    : provider === 'google_drive' ? kind === 'google_drive'
-      : kind === 'slack_channel';
+  return provider === 'github' && kind === 'github_repository';
 }
 
 function cursorValue(value: Record<string, unknown> | null): Record<string, unknown> | null {
@@ -197,7 +183,7 @@ export class ConnectedSourceImporter {
     const integration = await this.repository.getIntegration(ownerId, provider);
     const expiresAt = integration?.expiresAt ?? null;
     const isExpired = Boolean(expiresAt && Date.parse(expiresAt) <= Date.parse(this.now()));
-    const missingScopes = integration ? missingProviderScopes(provider, integration.scopes) : [];
+    const missingScopes: string[] = [];
     const reauthorizationRequired = Boolean(integration?.tokenReference && integration.status === 'connected' && !isExpired && missingScopes.length);
     const status = !integration ? 'disconnected' : isExpired && integration.status === 'connected' ? 'expired' : reauthorizationRequired ? 'reauthorization_required' : integration.status;
     const sources = projectId ? (await this.repository.listSources(projectId)).filter(source => source.provider === provider) : [];
@@ -525,13 +511,6 @@ export class ConnectedSourceImporter {
       throw new ConnectedSourceImporterError(`Connect ${providerLabel(provider)} before using this source.`, { code: 'integration_disconnected' });
     }
     const credentials = this.readCredentials(integration);
-    const missingScopes = missingProviderScopes(provider, credentials.scopes || integration.scopes);
-    if (missingScopes.length) {
-      throw new ConnectedSourceImporterError(
-        `${providerLabel(provider)} must be reconnected before syncing. Missing scopes: ${missingScopes.join(', ')}.`,
-        { code: 'slack_missing_scope', statusCode: 403 },
-      );
-    }
     const expiresAt = credentials.expiresAt ? Date.parse(credentials.expiresAt) : NaN;
     if (!Number.isFinite(expiresAt) || expiresAt > Date.parse(this.now()) + 60_000) return credentials;
     if (!credentials.refreshToken || !adapter.refreshCredentials) {
@@ -666,5 +645,5 @@ export class ConnectedSourceImporter {
 }
 
 function providerLabel(provider: IntegrationProvider): string {
-  return provider === 'google_drive' ? 'Google Drive' : provider === 'github' ? 'GitHub' : 'Slack';
+  return provider === 'github' ? 'GitHub' : provider;
 }

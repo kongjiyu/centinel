@@ -117,7 +117,7 @@ describe('connected-source API routes', () => {
     }), dependencies);
     const runs = await handleConnectedSourceRoute(routeRequest('GET', '/projects/project-7/sources/source-1/sync-history'), dependencies);
     const sourceDisconnect = await handleConnectedSourceRoute(routeRequest('DELETE', '/projects/project-7/sources/source-1'), dependencies);
-    const providerDisconnect = await handleConnectedSourceRoute(routeRequest('DELETE', '/integrations/slack'), dependencies);
+    const providerDisconnect = await handleConnectedSourceRoute(routeRequest('DELETE', '/integrations/github'), dependencies);
 
     expect(sync).toEqual({ statusCode: 200, body: syncResult });
     expect(importer.sync).toHaveBeenCalledWith({
@@ -131,7 +131,7 @@ describe('connected-source API routes', () => {
     expect(providerDisconnect).toEqual({ statusCode: 200, body: { disconnected: true, revokeAttempted: true, revoked: true } });
     expect(importer.syncHistory).toHaveBeenCalledWith('project-7', 'source-1');
     expect(importer.disconnectSource).toHaveBeenCalledWith('project-7', 'source-1');
-    expect(importer.disconnect).toHaveBeenCalledWith('canonical-user', 'slack');
+    expect(importer.disconnect).toHaveBeenCalledWith('canonical-user', 'github');
   });
 
   it('does not create an importer when project membership is denied', async () => {

@@ -11,7 +11,7 @@ describe('integration OAuth callback page', () => {
   });
 
   it('does not offer a success return action or interpret untrusted error text as HTML', () => {
-    const html = renderCallbackPage('slack', false, '<script>alert(1)</script>');
+    const html = renderCallbackPage('github', false, '<script>alert(1)</script>');
     expect(html).not.toContain('href="centinel://integrations/connected"');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).not.toContain('<script>alert(1)</script>');
