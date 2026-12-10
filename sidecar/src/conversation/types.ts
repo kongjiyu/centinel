@@ -15,6 +15,8 @@ export type ConversationInput = {
   permission: 'ask' | 'auto' | 'bypass';
   references: ConversationReference[];
   replyToTurnId?: string;
+  /** Device-local Check IDs, linked to independently verified saved runs. */
+  deviceChecks?: Array<{ id: string; reviewId?: string; autoTestId?: string }>;
   /** Optional display names, aligned with references. Never used to resolve evidence. */
   referenceLabels?: Array<string | null>;
 };
@@ -161,7 +163,7 @@ export type ConversationRequest = {
   /** The one unanswered question, indexed for cross-project queue reads. */
   pendingQuestionId?: string;
   /** The answer used to resume planning for the current turn. */
-  continuation?: { questionId: string; question: string; answer: string; answerKind: 'option' | 'custom'; automatic: boolean; text: string };
+  continuation?: { questionId: string; question: string; answer: string; answerKind: 'option' | 'custom'; automatic: boolean; text: string; selectedSavedCheck?: true };
   reviewContinuation?: { question: string; sourceRequestId?: string; text?: string };
   /** Mode resolved from the current named review or the saved mode choice. */
   resolvedCheckMode?: 'code' | 'both';
@@ -173,6 +175,7 @@ export type ConversationRequest = {
   policyVersion: string;
   reviewId?: string;
   autoTestId?: string;
+  readiness?: import('../readiness/beforeCheck.js').CheckReadiness;
   failureStage?: 'context' | 'planning' | 'validation' | 'execution';
   validationReason?: 'response_format' | 'citation_missing' | 'citation_unknown' | 'quote_unmatched' | 'outcome_unverified'
     | 'scope_unbound' | 'mode_conflict' | 'evidence_unavailable' | 'current_evidence_required' | 'question_options';

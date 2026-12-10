@@ -14,9 +14,10 @@ import { LiveView, formatDuration } from '../check/CheckScreen';
 import { CHECK_MODES, type CheckRecord } from '../../check/types';
 import type { Screen } from '../../types';
 import { copyConversationText, MessageTime } from './ConversationMessage';
-import { BrowserWorkSection, CodeWorkSection, type CheckWorkBranches } from './CheckWorkActivity';
+import { BrowserWorkSection, CodeWorkSection, ReadinessWork, WorkRow, type CheckWorkBranches } from './CheckWorkActivity';
 import { stageHeadline } from '../../autotest/presentation';
 import { CheckIssuePreview } from './ProjectOverview';
+import { checkingSources } from '../../check/readiness';
 
 const checkTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -90,11 +91,15 @@ export function ProjectCheckCard({ check, onNavigate, onOpen, showOutcome, saved
   };
   const currentWork = data?.result.codeState === 'running' && data.review
     ? data.live.currentFiles[0] ? <>Reviewing <code>{data.live.currentFiles[0]}</code></> : data.live.stageLabel
-    : data?.result.browserState === 'running' && data.autoTest ? stageHeadline(data.autoTest) : undefined;
+    : data?.result.browserState === 'running' && data.autoTest ? stageHeadline(data.autoTest)
+      : check.readiness?.state === 'checking' ? checkingSources : undefined;
   return <Fragment>
     {renderProgress ? renderProgress(work, currentWork) : !externalProgress && Number.isFinite(startedAt) && Number.isFinite(end) && <details open={running} className="pc-progress pc-combined-progress">
-      <summary className="pc-progress-summary">{running && <Icon icon={LoaderCircle} className="ci-spin" />}<span>{running ? 'Working for' : 'Worked for'} {formatDuration(Math.max(0, end - startedAt))}</span>{running && currentWork && <span>{currentWork}</span>}<Icon icon={ChevronRight} /></summary>
-      {(work.code || work.browser) && <div className="pc-progress-body">{work.code}{work.browser}</div>}
+      <summary className="pc-progress-summary">{running && <Icon icon={LoaderCircle} className="ci-spin" />}<span>{running ? 'Working for' : 'Worked for'} {formatDuration(Math.max(0, end - startedAt))}</span>{running && currentWork && <span className="pc-current-activity">{currentWork}</span>}<Icon icon={ChevronRight} /></summary>
+      {(check.readiness || work.code || work.browser) && <div className="pc-progress-body">
+        {check.readiness && <ul className="pc-activity-list" aria-label="Saved activity"><WorkRow icon={ListX}><ReadinessWork readiness={check.readiness} /></WorkRow></ul>}
+        {work.code}{work.browser}
+      </div>}
     </details>}
     <section ref={card} className="pc-card pc-check-card" aria-label={'Check ' + checkName(check)}>
     <div className="pc-check-card-heading">

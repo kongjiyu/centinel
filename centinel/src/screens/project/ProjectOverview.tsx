@@ -118,7 +118,7 @@ export function ProjectOverviewMain({ projectId, latest, trace, onReplay, onAsk,
           : <BrowserIssue key={problem.key} problem={problem} onReplay={onReplay} onAsk={ask(problem)} projectId={projectId} />)}
       </IssueGroup>
     )}
-    {summaryMode !== 'browser' && result.codeGaps.length > 0 && <div className="pc-ov-gaps"><GapNotes items={result.codeGaps} /></div>}
+    {result.codeGaps.length > 0 && <div className="pc-ov-gaps"><GapNotes items={result.codeGaps} /></div>}
     {groups.map(group => (
       <IssueGroup key={group.category} title={group.category === 'Document' ? 'Document Issues' : `${group.category} issues`} count={group.items.length}>
         {group.items.map(({ problem, finding }) => summaryMode

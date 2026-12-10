@@ -138,6 +138,19 @@ describe('readiness model provider session binding', () => {
 });
 
 describe('inspectReadinessSources', () => {
+  it('assesses current project documents and repository files while excluding deprecated and historical copies', async () => {
+    fixtures.sources = [connectedSource(), connectedSource({ id: 'saved-review', selectedScope: { reviewSnapshot: true } })];
+    fixtures.sourceItems = { 'source-1': [sourceItem()] };
+    fixtures.artifacts.push(
+      { ...sourceArtifact(), id: 'design', type: 'design', source: 'documents', filePath: 'design.md' },
+      { ...sourceArtifact(), id: 'old-standard', type: 'coding_standard', source: 'documents', currency: { deprecated: true } },
+      { ...sourceArtifact(), id: 'saved-requirement', type: 'requirement', sourceId: 'saved-review' },
+    );
+    const index = await inspectReadinessSources(auth(), projectId);
+    expect(index.artifacts.map(item => item.id)).toEqual(['artifact-1', 'design']);
+    expect(index.importing).toBe(false);
+  });
+
   it('does not invalidate readiness when an unchanged remote check produces a new successful run', async () => {
     fixtures.sources = [connectedSource()];
     fixtures.sourceItems = { 'source-1': [sourceItem()] };

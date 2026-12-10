@@ -183,12 +183,11 @@ export class ProjectReadinessCoordinator {
         latest = { ...latest, status: 'paused', errorCode: legacyPause.code, error: legacyPause.message };
         await this.save(store, latest);
       }
-      // Reading status, syncing sources and restarting must not spend another
-      // provider request after a capacity stop. Only manual Start/Retry releases it.
-      if (latest?.status === 'paused' && !force) return { ...latest, stale: latest.snapshot?.sourceFingerprint !== index.fingerprint };
+      // Only an explicit assessment or new Check may try again after a capacity stop.
+      if (latest?.status === 'paused' && !force && trigger !== 'before_check') return { ...latest, stale: latest.snapshot?.sourceFingerprint !== index.fingerprint };
       // A remote-head check can temporarily queue readiness while a source run
       // is active. Reuse the verified assessment if that check changed nothing.
-      if (!force && !index.importing && latest && latest.trigger !== 'manual' && ['queued', 'running'].includes(latest.status)
+      if (!force && trigger !== 'before_check' && !index.importing && latest && latest.trigger !== 'manual' && latest.trigger !== 'before_check' && ['queued', 'running'].includes(latest.status)
         && latest.snapshot?.sourceFingerprint === index.fingerprint) {
         latest = { ...latest, status: 'completed', sourceFingerprint: index.fingerprint,
           startedAt: null, completedAt: latest.snapshot.assessedAt, error: null, errorCode: null, stale: false };
@@ -196,11 +195,13 @@ export class ProjectReadinessCoordinator {
         return latest;
       }
       if (latest?.sourceFingerprint === index.fingerprint) {
-        if (['queued', 'running'].includes(latest.status)) {
+        const joinExisting = trigger !== 'before_check' || latest.trigger === 'before_check' || latest.trigger === 'manual'
+          || latest.snapshot?.sourceFingerprint !== index.fingerprint;
+        if (joinExisting && ['queued', 'running'].includes(latest.status)) {
           this.schedule(context, projectId);
           return { ...latest, stale: latest.snapshot?.sourceFingerprint !== index.fingerprint };
         }
-        if (!force) return this.presentStoredJob(context, projectId, latest, index.fingerprint);
+        if (!force && trigger !== 'before_check') return this.presentStoredJob(context, projectId, latest, index.fingerprint);
       }
       const previousRequestedMs = Date.parse(latest?.requestedAt ?? '');
       const requestedAt = new Date(Math.max(Date.parse(this.now()), Number.isFinite(previousRequestedMs) ? previousRequestedMs + 1 : 0)).toISOString();

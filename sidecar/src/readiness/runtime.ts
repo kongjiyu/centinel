@@ -51,7 +51,8 @@ export async function inspectReadinessSources(auth: AuthenticatedRequest, projec
   ]);
   const snapshotIds = new Set(projectSources.filter(source => source.selectedScope.reviewSnapshot === true).map(source => source.id));
   const sources = projectSources.filter(source => !snapshotIds.has(source.id));
-  const allArtifacts = projectArtifacts.filter(artifact => !artifact.sourceId || !snapshotIds.has(artifact.sourceId));
+  const allArtifacts = projectArtifacts.filter(artifact => !artifact.currency?.deprecated
+    && (!artifact.sourceId || !snapshotIds.has(artifact.sourceId)));
   if (localImports.error) throw new Error('Local source coverage is unavailable');
   const unavailable: ReadinessArtifact[] = [];
   const preloaded: ReadinessArtifact[] = [

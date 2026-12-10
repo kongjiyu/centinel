@@ -1,9 +1,10 @@
 import { useId, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { api } from '../../api/client';
-import { rememberAcknowledgedRequest } from '../../check/conversation';
+import { checkReference, rememberAcknowledgedRequest } from '../../check/conversation';
+import type { CheckRecord } from '../../check/types';
 import { readPrefs } from '../../check/projectPrefs';
-import { fullCheckFocus, isCheckModeQuestion } from '../../../../sidecar/src/conversation/intent';
+import { asksWhichSavedCheck, fullCheckFocus, isCheckModeQuestion } from '../../../../sidecar/src/conversation/intent';
 import type { ConversationQuestion as SavedQuestion, ConversationRequest } from '../../check/conversationTypes';
 
 type AnswerChoice = { kind: 'option'; selectedOption: number } | { kind: 'custom'; text: string };
@@ -17,12 +18,13 @@ function currentQuestion(request: ConversationRequest, supplied?: SavedQuestion,
   return undefined;
 }
 
-export function ConversationQuestion({ request, question, options, deadlineAt, onAnswered, onFullCheck }: {
+export function ConversationQuestion({ request, question, options, deadlineAt, onAnswered, onFullCheck, savedChecks = [] }: {
   request: ConversationRequest;
   question?: SavedQuestion;
   /** Compatibility for request rows saved before question identities were added. */
   options?: string[];
   deadlineAt?: number;
+  savedChecks?: CheckRecord[];
   onAnswered?: (updated: ConversationRequest) => void;
   onFullCheck?: (focus: string) => Promise<void>;
 }) {
@@ -47,10 +49,14 @@ export function ConversationQuestion({ request, question, options, deadlineAt, o
         await onFullCheck(focus);
         return;
       }
+      const selected = answer.kind === 'custom' && asksWhichSavedCheck(active.text)
+        ? savedChecks.find(check => check.projectId === request.projectId && (check.reviewId || check.autoTestId)
+          && check.id.toLowerCase() === answer.text.trim().toLowerCase()) : undefined;
       const updated = await api.answerConversationQuestion(request.projectId, request.id, {
         revision: request.revision,
         questionId: active.id,
         answer,
+        ...(selected && { checkReference: checkReference(selected) }),
         askFirst: readPrefs(request.projectId).mode === 'ask',
       });
       const saved = updated.questions?.find(item => item.id === active.id)?.answer;

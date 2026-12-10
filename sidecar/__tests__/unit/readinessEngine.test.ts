@@ -357,6 +357,32 @@ describe('assessProjectReadiness', () => {
     expect(grounded.categories.find(category => category.id === 'standards')?.criteria?.find(item => item.id === 'conflicts')?.status).toBe('gap');
   });
 
+  it('reports missing standards alongside assessable requirements and design', async () => {
+    const response = completeResponse('spec');
+    const standards = response.categories.find(category => category.category === 'standards')!;
+    standards.presence = 'missing';
+    standards.classificationBasis = 'The material describes behavior and design, with no rules for writing or checking code.';
+    standards.classificationEvidence = [];
+    standards.scopeCoverage = [];
+    standards.checks = standards.checks.map(check => ({ ...check, status: 'unknown', evidence: [],
+      basis: 'No prescriptive coding rule was found to assess for this criterion.' }));
+    const content = [evidence.requirements, evidence.design].flatMap(category => Object.values(category).flat()).join('\n');
+    const sources = [{ artifact: artifact('spec', 'checkout.md'), content }];
+    const provider = { analyze: vi.fn(async () => ({ result: response })) };
+    const assessment = await assessProjectReadiness(input(sources), provider);
+    expect(assessment.categories.filter(category => category.id !== 'repository').map(category => category.state))
+      .toEqual(['completed', 'completed', 'missing']);
+    const standardsFindings = assessment.findings.filter(finding => finding.category === 'standards');
+    expect(standardsFindings).toHaveLength(1);
+    expect(standardsFindings[0]).toMatchObject({ title: 'Coding standards are missing', references: [] });
+
+    const partial = await assessProjectReadiness(input([...sources, {
+      artifact: artifact('unreadable', 'unreadable.md'), content: null, error: 'Unavailable',
+    }]), provider);
+    expect(partial.categories.find(category => category.id === 'standards')?.state).toBe('incomplete');
+    expect(partial.findings).not.toContainEqual(expect.objectContaining({ title: 'Coding standards are missing' }));
+  });
+
   it('accepts Missing only after a full reviewed-source classification, and keeps unknown presence Incomplete', async () => {
     const missing = completeResponse('source');
     for (const category of missing.categories) {
@@ -624,6 +650,7 @@ describe('assessProjectReadiness', () => {
 
 describe('classification content corroboration', () => {
   it('accepts coding-standards rules and design statements from content, not filenames', () => {
+    expect(classificationEvidenceCorroborates('standards', ['Prefer `const` over `let` when possible.'])).toBe(true);
     expect(classificationEvidenceCorroborates('standards', ['Functions must use camelCase names.'])).toBe(true);
     expect(classificationEvidenceCorroborates('standards', ['CI checks TypeScript changes with pnpm lint and pnpm typecheck.'])).toBe(true);
     expect(classificationEvidenceCorroborates('standards', ['Users must be able to reset their password by email.'])).toBe(false);

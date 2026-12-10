@@ -4,6 +4,8 @@ import type { AutoTestEntry, AutoTestSession } from '../../autotest/types';
 import type { CheckData } from '../../check/useCheckData';
 import { Icon } from '../../components/Icon';
 import { RunTimeline } from '../check/RunTimeline';
+import { readinessAction, readinessGaps, type CheckReadiness } from '../../check/readiness';
+import { GapNotes } from '../check/CheckScreen';
 
 const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const workList = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
@@ -17,6 +19,10 @@ export type CheckWorkBranches = Partial<Record<keyof typeof checkWorkLabels, Rea
 
 export function WorkRow({ icon: glyph = FileSearch, children }: { icon?: typeof FileSearch; children: ReactNode }) {
   return <li className="pc-work-row"><Icon icon={glyph} /><div>{children}</div></li>;
+}
+
+export function ReadinessWork({ readiness }: { readiness: CheckReadiness }) {
+  return <>{readinessAction(readiness)}<GapNotes items={readinessGaps(readiness)} /></>;
 }
 
 const ACCESS_OUTCOME = { redirected: 'sent to another page', sign_in_prompt: 'asked to sign in', no_form: 'no form shown', form_shown: 'a form was shown' } as const;

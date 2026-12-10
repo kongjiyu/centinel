@@ -273,7 +273,9 @@ describe('conversation request harness', () => {
   });
   it('stops reopening clarification cards when the agent keeps asking for more details', async () => {
     const { deps, input, runtime, store } = fixture();
-    vi.mocked(deps.plan).mockResolvedValue({ action: 'clarify', reply: 'What should the page show?', citations: [], scope: [] });
+    for (const reply of ['Which page?', 'What should the page show?', 'Which browser?']) {
+      vi.mocked(deps.plan).mockResolvedValueOnce({ action: 'clarify', reply, citations: [], scope: [] });
+    }
     await runtime.accept('project', { ...input, text: 'Check the orders page.', mode: 'browser' }, deps);
     for (const text of ['Order Page', 'Order confirmation']) {
       const question = await waitFor(store, input.id, 'completed');
@@ -284,6 +286,37 @@ describe('conversation request harness', () => {
     expect(finished.action).toBe('explain');
     expect(finished.pendingQuestionId).toBeUndefined();
     expect(finished.questions).toHaveLength(2);
+    expect(deps.execute).not.toHaveBeenCalled();
+  });
+  it.each(['explains', 'repeats', 'lookup without attachment', 'unknown ID'])('settles a Check clarification after an ID answer (%s)', async outcome => {
+    const { deps, input, runtime, store } = fixture();
+    const checkId = randomUUID();
+    const reviewId = randomUUID();
+    const checkReference = { checkId, reviewId };
+    const resolved = outcome !== 'unknown ID';
+    const lookup = outcome === 'lookup without attachment';
+    if (lookup) deps.projectContext = vi.fn().mockResolvedValue({
+      project: { id: 'project', name: 'Project context', description: null },
+      checks: [{ id: checkId, code: [reviewId, 'completed'] }],
+    });
+    if (resolved) vi.mocked(deps.resolve).mockResolvedValue([...evidence,
+      { id: `review:${reviewId}`, hash: 'saved-check', text: JSON.stringify({ name: 'Order Access', status: 'completed' }) }]);
+    vi.mocked(deps.plan)
+      .mockResolvedValueOnce({ action: 'clarify', reply: 'Which saved "Order Access" check do you mean? Give its Check ID.', citations: [], scope: [] })
+      .mockResolvedValueOnce(outcome === 'explains' || lookup
+        ? { action: 'explain', reply: 'The saved finding concerns the sign-in error.', citations: ['finding:f1'],
+          claims: [{ citation: 'finding:f1', excerpt: 'Expected the generic sign-in error.' }], scope: [] }
+        : { action: 'clarify', reply: 'Which saved Check do you mean? Attach it to the message.', citations: [], scope: [] });
+    await runtime.accept('project', { ...input, text: 'Explain the sign-in finding in Order Access.' }, deps);
+    const pending = await waitFor(store, input.id, 'completed');
+    await runtime.answerQuestion(pending, { revision: pending.revision, questionId: pending.pendingQuestionId!,
+      answer: { kind: 'custom', text: checkId }, ...(resolved && !lookup && { checkReference }) }, deps);
+    const saved = await waitFor(store, input.id, 'completed');
+    expect(saved).toMatchObject({ action: 'explain', questions: [{ answer: { text: checkId } }] });
+    expect(saved.questions).toHaveLength(1);
+    expect(saved.pendingQuestionId).toBeUndefined();
+    expect(saved.reply).toContain(outcome === 'explains' || lookup ? 'sign-in error' : resolved ? 'I found the saved Check' : 'Use **@**');
+    expect(deps.resolve).toHaveBeenLastCalledWith('project', resolved ? [checkReference] : [], expect.any(AbortSignal), expect.any(String));
     expect(deps.execute).not.toHaveBeenCalled();
   });
   it('still rejects an unmatched quote on the project record when other evidence was attached', async () => {
@@ -483,7 +516,7 @@ describe('conversation request harness', () => {
     expect(deps.execute).not.toHaveBeenCalled();
   });
 
-  it.each(['what scope does this check covered', 'Which files did this check cover?'])(
+  it.each(['what scope does this check covered', 'Which files did this check cover?', 'Explain what the last saved check covered.'])(
     'answers a saved scope question from the manifest without a model call: %s', async text => {
       const { input, runtime, deps, store } = fixture();
       deps.held = () => true;
@@ -594,9 +627,9 @@ describe('conversation request harness', () => {
         references: [{ checkId: randomUUID(), checkFocus: 'Check the catalogue', reviewId: randomUUID() }] },
       reply: 'x'.repeat(1000) + ' Use the copper fixture. ' + 'y'.repeat(1000) };
     store.records.set(oldId, old);
-    for (let index = 1; index <= 8; index++) {
+    for (let index = 1; index <= 10; index++) {
       const id = randomUUID();
-      const createdAt = `2026-01-0${index + 1}T00:00:00Z`;
+      const createdAt = `2026-01-${String(index + 1).padStart(2, '0')}T00:00:00Z`;
       store.records.set(id, { ...old, id, createdAt, updatedAt: createdAt,
         input: { ...input, id, text: 'Other discussion', references: [] }, reply: 'Other answer' });
     }
@@ -606,6 +639,7 @@ describe('conversation request harness', () => {
     await runtime.accept('project', { ...input, text: 'How does the copper fixture work?' }, deps);
     expect(await waitFor(store, input.id, 'completed')).toMatchObject({ citations: ['conversation:' + oldId], scope: [] });
     const recalled = vi.mocked(deps.plan).mock.calls[0][3].find(item => item.id === 'conversation:' + oldId)!;
+    expect(vi.mocked(deps.plan).mock.calls[0][3]).toHaveLength(10);
     expect(JSON.parse(recalled.text)).toMatchObject({ excerptsOnly: true, checks: [{ focus: 'Check the catalogue' }] });
     expect(recalled.text).not.toContain(old.input.references[0].reviewId);
     expect(deps.execute).not.toHaveBeenCalled();
@@ -796,8 +830,10 @@ describe('conversation request harness', () => {
   it.each(['auto', 'ask'] as const)('uses only the bound source for a Code fallback after Browser startup failure (%s)', async permission => {
     const { input, runtime, deps, store } = fixture();
     const actions: string[] = [];
+    deps.beforeCheck = vi.fn().mockResolvedValue({ state: 'completed', missing: ['design'] });
     vi.mocked(deps.plan).mockResolvedValue({ executionIntent: 'current_request', action: 'browser', reply: 'Check the sign-in error.', citations: ['finding:f1'], claims: [{ citation: 'finding:f1', excerpt: 'Expected the generic sign-in error.' }], scope: [] });
     vi.mocked(deps.execute).mockImplementation(async (record, _signal, checkpoint) => {
+      expect(record.readiness).toEqual({ state: 'completed', missing: ['design'] });
       actions.push(record.action!);
       if (record.action === 'browser') {
         await checkpoint({ autoTestId: 'saved-attempt' });
@@ -809,6 +845,7 @@ describe('conversation request harness', () => {
     await runtime.accept('project', { ...input, mode: 'both', permission, text: 'Verify the sign-in behavior' }, deps);
     if (permission === 'ask') {
       const initial = await waitFor(store, input.id, 'awaiting_permission');
+      expect(deps.beforeCheck).not.toHaveBeenCalled();
       await runtime.confirm(initial, initial.revision, deps);
       await vi.waitFor(() => expect(store.records.get(input.id)).toMatchObject({ state: 'awaiting_permission', fallbackReason: 'browser_startup', action: 'code' }));
       expect(actions).toEqual(['browser']);
@@ -817,6 +854,7 @@ describe('conversation request harness', () => {
     }
     expect(await waitFor(store, input.id, 'completed')).toMatchObject({ action: 'code', fallbackReason: 'browser_startup', autoTestId: 'saved-attempt', reviewId: 'saved-review' });
     expect(actions).toEqual(['browser', 'code']);
+    expect(deps.beforeCheck).toHaveBeenCalledTimes(1);
   });
 
   it.each([['browser', 'Run a browser test for sign-in'], ['both', 'Run a browser test for sign-in, no Code review']] as const)(
@@ -871,6 +909,12 @@ describe('conversation request harness', () => {
       reply: expect.stringContaining('The original source excerpt is unavailable.'), replyOrigin: 'saved_evidence',
       explanation: { sections: [expect.objectContaining({ problem: expect.objectContaining({ evidenceUnavailable: true }) })] },
     });
+    const followUpId = randomUUID();
+    await runtime.accept('project', { ...input, id: followUpId, text: 'Why is that unavailable?' }, deps);
+    expect(await waitFor(store, followUpId, 'completed')).toMatchObject({
+      action: 'explain', replyOrigin: 'saved_recall', citations: ['conversation:' + input.id],
+      reply: expect.stringContaining('the finding you attached'),
+    });
     expect(deps.plan).not.toHaveBeenCalled();
   });
 
@@ -911,15 +955,15 @@ describe('conversation request harness', () => {
 
   it('keeps a bounded history receipt and excludes history from executable scope', async () => {
     const { store, runtime, deps, input } = fixture();
-    const rows = Array.from({ length: 7 }, (_, index): ConversationRequest => ({
-      id: randomUUID(), projectId: 'project', ownerId: 'owner', revision: 0, createdAt: `2026-01-0${index + 1}T00:00:00Z`, updatedAt: '',
+    const rows = Array.from({ length: 10 }, (_, index): ConversationRequest => ({
+      id: randomUUID(), projectId: 'project', ownerId: 'owner', revision: 0, createdAt: `2026-01-${String(index + 1).padStart(2, '0')}T00:00:00Z`, updatedAt: '',
       input, inputHash: 'fixture', policyVersion: 'fixture', state: 'completed', action: 'explain', reply: 'Earlier public result', events: [],
       scope: ['historical-asset'],
     }));
     for (const row of rows) await store.create(row);
     await runtime.accept('project', input, deps);
     const saved = await waitFor(store, input.id, 'completed');
-    expect(saved.recall).toEqual({ turns: 6, status: 'limited' });
+    expect(saved.recall).toEqual({ turns: 9, status: 'limited' });
     const history = vi.mocked(deps.plan).mock.calls[0][3];
     expect(history.map(item => item.id)).toEqual(rows.slice(1).map(row => 'conversation:' + row.id));
     expect(JSON.stringify(history)).not.toContain('historical-asset');
@@ -997,9 +1041,9 @@ describe('conversation request harness', () => {
     const saved = await waitFor(store, input.id, 'completed');
     expect(saved.replyTo).toEqual({ turnId: selectedId, status: 'resolved' });
     expect(saved.citations).toEqual(['conversation:' + selectedId]);
-    expect(store.listEarlierTurns).not.toHaveBeenCalled();
     expect(deps.plan.mock.calls[0][1]).toContainEqual(expect.objectContaining({ id: 'conversation:' + selectedId, kind: 'prior_reply' }));
     expect(deps.plan.mock.calls[0][1]).not.toContainEqual(expect.objectContaining({ id: 'conversation:' + newerId }));
+    expect(deps.plan.mock.calls[0][3].map(item => item.id)).toEqual([`conversation:${selectedId}`, `conversation:${newerId}`]);
     expect(deps.execute).not.toHaveBeenCalled();
     await runtime.close();
   });

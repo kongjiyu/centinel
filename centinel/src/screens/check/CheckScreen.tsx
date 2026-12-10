@@ -11,6 +11,8 @@ import { Icon } from '../../components/Icon';
 import { checkProblemSummary, type StuckTest, type CheckProblem, type CheckResult } from '../../check/result';
 import type { ProblemAttachment } from '../../check/conversation';
 import { checkName } from '../../check/checkName';
+import { checkingSources, readinessGaps } from '../../check/readiness';
+import { stopPreparingCheck } from '../../check/runner';
 import { exportCheckSummary } from '../../check/exportCheckSummary';
 import { markCheckViewed, updateCheck, useCheck } from '../../check/store';
 import { readPrefs } from '../../check/projectPrefs';
@@ -122,10 +124,11 @@ export function CheckScreen({ checkId, onNavigate, projects }: { checkId: string
 
 type StepState = 'done' | 'current' | 'upcoming' | 'failed' | 'paused';
 
-const PREP_TEXT: Record<string, string> = {
+const PREP_TEXT: Record<NonNullable<CheckRecord['prepStep']>, string> = {
   project: 'Reading the project folder',
   documents: 'Adding your documents',
   github: 'Importing the repository from GitHub',
+  readiness: checkingSources,
   review: 'Starting the code review',
   browser: 'Starting the browser tests',
 };
@@ -219,6 +222,10 @@ export function LiveView({ check, data, onNavigate, header, embedded = false, co
   const wantsBrowser = check.mode !== 'code';
 
   const stop = async () => {
+    if (check.prepStep === 'readiness') {
+      stopPreparingCheck(check.id);
+      return;
+    }
     if (!check.projectId) return;
     setStopping(true);
     setStopError(null);
@@ -254,13 +261,14 @@ export function LiveView({ check, data, onNavigate, header, embedded = false, co
         <header className="ck-live-head">
           {!conversationProgress && (header || embedded ? <h2 className="ck-live-status">Checking <span className="ci-pair ck-elapsed"><Icon icon={Clock} /><span className="ci-text">{formatElapsed(now - Date.parse(check.createdAt))}</span></span></h2>
             : <h1 className="ck-title">Checking {check.title || check.projectName}<span className="ci-pair ck-elapsed"><Icon icon={Clock} /><span className="ci-text">{formatElapsed(now - Date.parse(check.createdAt))}</span></span></h1>)}
-          {!stopInComposer && check.phase === 'running' && (!conversationProgress || result.codeState === 'running' || result.browserState === 'running')
+          {!stopInComposer && ((check.phase === 'preparing' && check.prepStep === 'readiness') || check.phase === 'running' && (!conversationProgress || result.codeState === 'running' || result.browserState === 'running'))
             && <button type="button" className="ck-button" onClick={() => void stop()} disabled={stopping}><Icon icon={Square} />{stopping ? 'Stopping…' : 'Stop'}</button>}
         </header>
         <StageStrip steps={liveSteps(check, data)} />
         {stopError && <p className="ck-inline-message" role="alert"><Icon icon={TriangleAlert} shape="triangle" />{stopError}</p>}
         <CheckInterruptionNotices check={check} data={data} />
         {check.notes.length > 0 && <ul className="ck-notes">{check.notes.map(note => <li key={note}><Icon icon={Info} />{note}</li>)}</ul>}
+        {!embedded && <GapNotes items={readinessGaps(check.readiness)} />}
         {data.loadError && <p className="ck-inline-message is-quiet" role="status"><Icon icon={Info} />{data.loadError}</p>}
 
         <div className="ck-live-sections" aria-live="polite">
@@ -521,7 +529,7 @@ function ResultView({ check, data, onNavigate, header, onExplain }: {
   const toggle = (key: string) => { userToggled.current = true; setOpenKey(current => current === key ? null : key); };
   const groups: Array<{ id: string; label: string; icon: typeof Info; items: CheckProblem[] }> = [
     { id: 'proven', label: 'Proven in the browser', icon: MonitorCheck, items: result.proven },
-    { id: 'code', label: 'Found in code', icon: Code, items: codeIssues },
+    { id: 'code', label: check.mode === 'browser' ? 'Check coverage gaps' : 'Found in code', icon: check.mode === 'browser' ? Info : Code, items: codeIssues },
     { id: 'document', label: 'Document Issues', icon: FileText, items: documentIssues },
   ];
 
@@ -548,9 +556,12 @@ function ResultView({ check, data, onNavigate, header, onExplain }: {
 
         <CheckInterruptionNotices check={check} data={data} />
         {check.phase === 'failed' ? (
-          <div className="ck-actions-row">
-            <button type="button" className="ck-button is-primary" onClick={() => onNavigate({ name: 'new-check' })}><Icon icon={Plus} />Start a new check</button>
-          </div>
+          <>
+            <GapNotes items={readinessGaps(check.readiness)} />
+            <div className="ck-actions-row">
+              <button type="button" className="ck-button is-primary" onClick={() => onNavigate({ name: 'new-check' })}><Icon icon={Plus} />Start a new check</button>
+            </div>
+          </>
         ) : (
           <>
             <div className="ck-numbers">

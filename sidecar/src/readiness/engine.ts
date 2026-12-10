@@ -63,7 +63,7 @@ Apply the criteria independently. Clarity asks whether requirement meaning is un
 
 Return only JSON matching the requested schema. Include all three categories and every criterion exactly once. For each category, reviewedSourceIds must list every readable supplied source ID exactly once; do not omit a source because its name, type, or content seems irrelevant. Give a concise classificationBasis that states what category-level evidence you found or why you found none. Use presence=present only with at least one exact, concise classificationEvidence quotation from a source. Use presence=missing only after reviewing every source and finding no content in that category; use an empty classificationEvidence array and explain the full-source review in classificationBasis. Use presence=unknown when you cannot confidently classify it; unknown never means missing.
 
-When presence=missing, every check must have status=unknown, an empty evidence array and a short basis explaining that there is no category content to assess; scopeCoverage must also be empty. Do not turn absent design or standards content into individual gap verdicts by citing requirement text. A gap verdict concerns an identifiable deficiency in content that is present; the category-level Missing result already describes absent content.
+If the reviewed material contains requirements and design decisions but no prescriptive coding rules, classify standards as missing, even if the other categories are present. Existing code that follows a pattern is not itself a coding standard. When presence=missing, every check must have status=unknown, an empty evidence array and a short basis explaining that there is no category content to assess; scopeCoverage must also be empty. Do not turn absent design or standards content into individual gap verdicts by citing requirement text. A gap verdict concerns an identifiable deficiency in content that is present; the category-level Missing result already describes absent content.
 
 For requirements scope, identify explicitly named features or journeys even when their wording is vague. A named feature with no usable behavior or decision coverage is a source-anchored scope gap, not unknown scope. Use unknown scope when no in-scope feature or boundary can be identified at all. Do not invent unnamed features or requirements. Requirements describe intended behavior, design describes implementation responsibilities and decisions, and coding standards prescribe rules for writing/checking code; a feature request alone is not proof of design or coding standards.
 
@@ -370,7 +370,7 @@ function buildEmptyMissing(input: ReadinessInput): ReadinessAssessment {
       projectId: input.projectId,
       category: id,
       key: 'category_missing',
-      title: id === 'repository' ? 'No repository source is available' : `No ${CATEGORY_LABELS[id].toLowerCase()} content was supplied`,
+      title: id === 'repository' ? 'No repository source is available' : id === 'standards' ? 'Coding standards are missing' : `No ${CATEGORY_LABELS[id].toLowerCase()} content was supplied`,
       description: id === 'repository'
         ? 'No repository files were available to inspect.'
         : `No source content was supplied for ${CATEGORY_LABELS[id].toLowerCase()} assessment.`,
@@ -805,7 +805,7 @@ function semanticAssessment(
         projectId: input.projectId,
         category,
         key: 'category_missing',
-        title: `No ${CATEGORY_LABELS[category].toLowerCase()} content was identified`,
+        title: category === 'standards' ? 'Coding standards are missing' : `No ${CATEGORY_LABELS[category].toLowerCase()} content was identified`,
         description: `The assessed sources did not identify ${CATEGORY_LABELS[category].toLowerCase()} content for this project.`,
         recommendation: `Add project material that defines ${CATEGORY_LABELS[category].toLowerCase()}.`,
       }));
@@ -1234,7 +1234,7 @@ function mergeSemanticBatches(
       gapIds.push(addGap(findings, {
         projectId: input.projectId, category,
         key: 'category_missing',
-        title: `No ${CATEGORY_LABELS[category].toLowerCase()} content was identified`,
+        title: category === 'standards' ? 'Coding standards are missing' : `No ${CATEGORY_LABELS[category].toLowerCase()} content was identified`,
         description: `The assessed sources did not identify ${CATEGORY_LABELS[category].toLowerCase()} content for this project.`,
         recommendation: `Add project material that defines ${CATEGORY_LABELS[category].toLowerCase()}.`,
       }));
@@ -1393,7 +1393,7 @@ const STANDARDS_RULE = /\b(?:must|shall|should|never|always|required?|requires|p
 const DESIGN_SUBJECT = /\b(?:designs?|architecture|architectural|components?|modules?|services?|microservices?|layers?|interfaces?|apis?|endpoints?|routes?|controllers?|handlers?|repositor(?:y|ies)|databases?|tables?|schemas?|data models?|entit(?:y|ies)|records?|stores?|storage|caches?|caching|queues?|workers?|jobs?|events?|sequence|flows?|diagrams?|state machines?|adapters?|gateways?|deploy(?:ment|ments|ed)?|infrastructure|servers?|backend|frontend|webhooks?)\b|\b(?:GET|POST|PUT|PATCH|DELETE) \//i;
 
 const CATEGORY_CONTENT_SIGNALS: Partial<Record<SemanticCategory, (excerpt: string) => boolean>> = {
-  standards: excerpt => STANDARDS_SUBJECT.test(excerpt) && STANDARDS_RULE.test(excerpt),
+  standards: excerpt => (STANDARDS_SUBJECT.test(excerpt) || /`(?:const|let|var)`|\bconst\b/i.test(excerpt)) && STANDARDS_RULE.test(excerpt),
   design: excerpt => DESIGN_SUBJECT.test(excerpt),
 };
 

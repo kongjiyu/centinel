@@ -530,6 +530,9 @@ export const api = {
   },
   getProjectReadiness: (projectId: string) => request<ProjectReadinessStatus>(`/projects/${projectId}/readiness`),
   startProjectReadiness: (projectId: string) => request<ProjectReadinessStatus>(`/projects/${projectId}/readiness`, { method: 'POST', body: JSON.stringify({ trigger: 'manual' }) }),
+  startCheckReadiness: (projectId: string) => request<ProjectReadinessStatus>(`/projects/${projectId}/readiness/before-check`, {
+    method: 'POST', body: '{}', signal: AbortSignal.timeout(GET_REQUEST_TIMEOUT_MS),
+  }),
 
   // Versioned Dynamic missions and independently checked runs.
   dynamicReports:(project:string,run:string)=>request<import('../dynamic/contracts').DynamicReportSummary[]>(`/projects/${project}/dynamic/runs/${run}/reports`),
@@ -599,6 +602,7 @@ export const api = {
     answer: { kind: 'option'; selectedOption: number } | { kind: 'custom'; text: string };
     automatic?: boolean;
     askFirst?: boolean;
+    checkReference?: import('../check/conversationTypes').ConversationReference;
   }) =>
     request<import('../check/conversationTypes').ConversationRequest>(`/projects/${projectId}/conversation-requests/${id}/answer`, {
       method: 'POST', body: JSON.stringify(input), signal: AbortSignal.timeout(30_000),

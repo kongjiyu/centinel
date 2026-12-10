@@ -34,6 +34,33 @@ const session = (tests: AutoTestEntry[], patch: Partial<AutoTestSession> = {}): 
 });
 
 describe('check result', () => {
+  it.each([
+    { categories: [] },
+    { categories: ['requirements', 'design', 'standards'] },
+  ] satisfies Array<{ categories: Array<'requirements' | 'design' | 'standards'> }>)('adds only the confirmed project gaps to the result ($categories)', ({ categories }) => {
+    const result = buildCheckResult({
+      check: check({ mode: 'code', autoTestId: undefined, readiness: { state: 'completed', missing: categories } }),
+      review: review(), findings: [], autoTest: null, requirements: [],
+    });
+    expect(result.codeGaps).toHaveLength(categories.length);
+    expect(result.foundInCode).toHaveLength(0);
+    expect(result.verdict).toBe(categories.length ? 'The check finished with gaps.' : 'No problems found.');
+  });
+
+  it.each([['missing', 0, true], ['missing', 1, false], ['unknown', 0, false], ['provided', 0, false]] as const)(
+    'shows the standards gap for saved presence %s and %s enabled rules only when applicable', (presence, enabledStandardRuleCount, shown) => {
+      const result = buildCheckResult({
+        check: check({ mode: 'code', autoTestId: undefined }), review: review(), findings: [], autoTest: null, requirements: [],
+        evidenceAssessment: { id: 'assessment', projectId: 'p1', reviewId: 'r1', reviewType: 'code_review', readiness: 'ready',
+          assessedAt: '', artifactCount: 3, availableArtifactCount: 3, staleArtifactCount: 0, confirmedRequirementCount: 0,
+          enabledStandardRuleCount, gaps: [], contradictions: [], governance: { scopeComplete: false,
+            categories: [{ kind: 'standards', presence, quality: 'unchecked', items: [] }] } },
+      });
+      expect(result.codeGaps.some(gap => gap.startsWith('Coding standards are missing'))).toBe(shown);
+      expect(result.verdict).toBe(shown ? 'The check finished with gaps.' : 'No problems found.');
+    },
+  );
+
   it('groups browser-proven and code problems, counts only open findings, and writes the verdict', () => {
     const result = buildCheckResult({
       check: check(),

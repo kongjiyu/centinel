@@ -29,7 +29,8 @@ import { useCheckLibrary } from '../check/CheckSourceLibrary';
 import { ProjectSidePanel } from './ProjectSidePanel';
 import { ProjectCheckCard } from './ProjectCheckCard';
 import { ConversationTurn } from './ConversationTurn';
-import { BrowserWorkSection } from './CheckWorkActivity';
+import { BrowserWorkSection, ReadinessWork, WorkRow } from './CheckWorkActivity';
+import { assessCheckReadiness, checkingSources, requireUnpausedReadiness, type CheckReadiness } from '../../check/readiness';
 import { ConversationMessage, copyConversationText, MessageTime } from './ConversationMessage';
 import { eligibleReplySource, type ProblemAttachment, readConversationDraft, rememberAcknowledgedRequest, replyExcerpt, conversationQuestionOptions, useConversationRequests, writeConversationDraft } from '../../check/conversation';
 import type { ConversationRequest } from '../../check/conversationTypes';
@@ -141,9 +142,11 @@ function IconAction({ icon, label, onClick, shape, pressed }: { icon: typeof Che
   );
 }
 
-function SessionTurn({ session, prefs, onChange, onRerun, card }: {
+function SessionTurn({ session, prefs, onChange, onRerun, card, readiness, startedAt }: {
   session: AutoTestSession; prefs: ReturnType<typeof useProjectPrefs>;
   card?: ReactNode;
+  readiness?: CheckReadiness;
+  startedAt?: string;
   onChange(ref: AutoTestRef & { name: string }): void; onRerun(ref: AutoTestRef & { name: string }): void;
 }) {
   const active = isActive(session);
@@ -161,9 +164,9 @@ function SessionTurn({ session, prefs, onChange, onRerun, card }: {
     ...(answerOnly ? [session.reply!] : []),
     ...(session.stage === 'failed' && session.error ? [friendlyError(session.error.message)] : []),
   ].join('\n\n');
-  const elapsed = (active ? now : Date.parse(session.updatedAt)) - Date.parse(session.createdAt);
+  const elapsed = (active ? now : Date.parse(session.updatedAt)) - Date.parse(startedAt ?? session.createdAt);
   const showWork = workOpen;
-  const hasWork = active || !!opening || !!changes || !!session.repository || !!session.launch || !!session.exploration || session.tests.length > 0 || session.dropped.length > 0;
+  const hasWork = !!readiness || active || !!opening || !!changes || !!session.repository || !!session.launch || !!session.exploration || session.tests.length > 0 || session.dropped.length > 0;
   useEffect(() => {
     if (!copyStatus) return;
     const timer = setTimeout(() => setCopyStatus(''), 1800);
@@ -172,6 +175,7 @@ function SessionTurn({ session, prefs, onChange, onRerun, card }: {
 
   const work = (
     <div className="pc-work">
+      {readiness && <ul className="pc-activity-list" aria-label="Saved activity"><WorkRow><ReadinessWork readiness={readiness} /></WorkRow></ul>}
       {opening && !answerOnly && <p className="pc-ai-text"><InlineText text={opening} /></p>}
       {changes && (changes.added.length > 0 || changes.removed.length > 0) && (
         <ul className="pc-diff">
@@ -261,6 +265,10 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
   const [answeredMode, setAnsweredMode] = useState<{ projectId: string; ownerId: string; mode: 'code' | 'both' }>();
   const [pending, setPending] = useState<Pending | null>(null);
   const [sending, setSending] = useState(false);
+  const [browserPreparation, setBrowserPreparation] = useState<{ text: string; at: string; readiness: CheckReadiness }>();
+  const browserPreparationRun = useRef<AbortController>();
+  const browserPreparationNow = useTicker(!!browserPreparation);
+  useEffect(() => () => browserPreparationRun.current?.abort(), [project.id]);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string>();
   const [dismissedQuestionId, setDismissedQuestionId] = useState<string>();
@@ -310,10 +318,14 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
   const timeline = useMemo(() => {
     const turns = sessions.filter(session => conversational(session)
       && !checks.some(check => check.autoTestId === session.id && check.id !== browserTurnCheckId(session)))
-      .map(session => ({ at: session.createdAt, key: `s:${session.id}`, session,
-        browserCard: session.tests.length ? checks.find(check => check.id === browserTurnCheckId(session)) ?? browserTurnCheck(session, project.name) : null }));
+      .map(session => {
+        const storedCheck = checks.find(check => check.id === browserTurnCheckId(session));
+        const card = session.tests.length ? browserTurnCheck(session, project.name) : null;
+        return { at: storedCheck?.createdAt ?? session.createdAt, key: `s:${session.id}`, session, storedCheck,
+          browserCard: card && storedCheck ? { ...storedCheck, title: card.title } : card };
+      });
     const notes = prefs.notes.map(note => ({ at: note.at, key: `n:${note.id}`, note }));
-    const browserCardsInTurns = new Set(turns.map(turn => turn.browserCard?.id));
+    const browserCardsInTurns = new Set(turns.map(turn => browserTurnCheckId(turn.session)));
     const requestIds = new Set(conversationRequests.records.map(request => 'request-' + request.id));
     const cards = checks.filter(check => !browserCardsInTurns.has(check.id) && !requestIds.has(check.id)).map(check => ({ at: check.createdAt, key: 'c:' + check.id, check }));
     const requests = conversationRequests.records.map(request => ({ at: request.createdAt, key: 'r:' + request.id, request,
@@ -446,16 +458,29 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
       startCheck(job.checkInput, { api, projects: () => projects });
       return;
     }
+    if (browserPreparationRun.current) return;
+    const controller = new AbortController();
+    browserPreparationRun.current = controller;
+    const at = new Date().toISOString();
+    const text = 'rerun' in job ? `Run again: ${job.rerun.map(item => item.name).join(', ')}` : job.text;
+    setBrowserPreparation({ text, at, readiness: { state: 'checking' } });
+    jumpToLatest();
     setSending(true);
     setError(null);
     try {
+      const readiness = await assessCheckReadiness(api, project.id, controller.signal);
+      setBrowserPreparation({ text, at, readiness });
+      requireUnpausedReadiness(readiness);
       const session = 'rerun' in job
         ? await api.startAutoTest(project.id, { rerun: job.rerun.map(({ sessionId, testId }) => ({ sessionId, testId })), lanes: 1, startupPermission: prefs.mode })
         : await api.startAutoTest(project.id, { request: job.text, ...(job.base ? { base: { sessionId: job.base.sessionId, testId: job.base.testId } } : {}), lanes: 1, startupPermission: prefs.mode });
+      saveCheck({ ...browserTurnCheck(session, project.name), createdAt: at, readiness });
       setSessions(current => [session, ...current.filter(item => item.id !== session.id)]);
     } catch (cause) {
-      addNote(project.id, userFacingError(cause, 'Centinel could not start that. Try again.'));
+      if (!controller.signal.aborted) addNote(project.id, userFacingError(cause, 'Centinel could not start that. Try again.'));
     } finally {
+      browserPreparationRun.current = undefined;
+      setBrowserPreparation(undefined);
       setSending(false);
     }
   };
@@ -742,10 +767,12 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
         replySelection: replySelection?.projectId === project.id && replySelection.ownerId === historyOwner ? replySelection : null,
         inputRef, sending, send, runFullCheck, savedChecks, onFocus: () => setSideChoice({ scope: panelScope, open: false }), onSent: jumpToLatest,
         answeredMode: answeredMode?.projectId === project.id && answeredMode.ownerId === historyOwner ? answeredMode : undefined,
-        stop: stoppable ? { busy: stopping, run: () => void stopWork() } : undefined,
+        stop: browserPreparation?.readiness.state === 'checking' ? { busy: false, run: () => browserPreparationRun.current?.abort() }
+          : stoppable ? { busy: stopping, run: () => void stopWork() } : undefined,
         skipQuestion: pendingQuestion ? () => skipQuestion(pendingQuestion) : undefined,
         question: pendingQuestion ? <ConversationQuestion key={pendingQuestion.request.pendingQuestionId ?? pendingQuestion.request.id} request={pendingQuestion.request} question={'question' in pendingQuestion ? pendingQuestion.question : undefined}
           options={'options' in pendingQuestion ? pendingQuestion.options : undefined} deadlineAt={questionDeadlineAt}
+          savedChecks={[...checks, ...savedChecks]}
           onFullCheck={hasFolder ? focus => runFullCheckFromQuestion(pendingQuestion, focus) : undefined} onAnswered={updated => {
             if (updated.resolvedCheckMode && updated.ownerId === historyOwner) {
               setAnsweredMode({ projectId: updated.projectId, ownerId: updated.ownerId, mode: updated.resolvedCheckMode });
@@ -769,7 +796,8 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
     sidebar={<ProjectSidePanel project={project} latest={panelLatest} onOpen={openLatest} checkLabel={panelRecord ? panelRecord.title || focusData?.review?.name || checkName(panelRecord) : undefined} open={sideOpen} onToggle={() => toggleSide(!sideOpen)}
       loadError={focusData?.loadError} sourceReminder={sourceReminder}
       artifacts={artifacts} onSourcesChanged={loadArtifacts} codeFiles={codeFiles} mode={prefs.mode}
-      accountGiven={prefs.accountReminderShown} checks={checks} onNavigate={onNavigate} onRunFullCheck={() => { runFullCheck(); }} onRunAgain={runAgain} onOpenCheck={openCheck} onAsk={askAbout} evidenceAssessment={focusData?.evidenceAssessment} />}>
+      accountGiven={prefs.accountReminderShown} checks={checks} onNavigate={onNavigate} onRunFullCheck={() => { if (runFullCheck()) toggleSide(false); }}
+      onRunAgain={runAgain} onOpenCheck={openCheck} onAsk={askAbout} evidenceAssessment={focusData?.evidenceAssessment} />}>
       <div className="ck-screen"><section className="ck-panel pc-response" aria-label={`Conversation about ${project.name}`}>
           <CheckProjectHeader check={{ projectId: project.id, projectName: project.name }} project={project} onNavigate={onNavigate} library={library}
             projectAction={<button type="button" className="ck-toolbar-item" data-default onClick={() => { runFullCheck(); }} disabled={!hasFolder} aria-label="Run a full check"
@@ -878,11 +906,22 @@ export function ProjectConversationScreen({ project, projects, onNavigate, pendi
                 onQuote={replySources.has(item.request.id) ? () => quoteTurn(item.request.id) : undefined} />
               : 'session' in item
               ? <div key={item.key} className="pc-timeline-item" data-conversation-key={item.key}><SessionTurn session={item.session} prefs={prefs}
+                  readiness={item.storedCheck?.readiness} startedAt={item.storedCheck?.createdAt}
                   card={item.browserCard && <ProjectCheckCard check={item.browserCard} onNavigate={onNavigate} onOpen={openCheck} externalProgress />}
                   onChange={ref => { setBase(ref); inputRef.current?.focus(); }}
                   onRerun={ref => submit({ rerun: [ref] })} />
               </div>
               : <p key={item.key} className="pc-note" data-conversation-key={item.key}><Icon icon={Info} />{item.note.text}</p>)}
+            {browserPreparation && <div className="pc-turn">
+              <ConversationMessage text={browserPreparation.text} at={browserPreparation.at} />
+              <details className="pc-progress pc-combined-progress" open>
+                <summary className="pc-progress-summary"><Icon icon={LoaderCircle} className="ci-spin" />
+                  <span>Working for {workedFor(browserPreparationNow - Date.parse(browserPreparation.at))}</span>
+                  <span className="pc-current-activity">{browserPreparation.readiness.state === 'checking' ? checkingSources : 'Starting the Browser Check'}</span>
+                </summary>
+                <ul className="pc-activity-list" aria-label="Current activity"><WorkRow><ReadinessWork readiness={browserPreparation.readiness} /></WorkRow></ul>
+              </details>
+            </div>}
             {pending && <div className="pc-msg is-me">{'rerun' in pending ? `Run again: ${pending.rerun.map(item => item.name).join(', ')}` : pending.text}</div>}
             {pending && (
               <div className="pc-turn">

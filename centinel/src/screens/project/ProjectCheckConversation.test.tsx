@@ -66,6 +66,35 @@ beforeEach(() => {
     createdAt: review.createdAt, updatedAt: review.updatedAt, mode: 'code', phase: 'done', documents: [], focus: 'Review orders', notes: [] });
 });
 
+it('puts source assessment before Check actions and shows only confirmed source gaps', async () => {
+  const id = '66666666-6666-4666-8666-666666666666';
+  const at = '2026-11-18T02:00:04Z';
+  const running: ConversationRequest = { ...accepted({ id, text: 'Review catalogue', mode: 'code', permission: 'auto', references: [] }),
+    state: 'running', readiness: { state: 'checking' }, events: [{ at, stage: 'checking_project_sources' }] };
+  vi.mocked(api.conversationRequests).mockResolvedValue([running]);
+  const user = userEvent.setup();
+  render(<Workspace />);
+  await returnToConversation(user);
+  const working = await screen.findByRole('button', { name: /Working for.*Checking project sources/ });
+  const turn = within(working.closest('.pc-conversation-request') as HTMLElement);
+  await user.click(working);
+  expect(turn.getByRole('list', { name: 'Saved activity' })).toHaveTextContent('Checking project sources');
+  expect(turn.queryByText('Started the Code Review')).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Readiness' })).not.toBeInTheDocument();
+
+  vi.mocked(api.conversationRequests).mockResolvedValue([{ ...running, revision: 2, state: 'completed', action: 'code', reviewId,
+    readiness: { state: 'completed', missing: ['requirements', 'design'] },
+    events: [...running.events, { at, stage: 'checked_project_sources' }, { at, stage: 'child_admitted' }] }]);
+  await user.click(await turn.findByRole('button', { name: /Worked for/, expanded: false }, { timeout: 4000 }));
+  const activity = turn.getByRole('list', { name: 'Saved activity' });
+  const text = activity.textContent ?? '';
+  expect(text.indexOf('Checked project sources')).toBeLessThan(text.indexOf('Started the Code Review'));
+  expect(activity).toHaveTextContent('Requirements are missing');
+  expect(activity).toHaveTextContent('Design documentation is missing');
+  expect(activity).not.toHaveTextContent('Coding standards are missing');
+  expect(screen.queryByText('Assessment is current.')).not.toBeInTheDocument();
+});
+
 it.each([
   { status: 'cancelled', stage: 'cancelled', providerPaused: false },
   { status: 'blocked', stage: 'freezing_sources', providerPaused: false },
@@ -372,24 +401,27 @@ it('renders the agent’s contextual choices and a custom answer for attached ev
   expect(api.sendConversationRequest).not.toHaveBeenCalled();
 });
 
-it('closes the question and sends a fresh message even if the old service cannot save the skip', async () => {
+it.each([
+  { message: 'order page conduct review will do no need browser check', expected: { mode: 'code', references: [] } },
+  { message: 'Explain what the last saved check covered.', expected: { references: [expect.objectContaining({ checkId: 'check-one', reviewId })] } },
+])('closes the question and sends $message even if saving the skip fails', async ({ message, expected }) => {
   const text = 'Which sign-in behavior should I verify?';
   const question = { id: 'skip-question', createdAt: '2026-11-18T02:00:00Z', text, options: ['Check sign-in', 'Check sign-out'] };
   const record = { ...accepted({ id: 'skip-request', text: 'Check sign-in.', mode: 'both', permission: 'ask', references: [] }),
     state: 'completed' as const, action: 'clarify' as const, reply: text, pendingQuestionId: question.id, questions: [question] };
   let rejectSkip!: (error: Error) => void;
+  let acknowledgeSend!: () => void;
   vi.mocked(api.conversationRequests).mockResolvedValue([record]);
   vi.mocked(api.skipConversationQuestion).mockImplementationOnce(() => new Promise((_, reject) => { rejectSkip = reject; }));
-  vi.mocked(api.sendConversationRequest).mockImplementation(async (_, input) => ({
+  vi.mocked(api.sendConversationRequest).mockImplementation((_, input) => new Promise(resolve => { acknowledgeSend = () => resolve({
     ...accepted(input), createdAt: '2026-11-18T02:01:00Z', updatedAt: '2026-11-18T02:01:00Z',
-  }));
+  }); }));
   const user = userEvent.setup();
   render(<Workspace />);
   await returnToConversation(user);
   const card = await screen.findByRole('region', { name: text });
   const composer = screen.getByRole('textbox', { name: 'Message to Centinel' });
   const send = within(composer.closest('form')!).getByRole('button', { name: 'Send' });
-  const message = 'order page conduct review will do no need browser check';
   await user.type(composer, message);
   expect(card).toBeVisible();
   expect(api.skipConversationQuestion).not.toHaveBeenCalled();
@@ -398,13 +430,37 @@ it('closes the question and sends a fresh message even if the old service cannot
   expect(api.skipConversationQuestion).toHaveBeenLastCalledWith(project.id, record.id, question.id, record.revision);
   expect(api.sendConversationRequest).toHaveBeenCalledOnce();
   expect(api.sendConversationRequest).toHaveBeenCalledWith(project.id, expect.objectContaining({
-    text: message, mode: 'code', references: [],
+    text: message, ...expected,
   }));
   rejectSkip(Object.assign(new Error('Not found'), { status: 404 }));
+  acknowledgeSend();
   expect(api.answerConversationQuestion).not.toHaveBeenCalled();
-  expect(composer).toHaveValue('');
+  await waitFor(() => expect(composer).toHaveValue(''));
+  expect(screen.queryByRole('heading', { name: 'Which Check do you mean?' })).not.toBeInTheDocument();
   expect(screen.queryByText(/could not skip the question/)).not.toBeInTheDocument();
   expect(await screen.findByText(message)).toBeVisible();
+});
+
+it('sends the project’s saved Check reference with a typed Check ID answer', async () => {
+  const check = listChecks()[0];
+  const text = 'Which saved "Order Access" check do you mean? Select it or give its Check ID.';
+  const question = { id: 'check-question', createdAt: '2026-11-18T02:00:00Z', text, options: [] };
+  const record = { ...accepted({ id: 'check-request', text: 'Explain a finding in Order Access.', mode: 'code', permission: 'ask', references: [] }),
+    state: 'completed' as const, action: 'clarify' as const, reply: text, pendingQuestionId: question.id, questions: [question] };
+  vi.mocked(api.conversationRequests).mockResolvedValue([record]);
+  const answer = { kind: 'custom' as const, text: check.id, automatic: false, answeredAt: question.createdAt };
+  vi.mocked(api.answerConversationQuestion).mockResolvedValue({ ...record, revision: 2, pendingQuestionId: undefined,
+    questions: [{ ...question, answer }] });
+  const user = userEvent.setup();
+  render(<Workspace />);
+  await returnToConversation(user);
+  const card = within(await screen.findByRole('region', { name: text }));
+  await user.click(card.getByRole('radio', { name: 'Other option' }));
+  await user.type(card.getByRole('textbox', { name: 'Your preference' }), check.id);
+  await user.click(card.getByRole('button', { name: 'Send' }));
+  expect(api.answerConversationQuestion).toHaveBeenCalledWith(project.id, record.id, expect.objectContaining({
+    answer: { kind: 'custom', text: check.id }, checkReference: { checkId: check.id, reviewId, checkFocus: check.focus },
+  }));
 });
 
 it.each(['question', 'chat'])('starts a focused full check when explicitly requested from %s', async source => {

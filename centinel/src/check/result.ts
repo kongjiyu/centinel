@@ -8,6 +8,7 @@ import { parseReviewProgress } from '../reviewViewModel';
 import { deriveRiskLevelWithFallback, riskLevelRank, type RiskLevel } from '../riskPolicy';
 import type { EvidenceSufficiencyAssessment, Finding, Requirement, StaticSession } from '../types';
 import type { CheckRecord } from './types';
+import { missingStandardsGap, readinessGaps } from './readiness';
 
 /**
  * Result model for one Check (DESIGN.md §4.3 and §5). Every value comes from the
@@ -275,7 +276,7 @@ export function buildCheckResult(input: {
   const proven = tests.filter(test => test.state === 'failed').map(test => ({ ...browserProblem(test), ...(autoTest ? { testRef: { sessionId: autoTest.id, testId: test.id, reusable: !test.kind && Array.isArray(test.controls) && test.checks.length > 0 } } : {}) }));
   const passedBrowserTests = tests.filter(test => test.state === 'passed').length;
 
-  const codeGaps: string[] = check.notes.filter(note => !/^Browser tests/i.test(note));
+  const codeGaps: string[] = [...new Set([...check.notes.filter(note => !/^Browser tests/i.test(note)), ...readinessGaps(check.readiness)])];
   const browserGaps: string[] = check.notes.filter(note => /^Browser tests/i.test(note));
   if (review && codeState === 'failed') {
     const blockingGaps = input.evidenceAssessment?.gaps.filter(gap => gap.severity === 'blocking') ?? [];
@@ -292,6 +293,11 @@ export function buildCheckResult(input: {
   const reviewLimits = timeouts.map(part => `${unverifiedPartLocation(part)}: ${unverifiedPartReason(part)}`);
   for (const gap of input.evidenceAssessment?.gaps ?? []) {
     if (gap.code === 'pdf_visual_content_unverified') codeGaps.push(gap.detail);
+  }
+  const evidenceAssessment = input.evidenceAssessment;
+  if (!check.readiness && codeState === 'done' && evidenceAssessment?.governance?.categories.some(category => category.kind === 'standards' && category.presence === 'missing')
+    && evidenceAssessment.enabledStandardRuleCount === 0) {
+    codeGaps.push(missingStandardsGap);
   }
   if (autoTest?.error && (browserState === 'failed' || browserState === 'paused')) {
     const fallback = (check.requestedMode ?? check.mode) === 'both' && browserStartupFailed(autoTest);

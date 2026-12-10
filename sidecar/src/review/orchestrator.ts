@@ -24,6 +24,7 @@ import type { Artifact } from '../artifacts.js';
 import type { RetrievedContext } from './contextTypes.js';
 import type { Finding as DeterministicFinding } from '../staticEngine.js';
 import { GOVERNANCE_SCHEMA, GOVERNANCE_SYSTEM, governanceInput, validateGovernance } from './artifactGovernance.js';
+import { checkCodingStandards, PREFER_CONST_RULE } from './codingStandardChecks.js';
 import type { ConfiguredTextModelProvider } from './modelProvider.js';
 import { MAX_MODEL_ATTEMPTS, ModelProviderError, ReviewCancelledError, runModelOperation } from './retry.js';
 import { reviewProviderPause } from './providerPause.js';
@@ -34,7 +35,7 @@ import { toModelUsageRecord } from './usageAudit.js';
 import { compactAnalysisMapForPrompt, deterministicFactsForPacket } from './promptContextCompaction.js';
 import { assertPreparedIteration, prepareReviewIteration } from './iteration.js';
 
-export const STATIC_REVIEW_MODEL_POLICY_VERSION = 'review-2026-12-09-document-defects-v27';
+export const STATIC_REVIEW_MODEL_POLICY_VERSION = 'review-2026-12-09-coding-standards-v28';
 const SEMANTIC_SUPPORT_CHALLENGE_RESERVE = 2;
 const SEMANTIC_SUPPORT_GENERATION_LIMIT = MAX_MODEL_ATTEMPTS - SEMANTIC_SUPPORT_CHALLENGE_RESERVE;
 
@@ -1069,6 +1070,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
           sourceVersion: artifact?.contentHash ?? null,
         };
       });
+      deterministic.push(...checkCodingStandards(evidenceArtifacts));
       completedStages.push('deterministic_analysis');
 
       await this.checkpoint(lease, 'model_analysis', completedStages);
@@ -1089,7 +1091,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
       const batches = [...plannedBatches].sort((a, b) => phaseOrder[phaseFor(a)] - phaseOrder[phaseFor(b)]);
       const governanceStage = 'model_analysis:artifact_governance';
       const governance = governanceInput(evidenceArtifacts);
-      const governancePrompt = JSON.stringify(governance);
+      const governancePrompt = compactCanonicalJson(governance);
       const documentIds = new Set(evidenceArtifacts.filter(isAssessmentDocument).map(source => source.artifact.id));
       const governanceDocument = governance.sources.find(source => documentIds.has(source.artifactId) && source.text.trim());
       const jobs: Array<{ batch: typeof batches[number]; index: number } | null> = batches.map((batch, index) => ({ batch, index }));
@@ -2175,7 +2177,9 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
       await this.progress(review, 'persisting_evidence', completedStages);
       const locations = await harness.step('persisting_evidence', 'validate_locations', { candidateCount: model.length }, async () => ({ findings: model, verifiedLocations: model.length, rejectedLocations: 0 }), value => ({ verifiedLocations: value.verifiedLocations, rejectedLocations: value.rejectedLocations }));
       const reviewedRules = modelStatus === 'succeeded' && !deterministicAlreadyPersisted
-        ? retainCorroboratedRuleFindings(deterministic, locations.findings.filter(finding => !needsCitationVerification(finding)))
+        ? [...deterministic.filter(finding => finding.ruleId === PREFER_CONST_RULE),
+          ...retainCorroboratedRuleFindings(deterministic.filter(finding => finding.ruleId !== PREFER_CONST_RULE),
+            locations.findings.filter(finding => !needsCitationVerification(finding)))]
         : deterministic;
       const normalized = await harness.step('persisting_evidence', 'deduplicate_findings', { deterministic: reviewedRules.length, model: model.length }, async () => normalizeAndDeduplicateFindings(reviewedRules, locations.findings, mergeOptions), value => ({ retained: value.all.length, droppedModel: value.droppedModel.length, mergedObservations: value.mergedObservationCount }));
       finalFindings = normalized;
@@ -2221,6 +2225,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
     } catch (error) {
       const current = await this.deps.repository.getReview(review.id);
       if (leaseLost || error instanceof ReviewLeaseLostError) return current ?? review;
+      const adapterSavedCount = deterministicAlreadyPersisted ? deterministic.filter(finding => finding.ruleId !== PREFER_CONST_RULE).length : 0;
       if (isAbortLike(error) || signal.aborted || current?.status === 'cancelled') {
         const reason = signal.reason instanceof ReviewCancelledError ? signal.reason.message : current?.failureReason || 'Cancelled by user';
         const retained = finalFindings ?? normalizeAndDeduplicateFindings(deterministic, model.filter(finding => !needsCitationVerification(finding)), mergeOptions);
@@ -2231,7 +2236,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
           const cancelled = await this.deps.repository.transitionReview(review.id, ['queued', 'running', 'cancelled'], {
             status: 'cancelled', failureReason: reason, modelStatus: 'partial',
             modelFindingCount: retained.model.filter(finding => savedFindings.has(finding)).length,
-            deterministicFindingCount: deterministicAlreadyPersisted ? deterministic.length : retained.deterministic.filter(finding => savedFindings.has(finding)).length,
+            deterministicFindingCount: adapterSavedCount + retained.deterministic.filter(finding => savedFindings.has(finding)).length,
             progress: { ...stageProgress('cancelled', completedStages, this.now), ...coverageGaps },
             summary: retentionFailed ? 'Some findings verified before cancellation could not be saved.' : 'Verified findings before cancellation were retained.',
             updatedAt: this.now().toISOString(),
@@ -2244,7 +2249,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
       if (error instanceof InvalidModelAssessmentError) {
         const retained = normalizeAndDeduplicateFindings(deterministic, model, mergeOptions);
         let retentionFailed = false;
-        let savedDeterministicCount = deterministicAlreadyPersisted ? retained.deterministic.length : 0;
+        let savedDeterministicCount = adapterSavedCount;
         let savedModelCount = 0;
         try {
           await this.persistFindings(review, retained.all, deterministicAlreadyPersisted);
@@ -2271,7 +2276,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
       }
       if (pause) {
         const retained = normalizeAndDeduplicateFindings(deterministic, model, mergeOptions);
-        let retainedCount = deterministicAlreadyPersisted ? deterministic.length : 0;
+        let retainedCount = adapterSavedCount;
         let retainedModelCount = 0;
         let retentionFailed = false;
         try {
@@ -2294,11 +2299,12 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
       }
       const blocked = error instanceof EvidenceInsufficientError;
       let partialModelCount = 0;
-      let partialDeterministicCount = deterministicAlreadyPersisted ? deterministic.length : 0;
+      let partialDeterministicCount = adapterSavedCount;
       let partialRetentionFailed = false;
       // A later request cannot erase independently validated earlier batches.
       // Failed/blocked execution still cannot resolve findings by absence.
-      if (model.length) {
+      const hasPartialEvidence = model.length > 0 || deterministic.some(finding => finding.ruleId === PREFER_CONST_RULE);
+      if (hasPartialEvidence) {
         const retained = normalizeAndDeduplicateFindings(deterministic, model, { consolidateReviewObservations: true });
         try {
           await this.persistFindings(review, retained.all, deterministicAlreadyPersisted);
@@ -2321,7 +2327,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
         : errorMessage(error);
       const terminal = await this.deps.repository.transitionReview(review.id, ['queued', 'running'], {
         status: blocked ? 'blocked' : 'failed',
-        ...(model.length ? { modelStatus: 'partial' as const, modelFindingCount: partialModelCount, deterministicFindingCount: partialDeterministicCount } : {}),
+        ...(hasPartialEvidence ? { modelStatus: 'partial' as const, modelFindingCount: partialModelCount, deterministicFindingCount: partialDeterministicCount } : {}),
         failureReason: terminalErrorMessage,
         summary: blocked
           ? `Review blocked by evidence sufficiency (${evidenceAssessment?.gaps.length ?? (error instanceof EvidenceInsufficientError ? error.assessment?.gaps.length : 0) ?? 0} gap(s)).`
@@ -2409,7 +2415,7 @@ export class StaticReviewOrchestratorService implements StaticReviewOrchestrator
     for (const finding of findings) {
       // The legacy deterministic adapter already persisted its own rows. A
       // Supabase repository receives all normalized findings exactly once.
-      if (saved?.has(finding) || deterministicAlreadyPersisted && finding.source === 'deterministic') continue;
+      if (saved?.has(finding) || deterministicAlreadyPersisted && finding.source === 'deterministic' && finding.ruleId !== PREFER_CONST_RULE) continue;
       await this.deps.repository.saveFinding({
         ...finding,
         fingerprint: finding.fingerprint ?? findingFingerprint(finding),

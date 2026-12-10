@@ -3,6 +3,7 @@ import type { Artifact } from '../../src/artifacts.js';
 import type { AuthenticatedRequest } from '../../src/auth/gateway.js';
 import { emptyReadiness, ProjectReadinessCoordinator, type ReadinessDependencies, type ReadinessJob, type ReadinessIndex } from '../../src/readiness/service.js';
 import type { ReadinessAssessment } from '../../src/readiness/types.js';
+import { waitForCheckReadiness } from '../../src/readiness/beforeCheck.js';
 
 const projectId = 'project-1';
 
@@ -46,6 +47,49 @@ function dependencies(
 const auth = { userId: 'member-1', client: {} } as unknown as AuthenticatedRequest;
 
 describe('Readiness frozen source batch reads', () => {
+  it('joins a pending pre-Check assessment and starts a fresh one for the next Check', async () => {
+    const { dependencySet, store, getCurrent } = dependencies(indexOf(1));
+    const coordinator = new ProjectReadinessCoordinator(dependencySet);
+    const first = await coordinator.request(auth, projectId, 'before_check');
+    const joined = await coordinator.request(auth, projectId, 'before_check');
+    expect(joined.requestId).toBe(first.requestId);
+    await coordinator.waitForIdle();
+    expect(dependencySet.assess).toHaveBeenCalledTimes(1);
+    expect(getCurrent()?.status).toBe('completed');
+    const next = await coordinator.request(auth, projectId, 'before_check');
+    expect(next.requestId).not.toBe(first.requestId);
+    expect((await coordinator.status(auth, projectId)).status).toMatch(/queued|running/);
+    await coordinator.waitForIdle();
+    expect(dependencySet.assess).toHaveBeenCalledTimes(2);
+    await store.save({ ...getCurrent()!, status: 'paused', errorCode: 'credits_exhausted' });
+    expect((await coordinator.status(auth, projectId)).status).toBe('paused');
+    expect(dependencySet.assess).toHaveBeenCalledTimes(2);
+    expect((await coordinator.request(auth, projectId, 'before_check')).status).toBe('queued');
+    await coordinator.waitForIdle();
+    expect(dependencySet.assess).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([false, true])('reports only current, confirmed missing categories (stale: %s)', async stale => {
+    const snapshot: ReadinessAssessment = {
+      id: 'assessment', projectId, sourceFingerprint: 'sources', assessedAt: '2026-12-09',
+      categories: [
+        { id: 'requirements', label: 'Requirements', state: 'missing', sourceCount: 0, checksPassed: 0, checksTotal: 1, gapIds: ['req'] },
+        { id: 'design', label: 'Design', state: 'incomplete', sourceCount: 1, checksPassed: 0, checksTotal: 1, gapIds: ['design'] },
+        { id: 'standards', label: 'Coding standards', state: 'completed', sourceCount: 1, checksPassed: 1, checksTotal: 1, gapIds: [] },
+      ],
+      findings: [
+        { id: 'req', category: 'requirements', title: 'Missing', description: '', recommendation: '', severity: 'warning', references: [] },
+        { id: 'design', category: 'design', title: 'Unreadable', description: '', recommendation: '', severity: 'warning', references: [] },
+      ],
+    };
+    const status = { ...emptyReadiness(projectId), status: 'completed' as const, snapshot, stale };
+    const refresh = vi.fn();
+    expect(await waitForCheckReadiness(projectId, async () => status, refresh)).toEqual({
+      state: stale ? 'unavailable' : 'completed', missing: stale ? [] : ['requirements'],
+    });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it('reads every selected artifact with at most four concurrent operations and stable input order', async () => {
     const index = indexOf(11);
     let active = 0;

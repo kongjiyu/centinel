@@ -5,10 +5,11 @@ import { DynamicContractError } from '../dynamic/types.js';
 import { browserTargets, clarifiedBrowserTarget } from './verification.js';
 import { compactCanonicalJson } from '../report/canonical.js';
 import { isSavedObjectiveOnlyQuestion, presentBrowserCoverage, presentCheckStatus, presentSavedSelection, SOURCE_EXCERPT_UNAVAILABLE } from './savedExplanation.js';
-import { asksForProjectCoverage, asksForProjectStatus, asksForSavedCheckScope, conversationApproval, conversationQuestionOptions, isCheckModeQuestion, isCodeReviewChoice, namedReviewCheckMode, namedReviewScope, requestsCodeReviewWithoutBrowser, requestsExplicitCodeCheck, requestsFullCheck } from './intent.js';
+import { asksForProjectCoverage, asksForProjectStatus, asksForSavedCheckScope, asksWhichSavedCheck, conversationApproval, conversationQuestionOptions, isCheckModeQuestion, isCodeReviewChoice, namedReviewCheckMode, namedReviewScope, requestsCodeReviewWithoutBrowser, requestsExplicitCodeCheck, requestsFullCheck } from './intent.js';
 import { resolveAttachmentNames } from './attachmentNames.js';
 import { ReviewCancelledError } from '../review/retry.js';
 import { visualReadFor } from './pdfAttachment.js';
+import { CHECK_ID, findSavedCheckReference, type ProjectConversationContext } from './projectContext.js';
 
 export type Evidence = { id: string; text: string; hash: string; artifactId?: string; versionId?: string; unavailable?: boolean; kind?: 'prior_reply' };
 export type ConversationPlan = { action: NonNullable<ConversationRequest['action']>; reply: string; replyFormat?: 'markdown'; citations: string[]; scope: string[]; explanation?: ConversationRequest['explanation']; questionOptions?: string[] };
@@ -19,15 +20,17 @@ export type ConversationDeps = {
   authorize(projectId: string): Promise<void>;
   resolve(projectId: string, references: ConversationReference[], signal: AbortSignal, text: string): Promise<Evidence[]>;
   coverage?(projectId: string, signal: AbortSignal): Promise<string>;
+  projectContext?(record: ConversationRequest, signal: AbortSignal): Promise<ProjectConversationContext>;
   plan(record: ConversationRequest, evidence: Evidence[], signal: AbortSignal, earlierTurns: Evidence[], clarifyMode?: 'code' | 'browser'): Promise<unknown>;
+  beforeCheck?(projectId: string, signal: AbortSignal): Promise<Exclude<NonNullable<ConversationRequest['readiness']>, { state: 'checking' }>>;
   execute(record: ConversationRequest, signal: AbortSignal, checkpoint: (patch: Partial<ConversationRequest>) => Promise<void>): Promise<void>;
   cancel(record: ConversationRequest): Promise<void>;
   held(projectId: string): boolean;
 };
 const terminal = new Set(['completed', 'failed', 'paused', 'cancelled', 'interrupted']);
 const MAX_CONTEXT_CHARACTERS = 64_000;
-const MAX_RECALL_CHARACTERS = 8_000;
-const MAX_RECALLED_TURNS = 6;
+const MAX_RECALL_CHARACTERS = 12_000;
+const MAX_RECALLED_TURNS = 9;
 const MAX_QUESTIONS_PER_TURN = 2;
 const BROWSER_SCOPE_GUIDANCE = 'For a page-text check, send the page and the exact text it should show, in quotation marks. For example, check that the home page shows "Records". For a flow with multiple steps, send **Run a full check for the checkout flow** with your own focus. A full check runs Code and Browser.';
 const CODE_SCOPE_QUESTION = 'Which repository folder or file covers this Code check? Enter its path, or attach the relevant source files to a new message.';
@@ -43,6 +46,7 @@ export type AnswerConversationQuestionInput = {
   questionId: string;
   answer: ConversationQuestionAnswerInput;
   automatic?: boolean;
+  checkReference?: unknown;
 };
 
 export function conversationRequestText(record: ConversationRequest) {
@@ -101,7 +105,7 @@ async function recallEarlierTurns(record: ConversationRequest, store: Conversati
   let status: NonNullable<ConversationRequest['recall']>['status'] = 'loaded';
   let reviewPath: string | undefined;
   try {
-    const recent = await store.listEarlierCompleted(record.projectId, record.ownerId, record.createdAt, MAX_RECALLED_TURNS + 1);
+    const recent = await store.listEarlierTurns(record.projectId, record.ownerId, record.createdAt, MAX_RECALLED_TURNS + 1);
     const query = conversationExecutionText(record);
     const historical = /\b(?:earlier|previous|remember|before|last time)\b/i.test(query);
     const stop = new Set(['what', 'which', 'where', 'when', 'about', 'earlier', 'previous', 'remember', 'before', 'last', 'time', 'said', 'tell', 'check', 'please', 'could', 'would', 'that', 'this',
@@ -111,54 +115,63 @@ async function recallEarlierTurns(record: ConversationRequest, store: Conversati
       const words = new Set(`${row.input.text} ${row.continuation?.answer ?? ''} ${row.reply ?? ''}`.toLowerCase().match(/[a-z0-9]+/g));
       return terms.filter(term => words.has(term)).length;
     };
-    const eligible = (row: ConversationRequest) => row.ownerId === record.ownerId && row.projectId === record.projectId && row.state === 'completed'
-      && row.id !== record.id && Date.parse(row.createdAt) < Date.parse(record.createdAt) && !!row.reply && !row.pendingQuestionId
-      && !row.questions?.some(question => !question.answer && !question.skippedAt)
-      && (!conversationQuestionOptions(row).length || row.selectedOption !== undefined);
-    const matches = terms.length && (historical || recent.length > MAX_RECALLED_TURNS)
+    const eligible = (row: ConversationRequest) => row.ownerId === record.ownerId && row.projectId === record.projectId
+      && row.id !== record.id && Date.parse(row.createdAt) < Date.parse(record.createdAt);
+    const latest = recent.filter(eligible).slice(0, MAX_RECALLED_TURNS);
+    const matches = terms.length && (historical || latest.length === MAX_RECALLED_TURNS)
       ? await store.findEarlierCompleted?.(record.projectId, record.ownerId, record.createdAt, terms).catch(() => []) ?? [] : [];
     const older = matches.filter(row => eligible(row) && relevant(row) && !recent.some(item => item.id === row.id))
       .sort((a, b) => relevant(b) - relevant(a)).slice(0, 2);
-    const olderIds = new Set(older.map(row => row.id));
-    const candidates = [...recent.slice(0, 1), ...older, ...recent.slice(1)];
+    const candidates = [...latest, ...older];
     const rememberedPaths = new Set(candidates.flatMap(row => {
-      if (!eligible(row) || !relevant(row)) return [];
+      if (!eligible(row) || (!relevant(row) && !(latest.includes(row) && /\b(?:same|remember|earlier|previous|again|path|scope|folder|checkout)\b/i.test(query)))) return [];
       const manual = row.continuation?.answerKind === 'custom' && !row.continuation.automatic ? row.continuation.answer : undefined;
       const confirmed = manual && codeScopeAnswerText(manual);
       const path = (confirmed && namedReviewScope(confirmed)) || namedReviewScope(row.input.text);
-      return path && (relevant(row) >= 2 || path.split(/[./-]/).some(part => terms.includes(part))) ? [path] : [];
+      return path && (latest.includes(row) || relevant(row) >= 2 || path.split(/[./-]/).some(part => terms.includes(part))) ? [path] : [];
     }));
     if (rememberedPaths.size === 1) reviewPath = rememberedPaths.values().next().value;
-    const excerpt = (value: string) => {
+    const excerpt = (value: string, limit: number) => {
       const lower = value.toLowerCase();
       const match = terms.map(term => lower.indexOf(term)).find(index => index >= 0) ?? 0;
-      const start = Math.max(0, match - 300);
-      return value.slice(start, start + 900);
+      const start = Math.max(0, match - Math.floor(limit / 3));
+      return value.length <= limit ? value : value.slice(start, start + limit);
     };
+    const perTurn = Math.floor(budget / Math.max(1, latest.length));
     for (const row of candidates) {
-      if (!eligible(row)) continue;
-      // Keep prior discussion separate from executable evidence and frozen sources.
-      const options = conversationQuestionOptions(row);
+      const isRecent = latest.includes(row);
+      const remaining = budget - compactCanonicalJson(earlierTurns).length;
+      const limit = Math.min(isRecent ? perTurn : 2500, remaining - 1);
+      const reply = row.executionReply ?? row.reply;
       const checks = row.input.references.flatMap(ref => ref.checkId ? [{ id: ref.checkId, focus: ref.checkFocus }] : []);
-      const reply = row.executionReply ?? row.reply!;
-      const compacted = olderIds.has(row.id) && (row.input.text.length > 900 || reply.length > 900);
-      const turn = { request: compacted && row.input.text.length > 900 ? excerpt(row.input.text) : row.input.text,
-        reply: compacted && reply.length > 900 ? excerpt(reply) : reply,
-        ...(compacted ? { excerptsOnly: true } : {}), ...(checks.length ? { checks } : {}),
-        ...(row.selectedOption !== undefined ? { selectedOption: options[row.selectedOption] } : {}),
-        ...(row.questions?.length ? { clarifications: row.questions.map(question => ({ question: question.text,
-          ...(question.answer ? { answer: question.answer.text, automatic: question.answer.automatic } : {}) })) } : {}) };
-      const item = { id: 'conversation:' + row.id, text: compactCanonicalJson(turn), hash: hash(turn) };
-      if (earlierTurns.length >= MAX_RECALLED_TURNS) {
-        status = 'limited';
-        break;
+      const label = row.resolvedAttachmentNames?.find(Boolean) ?? row.input.referenceLabels?.find(Boolean)
+        ?? row.explanation?.sections[0]?.title;
+      const attachment = label ?? (row.input.references.some(ref => ref.findingId || ref.testId) ? 'Saved problem' : undefined);
+      const excerptUnavailable = row.state === 'completed' && row.input.references.length === 1 && !!row.input.references[0]?.findingId
+        && row.explanation?.sections.some(section => section.problem?.evidenceUnavailable)
+        && !!reply?.includes(SOURCE_EXCERPT_UNAVAILABLE);
+      const answer = row.continuation?.answer;
+      let item: Evidence | undefined;
+      for (const size of [900, 400, 160, 50, 1]) {
+        const request = excerpt(row.input.text, size);
+        const replyText = reply && excerpt(reply, size);
+        const turn = { request, reply: replyText, state: row.state,
+          ...(request !== row.input.text || replyText !== reply ? { excerptsOnly: true } : {}),
+          ...(size >= 160 && checks.length ? { checks: checks.slice(0, 2).map(check => ({ id: check.id, focus: check.focus && excerpt(check.focus, 80) })) } : {}),
+          ...(size >= 50 && attachment ? { attachment: excerpt(attachment, 160) } : {}),
+          ...(excerptUnavailable ? { originalExcerptUnavailable: true } : {}),
+          ...(size >= 50 && answer ? { clarification: { answer: excerpt(answer, 160), automatic: row.continuation?.automatic } } : {}) };
+        const candidate = { id: 'conversation:' + row.id, text: compactCanonicalJson(turn), hash: hash(turn) };
+        if (compactCanonicalJson(candidate).length <= limit) {
+          if (turn.excerptsOnly || size < 900) status = 'limited';
+          item = candidate;
+          break;
+        }
       }
-      if (compactCanonicalJson([item, ...earlierTurns]).length > budget) {
-        status = 'limited';
-        continue;
-      }
-      earlierTurns.unshift(item);
+      if (item) earlierTurns.push(item);
+      else if (isRecent) status = 'limited';
     }
+    if (recent.length > MAX_RECALLED_TURNS) status = 'limited';
     const creation = new Map(candidates.map(row => ['conversation:' + row.id, row.createdAt]));
     earlierTurns.sort((a, b) => creation.get(a.id)!.localeCompare(creation.get(b.id)!) || a.id.localeCompare(b.id));
   } catch {
@@ -200,9 +213,17 @@ export function parseConversationInput(body: Record<string, unknown>): Conversat
     if (!unique.has(key) || (!unique.get(key)?.label && label)) unique.set(key, { reference, label });
   });
   const ordered = [...unique].sort(([a], [b]) => a.localeCompare(b)).map(([, item]) => item);
+  const deviceChecks = body.deviceChecks;
+  if (deviceChecks !== undefined && (!Array.isArray(deviceChecks) || deviceChecks.length > 50
+    || deviceChecks.some(link => !link || typeof link !== 'object' || typeof link.id !== 'string' || !uuid.test(link.id)
+      || !link.reviewId && !link.autoTestId || [link.reviewId, link.autoTestId].some(id => id !== undefined && (typeof id !== 'string' || !uuid.test(id)))))) {
+    throw new DynamicContractError(400, 'Invalid device Check links.');
+  }
   return { id: body.id.toLowerCase(), text: body.text.trim(), mode: body.mode as ConversationInput['mode'], permission: body.permission as ConversationInput['permission'],
     ...(typeof body.replyToTurnId === 'string' ? { replyToTurnId: body.replyToTurnId.toLowerCase() } : {}),
     references: ordered.map(item => item.reference),
+    ...(Array.isArray(deviceChecks) && deviceChecks.length ? { deviceChecks: deviceChecks.map(link => ({ id: link.id.toLowerCase(),
+      ...(link.reviewId && { reviewId: link.reviewId.toLowerCase() }), ...(link.autoTestId && { autoTestId: link.autoTestId.toLowerCase() }) })) } : {}),
     ...(ordered.some(item => item.label) ? { referenceLabels: ordered.map(item => item.label) } : {}) };
 }
 
@@ -505,6 +526,18 @@ export class ConversationRuntime {
     }
 
     const automatic = submission.automatic === true;
+    let checkReference: ConversationReference | undefined;
+    if (submission.checkReference !== undefined) {
+      [checkReference] = parseConversationInput({ ...record.input, references: [submission.checkReference], referenceLabels: undefined }).references;
+      if (automatic || answer.kind !== 'custom' || !asksWhichSavedCheck(question.text)
+        || !checkReference.checkId || checkReference.checkId !== answerText.toLowerCase()) {
+        throw new DynamicContractError(400, 'Select a saved Check from the current project.');
+      }
+    } else if (!automatic && answer.kind === 'custom' && asksWhichSavedCheck(question.text)
+      && CHECK_ID.test(answerText) && deps.projectContext) {
+      const context = await deps.projectContext(record, AbortSignal.timeout(15_000));
+      checkReference = findSavedCheckReference(context, answerText.toLowerCase());
+    }
     const answeredAt = new Date().toISOString();
     const savedAnswer: ConversationQuestionAnswer = { kind: answer.kind, text: answerText,
       ...(answer.kind === 'option' ? { selectedOption: answer.selectedOption } : {}), automatic, answeredAt };
@@ -512,7 +545,8 @@ export class ConversationRuntime {
     const questions = [...(record.questions ?? []).filter(item => item.id !== question.id), answeredQuestion];
     const sourceText = record.input.text;
     const continuationText = `${sourceText}\n\nCentinel asked: ${question.text}\nAnswer: ${answerText}`;
-    const continuation = { questionId: question.id, question: question.text, answer: answerText, answerKind: answer.kind, automatic, text: continuationText };
+    const continuation = { questionId: question.id, question: question.text, answer: answerText, answerKind: answer.kind, automatic, text: continuationText,
+      ...(checkReference && { selectedSavedCheck: true as const }) };
 
     const saveAnswerPatch = async (patch: Partial<ConversationRequest>) => {
       try { return { record: await this.patch(record, { questions, pendingQuestionId: undefined,
@@ -566,7 +600,9 @@ export class ConversationRuntime {
       replyOrigin: undefined, answerUnavailable: undefined, action: undefined, citations: undefined, scope: undefined,
       questionOptions: [], selectedOption,
       ...(question.purpose === 'code_scope' && answer.kind === 'custom' && codeScopeAnswerText(answerText) && { resolvedCheckMode: 'code' as const }),
-      ...(askFirst ? { input: { ...record.input, permission: 'ask' as const } } : {}),
+      ...(askFirst || checkReference ? { input: { ...record.input,
+        ...(askFirst && { permission: 'ask' as const }),
+        ...(checkReference && { references: [checkReference], referenceLabels: undefined }) } } : {}),
       state: 'accepted', workerId: this.workerId,
       leaseUntil: new Date(Date.now() + 120_000).toISOString() });
     if (!saved.applied) return saved.record;
@@ -670,7 +706,14 @@ export class ConversationRuntime {
       if (nextState === 'completed' && nextAction === 'clarify' && nextReply?.trim() && !pending) {
         const existing = [...questions].reverse().find(question => !question.answer && !question.skippedAt);
         if (existing) patch = { ...patch, pendingQuestionId: existing.id };
-        else if (questions.length < MAX_QUESTIONS_PER_TURN) {
+        else if (questions.some(question => question.answer && (
+          question.text.trim().replace(/\s+/g, ' ').toLowerCase() === nextReply.trim().replace(/\s+/g, ' ').toLowerCase()
+          || asksWhichSavedCheck(question.text) && asksWhichSavedCheck(nextReply)))) {
+          patch = { ...patch, action: 'explain', pendingQuestionId: undefined, questionOptions: [], citations: [], scope: [], replyFormat: 'markdown',
+            reply: asksWhichSavedCheck(nextReply)
+              ? 'I couldn’t match that answer to a saved Check. Use **@** to attach the Check to a new message.'
+              : 'I couldn’t use that answer to resolve the question. Send a new message with your goal and the relevant details or attachments.' };
+        } else if (questions.length < MAX_QUESTIONS_PER_TURN) {
           patch = { ...patch, ...saveClarification({ ...record, ...patch, questions }, nextReply,
             patch.questionOptions ?? record.questionOptions ?? [], purpose) };
         } else {
@@ -706,8 +749,8 @@ export class ConversationRuntime {
         await checkpoint({ ...presentCheckStatus(current), state: 'completed' });
         return;
       }
-      const scopeQuestion = !confirmed && !resumed && !record.input.replyToTurnId
-        && asksForSavedCheckScope(text) && record.input.references.every(ref =>
+      const scopeQuestion = !confirmed && (!resumed || record.continuation?.selectedSavedCheck) && !record.input.replyToTurnId
+        && asksForSavedCheckScope(record.input.text) && record.input.references.every(ref =>
           (ref.reviewId || ref.autoTestId) && !ref.artifactId && !ref.findingId && !ref.testId);
       if (scopeQuestion && !record.input.references.length) {
         await checkpoint({ state: 'completed', action: 'clarify', citations: [], scope: [],
@@ -762,10 +805,15 @@ export class ConversationRuntime {
         }
         const scopedCodeAnswer = explicitCodeScopeAnswer(record);
         const namedReview = prior || record.continuation && !record.reviewContinuation && !scopedCodeAnswer ? null : planNamedReview(record, current);
-        const { earlierTurns, recall, reviewPath } = scopeQuestion || namedReview || prior ? { earlierTurns: [], recall: undefined, reviewPath: undefined }
-          : await recallEarlierTurns(record, deps.store, Math.min(MAX_RECALL_CHARACTERS, MAX_CONTEXT_CHARACTERS - promptLength + 2));
-        if (compactCanonicalJson({ request: text, mode: record.reviewContinuation ? 'code' : record.input.mode, evidence, earlierTurns }).length > MAX_CONTEXT_CHARACTERS) {
-          await checkpoint({ state: 'failed', failureStage: 'context', failureReason: 'context_limit', error: 'The selected evidence exceeds the context limit.' });
+        const { earlierTurns, recall, reviewPath } = scopeQuestion ? { earlierTurns: [], recall: undefined, reviewPath: undefined }
+          : await recallEarlierTurns(record, deps.store, MAX_RECALL_CHARACTERS);
+        const preceding = earlierTurns.at(-1);
+        if (preceding && !prior && !resumed && !record.input.references.length
+          && /^why (?:is|was) (?:it|that|the (?:source |code )?excerpt) (?:missing|unavailable)[?.!]*$/i.test(text.trim())
+          && JSON.parse(preceding.text).originalExcerptUnavailable === true) {
+          await checkpoint({ state: 'completed', action: 'explain', replyOrigin: 'saved_recall', recall,
+            reply: 'Centinel couldn’t verify the original source excerpt for the finding you attached. The saved evidence doesn’t show why the excerpt couldn’t be verified.',
+            citations: [preceding.id], scope: [] });
           return;
         }
         const defaultCheckExplanation = /^(?:explain|summarize)\s+(?:(?:the\s+)?(?:attached|selected)|this|that)\s+(?:saved\s+)?check[.!?]?$/i.test(text);
@@ -780,7 +828,7 @@ export class ConversationRuntime {
           && record.input.references.some(reference => reference.reviewId || reference.autoTestId)
           && record.input.references.every(reference => !reference.findingId && !reference.testId && !reference.artifactId);
         const savedSelection = record.input.references.length
-          ? presentSavedSelection(current, savedOverview || objectiveOnly || scopeQuestion, text) : null;
+          ? presentSavedSelection(current, savedOverview || objectiveOnly || scopeQuestion, scopeQuestion ? record.input.text : text) : null;
         const attachmentNames = resolveAttachmentNames(record.input.references, current);
         const resolvedReferences = (savedSelection?.explanation?.sections ?? []).flatMap(section => section.evidenceId && section.title
           ? [{ id: section.evidenceId, label: section.title.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 160) }] : []).slice(0, 6);
@@ -863,7 +911,13 @@ export class ConversationRuntime {
             replyFormat: 'markdown', citations: [], scope: [], questionOptions: [] });
           return;
         }
-        if (prior && proposesRun) {
+        if (record.continuation?.selectedSavedCheck && proposedAction === 'clarify'
+          && typeof proposal?.reply === 'string' && asksWhichSavedCheck(proposal.reply) && savedSelection) {
+          savedReply = true;
+          plan = { ...savedSelection, reply: `I found the saved Check. The requested detail could not be verified from its saved results.\n\n${savedSelection.reply}` };
+        } else if (record.continuation?.selectedSavedCheck && proposesRun) {
+          plan = { action: 'explain', reply: 'The saved Check is attached. Send a separate request to run a new Check.', citations: [], scope: [] };
+        } else if (prior && proposesRun) {
           plan = { action: 'clarify', reply: 'A Reply to request cannot start a check. Send a separate Check request with the intended evidence.', citations: [], scope: [] };
         } else if (proposedAction === 'browser' && (requestsExplicitCodeCheck(record.input.text) || requestsCodeReviewWithoutBrowser(authorityText))) {
           plan = { action: 'clarify', reply: 'Which repository folder or file should I review for this Code check?', citations: [], scope: [] };
@@ -966,6 +1020,19 @@ export class ConversationRuntime {
         await checkpoint({ state: 'paused', failureStage, failureReason: 'assessment_hold', error: 'AI assessment was paused before execution. Send a new request after resuming.' });
         return;
       }
+      if (deps.beforeCheck && !record.readiness && !record.reviewId && !record.autoTestId) {
+        await checkpoint({ readiness: { state: 'checking' } }, { stage: 'checking_project_sources' });
+        const readiness = await deps.beforeCheck(record.projectId, signal).catch(async error => {
+          if (!signal.aborted) await checkpoint({ readiness: { state: 'unavailable', missing: [] } }, { stage: 'checked_project_sources' });
+          throw error;
+        });
+        await checkpoint({ readiness }, { stage: 'checked_project_sources' });
+        if (readiness.state === 'paused') {
+          await checkpoint({ state: 'paused', failureStage, failureReason: 'provider_paused',
+            error: 'The assessment paused before the check started. Start a new request after provider access is restored.' });
+          return;
+        }
+      }
       try {
         await deps.execute(record, signal, checkpoint);
       } catch (error) {
@@ -982,13 +1049,14 @@ export class ConversationRuntime {
       const paused = /quota|credit|billing|rate_limit|capacity|assessment_paused|provider_paused|provider_unavailable/.test(code);
       const missingReference = failureStage === 'context' && record.input.references.length > 0
         && error instanceof DynamicContractError && error.status === 404;
-      const failureReason = paused ? 'provider_paused' : missingReference ? 'missing_reference'
+      const failureReason = paused ? 'provider_paused' : code === 'conversation_context_limit' ? 'context_limit' : missingReference ? 'missing_reference'
         : error instanceof ConversationBrowserStartupError ? 'browser_startup' : undefined;
       try { await this.patch(record, { state: paused ? 'paused' : 'failed', failureStage,
         ...(validationReason ? { validationReason } : {}),
         ...(failureReason ? { failureReason } : {}),
         error: paused ? (code === 'provider_paused' && record.action === 'browser' && error instanceof Error
           ? error.message : 'The provider paused this request. Resume through a new request when available.')
+          : code === 'conversation_context_limit' ? 'The project, saved Checks, recent conversation, and selected evidence exceed the conversation context limit. Try a message with less attached evidence.'
           : missingReference ? 'An attached record is unavailable. Reattach the saved Check or problem and send a new message.'
           : error instanceof ConversationBrowserStartupError ? 'The app could not start. Inspect the saved Browser attempt or try again after the app starts.'
             : 'This request could not finish. Its saved evidence and child executions remain available.' }, deps); } catch { /* failed checkpoint remains nonterminal for interruption recovery */ }
