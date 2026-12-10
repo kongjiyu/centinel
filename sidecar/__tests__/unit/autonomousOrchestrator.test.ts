@@ -8,7 +8,7 @@ import { newAutoTestSession, presetFromEntry, runAutoTest, scanPaths, type AutoT
 import { handleAutoTestRoute, AutoTestRuntime } from '../../src/dynamic/autonomous/routes.js';
 import { MemoryAutoTestStore } from '../../src/dynamic/autonomous/store.js';
 import { vitestScript, type UnitSummary } from '../../src/dynamic/autonomous/unitTests.js';
-import { autoRepeatable, exploratoryTests, memberPageBasis } from '../../src/dynamic/autonomous/suite.js';
+import { autoRepeatable, exploratoryTests, FULL_SUITE, memberPageBasis } from '../../src/dynamic/autonomous/suite.js';
 import type { RepoDigest } from '../../src/dynamic/autonomous/repoDigest.js';
 import { ModelProviderError } from '../../src/review/retry.js';
 
@@ -527,7 +527,7 @@ describe('Auto test routes', () => {
     const runtime = new AutoTestRuntime();
     try {
       const focused = await route('POST', root, { focus: ' Browse tournaments and sign in. ', lanes: 1 }, { runtime }) as { body: AutoTestSession };
-      expect(focused.body).toMatchObject({ focus: 'Browse tournaments and sign in.', suite: { smoke: true, exploratory: true, usability: true } });
+      expect(focused.body).toMatchObject({ focus: 'Browse tournaments and sign in.', suite: { smoke: true, exploratory: false, usability: true } });
       expect(focused.body.request).toBeUndefined();
       await runtime.stopAll();
       const typed = await route('POST', root, { request: 'Check sign-in.', lanes: 1 }, { runtime }) as { body: AutoTestSession };
@@ -737,9 +737,17 @@ describe('Full check fixed tests (smoke, exploratory, usability)', () => {
     return { fake, healthRequests, explain };
   }
 
-  it('adds a smoke test, one exploration and one usability run to a full check', async () => {
+  it('runs no exploration in a full check (10 Dec 2026)', async () => {
+    const { fake } = withSuite(scanned());
+    const session = await runAutoTest(newAutoTestSession({ id: '4'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1 }), fake.deps, new AbortController().signal);
+    expect(session.suite).toEqual({ smoke: true, exploratory: false, usability: true, unit: true });
+    expect(fake.missions.some(mission => mission.mode === 'exploratory')).toBe(false);
+    expect(session.tests.some(test => test.kind === 'exploratory')).toBe(false);
+  });
+
+  it('adds a smoke test, one exploration and one usability run when a suite asks for exploration', async () => {
     const { fake, healthRequests, explain } = withSuite(scanned(healthy, { status: 500, pageErrors: 1, consoleErrors: 0, serverErrors: 0, messages: ['TypeError: x is undefined'] }), 2);
-    const session = await runAutoTest(newAutoTestSession({ id: '5'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1 }), fake.deps, new AbortController().signal);
+    const session = await runAutoTest(newAutoTestSession({ id: '5'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: { ...FULL_SUITE, exploratory: true } }), fake.deps, new AbortController().signal);
     expect(session.suite).toEqual({ smoke: true, exploratory: true, usability: true, unit: true });
     expect(healthRequests).toEqual([true]);
     expect(session.tests.map(test => [test.kind ?? 'planned', test.state])).toEqual([['smoke', 'failed'], ['exploratory', 'passed'], ['planned', 'passed'], ['usability', 'failed']]);
@@ -799,7 +807,7 @@ describe('Full check fixed tests (smoke, exploratory, usability)', () => {
     const policies: unknown[] = [];
     const save = fake.deps.saveEnvironment;
     fake.deps.saveEnvironment = async (value, id) => { policies.push(value.actionPolicy); return save(value, id); };
-    await runAutoTest(newAutoTestSession({ id: '6'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1 }), fake.deps, new AbortController().signal);
+    await runAutoTest(newAutoTestSession({ id: '6'.repeat(36), projectId: PROJECT, ownerId: 'u', folder: '/repo', lanes: 1, suite: { ...FULL_SUITE, exploratory: true } }), fake.deps, new AbortController().signal);
     expect(policies[0]).toMatchObject({ interactions: [{ selector: 'a[href="/orders"]', actions: ['click'], repeatable: true }] });
   });
 

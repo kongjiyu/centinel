@@ -18,7 +18,9 @@ import type { AutoTest, AutoTestControl } from './planner.js';
  */
 export type AutoTestKind = 'smoke' | 'access' | 'exploratory' | 'usability' | 'unit';
 export type AutoTestSuite = { smoke: boolean; exploratory: boolean; usability: boolean; unit?: boolean };
-export const FULL_SUITE: AutoTestSuite = { smoke: true, exploratory: true, usability: true, unit: true };
+// Exploratory runs are off in full checks (10 Dec 2026, user decision): the model ended them after the first page
+// without pressing anything. The code stays so a suite may still ask for them and saved checks still show theirs.
+export const FULL_SUITE: AutoTestSuite = { smoke: true, exploratory: false, usability: true, unit: true };
 
 export type SmokePage = { path: string; status: number | null; ok: boolean; problem: string | null };
 export type SmokeResult = { pages: SmokePage[] };
