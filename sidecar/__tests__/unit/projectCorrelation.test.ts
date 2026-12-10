@@ -45,6 +45,13 @@ function present(args: Input, snapshot: NonNullable<ReturnType<typeof correlateP
 }
 
 describe('end-of-review project reconciliation', () => {
+  it('keeps a standards deviation open when only general code coverage is available', () => {
+    const args = input({ previous: [{ ...old, ruleId: 'coding-standard-prefer-const' }] });
+    const snapshot = correlateProjectReview(args)!;
+    expect(snapshot.correlations).toMatchObject([{ parentFindingId: 'old', classification: 'carried_over' }]);
+    expect(present(args, snapshot)[0].resolutionEvidence).toBeUndefined();
+  });
+
   it('consolidates identical older occurrences under the oldest ID when the issue is reproduced', () => {
     const args = input({ reviews: [r1, r2], previous: [{ ...old, fingerprint: 'exact-issue' }, finding(r2, 'duplicate', { fingerprint: 'exact-issue' })],
       current: [finding(r3, 'latest', { fingerprint: 'exact-issue' })],

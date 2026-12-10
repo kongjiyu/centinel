@@ -4,6 +4,7 @@ import type { Artifact, ArtifactType, ConnectedSourceSyncRun, Project } from '..
 import { userFacingError } from '../utils/userFacingError';
 import { readPrefs } from './projectPrefs';
 import { getCheck, saveCheck, updateCheck } from './store';
+import { assessCheckReadiness, requireUnpausedReadiness } from './readiness';
 import type { CheckDocument, CheckRecord, StartCheckInput } from './types';
 
 /**
@@ -65,6 +66,11 @@ function isDeprecated(artifact: Artifact): boolean {
 }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const readinessRuns = new Map<string, AbortController>();
+
+export function stopPreparingCheck(checkId: string) {
+  readinessRuns.get(checkId)?.abort(new Error('You stopped the check before it started.'));
+}
 
 export type RunnerDeps = {
   api: Api;
@@ -123,7 +129,7 @@ async function prepare(checkId: string, input: StartCheckInput, deps: RunnerDeps
       });
       if (project) {
         // Refresh the saved copy so the Review sees the folder as it is now.
-        if (input.mode !== 'browser' && (!project.workspacePath || !project.ownerId || project.ownerId === sessionStorage.getItem('centinel:supabase-user-id'))) {
+        if (!project.workspacePath || !project.ownerId || project.ownerId === sessionStorage.getItem('centinel:supabase-user-id')) {
           const refreshed = await api.importRepoArtifacts(project.id, input.folder, true);
           if (refreshed.complete === false) {
             const failures = refreshed.failures ?? [];
@@ -164,8 +170,22 @@ async function prepare(checkId: string, input: StartCheckInput, deps: RunnerDeps
     if (!selectedProject && input.githubUrl && !input.folder) {
       updateCheck(checkId, { prepStep: 'github' });
       await waitForGithubImport(api, project.id);
-    } else if (input.mode !== 'browser' && (!project.ownerId || project.ownerId === sessionStorage.getItem('centinel:supabase-user-id'))) {
+    } else if (!project.ownerId || project.ownerId === sessionStorage.getItem('centinel:supabase-user-id')) {
       await refreshGitHubSources(api, project.id, () => updateCheck(checkId, { prepStep: 'github' }));
+    }
+
+    const controller = new AbortController();
+    readinessRuns.set(checkId, controller);
+    updateCheck(checkId, { prepStep: 'readiness', readiness: { state: 'checking' } });
+    try {
+      const readiness = await assessCheckReadiness(api, project.id, controller.signal);
+      updateCheck(checkId, { readiness });
+      requireUnpausedReadiness(readiness);
+    } finally {
+      readinessRuns.delete(checkId);
+      if (getCheck(checkId)?.readiness?.state === 'checking') {
+        updateCheck(checkId, { readiness: { state: 'unavailable', missing: [] } });
+      }
     }
 
     // 4. Code review.
@@ -204,7 +224,7 @@ async function prepare(checkId: string, input: StartCheckInput, deps: RunnerDeps
   } catch (cause) {
     updateCheck(checkId, { phase: 'failed', error: userFacingError(cause, 'The check could not start. Try again.'), finishedAt: new Date().toISOString() });
   } finally {
-    if (titleProjectId && typeof api.generateCheckTitle === 'function') {
+    if (titleProjectId && typeof api.generateCheckTitle === 'function' && getCheck(checkId)?.phase === 'running') {
       const projectId = titleProjectId;
       void api.generateCheckTitle(projectId, { focus: input.focus.trim(), mode: input.mode, documents: input.documents.slice(0, 8).map(document => folderName(document.name).slice(0, 100)) })
         .then(({ title }) => {

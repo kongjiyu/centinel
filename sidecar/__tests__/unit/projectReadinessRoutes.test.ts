@@ -60,6 +60,17 @@ describe('project readiness routes', () => {
     expect(coordinator.request).not.toHaveBeenCalled();
   });
 
+  it('queues explicit pre-Check Readiness through the member-checked POST', async () => {
+    const coordinator = { status: vi.fn(), request: vi.fn().mockResolvedValue(status()) } as unknown as ProjectReadinessCoordinator;
+    const requireMember = vi.fn(async () => undefined);
+    const route = '/projects/project-1/readiness/before-check';
+    expect(await handleProjectReadinessRoute(request('POST', route), { coordinator, requireMember })).toEqual({ status: 202, body: status() });
+    expect(requireMember).toHaveBeenCalledWith(auth, 'project-1');
+    expect(coordinator.request).toHaveBeenCalledWith(auth, 'project-1', 'before_check', false);
+    expect((await handleProjectReadinessRoute(request('GET', route), { coordinator, requireMember }))?.status).toBe(405);
+    expect(coordinator.request).toHaveBeenCalledTimes(1);
+  });
+
   it('never recovers source syncs when membership is denied', async () => {
     const denied = new Error('member access denied');
     const coordinator = { status: vi.fn(), request: vi.fn() } as unknown as ProjectReadinessCoordinator;

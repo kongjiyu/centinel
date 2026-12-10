@@ -9,7 +9,7 @@ import { resetCheckStore, saveCheck } from '../../check/store';
 import type { Project } from '../../types';
 import { checkSentence, friendlyError, goalSteps, ProjectConversationScreen, testChanges } from './ProjectConversationScreen';
 
-vi.mock('../../api/client', () => ({ api: { autoTests: vi.fn(), autoTest: vi.fn(), dynamicRunSteps: vi.fn(), getConnectedSourceStatus: vi.fn().mockResolvedValue({ connected: true, sources: [] }), listArtifacts: vi.fn(), importRepoArtifacts: vi.fn(), startAutoTest: vi.fn(), cancelAutoTest: vi.fn(), listStaticSessions: vi.fn(), getStaticSession: vi.fn(), createStaticSession: vi.fn(), getReviewSourceManifest: vi.fn(), getReviewHarness: vi.fn().mockResolvedValue(null), listStaticFindings: vi.fn(), listRequirements: vi.fn(), listRequirementCandidates: vi.fn(), updateRequirement: vi.fn(), listConnectedSources: vi.fn(), retryStaticSession: vi.fn(), exportProjectReport: vi.fn(), conversationRequests: vi.fn(), sendConversationRequest: vi.fn() } }));
+vi.mock('../../api/client', () => ({ api: { autoTests: vi.fn(), autoTest: vi.fn(), dynamicRunSteps: vi.fn(), getConnectedSourceStatus: vi.fn().mockResolvedValue({ connected: true, sources: [] }), listArtifacts: vi.fn(), importRepoArtifacts: vi.fn(), startCheckReadiness: vi.fn(), startAutoTest: vi.fn(), cancelAutoTest: vi.fn(), listStaticSessions: vi.fn(), getStaticSession: vi.fn(), createStaticSession: vi.fn(), getReviewSourceManifest: vi.fn(), getReviewHarness: vi.fn().mockResolvedValue(null), listStaticFindings: vi.fn(), listRequirements: vi.fn(), listRequirementCandidates: vi.fn(), updateRequirement: vi.fn(), listConnectedSources: vi.fn(), retryStaticSession: vi.fn(), exportProjectReport: vi.fn(), conversationRequests: vi.fn(), sendConversationRequest: vi.fn() } }));
 vi.mock('../../components/SourceIndexStatus', () => ({ SourceIndexStatus: () => null }));
 vi.mock('../../autotest/liveStream', () => ({ openLiveStream: vi.fn() }));
 
@@ -61,6 +61,7 @@ describe('project conversation', () => {
     vi.mocked(api.listRequirementCandidates).mockResolvedValue([]);
     vi.mocked(api.listConnectedSources).mockResolvedValue([]);
     vi.mocked(api.conversationRequests).mockResolvedValue([]);
+    vi.mocked(api.startCheckReadiness).mockImplementation(async projectId => ({ projectId, status: 'idle' }) as never);
     vi.mocked(api.startAutoTest).mockResolvedValue(session({ stage: 'reading', tests: [], reply: null }));
   });
 

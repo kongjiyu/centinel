@@ -13,8 +13,9 @@ import { ConversationMessage, copyConversationText, MessageTime } from './Conver
 import { openExternalUrl } from '../../utils/openExternalUrl';
 import { ConversationAttachment, type ConversationAttachmentKind } from '../check/ConversationAttachment';
 import { ConversationQuotePreview } from '../check/ConversationQuotePreview';
-import { checkWorkLabels, WorkRow, type CheckWorkBranches } from './CheckWorkActivity';
+import { checkWorkLabels, ReadinessWork, WorkRow, type CheckWorkBranches } from './CheckWorkActivity';
 import { Icon } from '../../components/Icon';
+import { readinessAction } from '../../check/readiness';
 
 const traceStages: ReadonlyMap<string, string> = new Map([
   ['accepted', 'Request saved'], ['planning', 'Planning started'], ['context_resolved', 'Context resolved'],
@@ -153,6 +154,12 @@ export function ConversationTurn({ request, onQuote, replySourceExcerpt, onOpenP
   request.events.forEach((event, order) => {
     if (event.stage === 'question_answered') recordAction(`answered:${order}`, ListChecks, 'Received your answer', undefined, order);
   });
+  const readinessOrder = request.events.findIndex(event => event.stage === 'checking_project_sources');
+  if (request.readiness && readinessOrder >= 0) {
+    const stopped = !active && request.readiness.state === 'checking';
+    const label = stopped ? 'Stopped while checking project sources' : readinessAction(request.readiness);
+    recordAction('readiness', ListChecks, label, stopped ? label : <ReadinessWork readiness={request.readiness} />, readinessOrder);
+  }
   if (request.reviewId) recordAction('code', SquareChartGantt, checkWorkLabels.code);
   if (request.autoTestId) recordAction('browser', SquareChartGantt, checkWorkLabels.browser);
   const orderedActions = [...namedActions].sort(([, a], [, b]) => a.order - b.order);

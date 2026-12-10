@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '@supabase/supabase-js';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import PDFDocument from 'pdfkit';
@@ -13,6 +13,7 @@ import { sourceByteHash } from '../../src/review/sourceText.js';
 const mocks = vi.hoisted(() => ({ analyze: vi.fn(), vision: vi.fn(), configure: vi.fn(), download: vi.fn(), artifacts: vi.fn() }));
 vi.mock('../../src/applicationRepository.js', () => ({ CentinelApplicationRepository: class {
   downloadFrozenArtifactVersion = mocks.download;
+  async getProject() { return { id: 'project', name: 'Project context fixture', description: null }; }
 } }));
 vi.mock('../../src/applicationApi.js', () => ({ listClientArtifacts: mocks.artifacts }));
 vi.mock('../../src/review/modelProviderResolver.js', async importOriginal => ({
@@ -20,7 +21,15 @@ vi.mock('../../src/review/modelProviderResolver.js', async importOriginal => ({
 }));
 vi.mock('../../src/store/index.js', () => ({ SupabaseCentinelStore: class { async saveModelUsage() {} } }));
 
-const client = {} as SupabaseClient;
+const client = createClient('http://127.0.0.1:37702', 'synthetic-test-key', {
+  global: { fetch: async input => {
+    const url = new URL(String(input));
+    expect(url.searchParams.get('project_id')).toBe('eq.project');
+    const entity = url.searchParams.get('entity_type');
+    if (entity === 'eq.project_conversation') expect(url.searchParams.get('actor_id')).toBe('eq.owner');
+    return Response.json(url.pathname.endsWith('/review_sessions') ? [{ id: 'saved-review', status: 'completed' }] : []);
+  } },
+});
 const signal = new AbortController().signal;
 const fixture = { id: 'doc', versionId: 'v1', fileName: 'manual.pdf', filePath: 'manual.pdf' };
 const evidenceId = 'artifact:doc';
@@ -81,7 +90,9 @@ it('reads a relevant page with the selected provider before supplying any extrac
     paths = imagePaths;
     expect(paths.map(path => basename(path))).toEqual(['page-83.png']);
     expect(readFileSync(paths[0]).subarray(0, 8)).toEqual(Buffer.from('89504e470d0a1a0a', 'hex'));
-    expect(JSON.parse(prompt).openedPdf).toEqual({ evidenceId, pages: [83] });
+    expect(JSON.parse(prompt)).toMatchObject({ openedPdf: { evidenceId, pages: [83] },
+      project: { id: 'project', name: 'Project context fixture' },
+      savedChecks: [{ id: 'saved-review-saved-review', code: ['saved-review', 'completed'] }] });
     expect(JSON.parse(JSON.parse(prompt).evidence[0].text)).toEqual({ path: 'manual.pdf' });
     return { result: { ...answer, pdfReadable: true } };
   });
@@ -93,6 +104,13 @@ it('reads a relevant page with the selected provider before supplying any extrac
   expect(mocks.analyze).toHaveBeenCalledOnce();
   expect(mocks.configure).toHaveBeenCalledOnce();
   expect(existsSync(paths[0])).toBe(false);
+});
+
+it('stops an oversized full text prompt before calling the provider', async () => {
+  const evidence = [{ id: 'sample', hash: 'test', text: 'x'.repeat(63_000) }];
+  await expect(planConversation(() => client, record, evidence, signal)).rejects.toMatchObject({ code: 'conversation_context_limit' });
+  expect(mocks.analyze).not.toHaveBeenCalled();
+  expect(mocks.vision).not.toHaveBeenCalled();
 });
 
 it('allows a scanned attachment citation only on the read-only answer produced with its image', async () => {

@@ -13,7 +13,7 @@ import { StartScreen } from './StartScreen';
 vi.mock('../../api/client', () => ({ api: {
   listArtifacts: vi.fn(), listConnectedSources: vi.fn(), listStaticSessions: vi.fn(), autoTests: vi.fn(),
   listRequirements: vi.fn(), createStaticSession: vi.fn(), getStaticSession: vi.fn(),
-  listStaticFindings: vi.fn(), getReviewHarness: vi.fn(), startAutoTest: vi.fn(), uploadArtifact: vi.fn(),
+  listStaticFindings: vi.fn(), getReviewHarness: vi.fn(), startCheckReadiness: vi.fn(), startAutoTest: vi.fn(), uploadArtifact: vi.fn(),
   importConnectedSource: vi.fn(), browseConnectedSources: vi.fn(),
 } }));
 
@@ -48,6 +48,7 @@ beforeEach(() => {
   vi.mocked(api.listRequirements).mockResolvedValue([]);
   vi.mocked(api.listStaticFindings).mockResolvedValue([]);
   vi.mocked(api.getReviewHarness).mockResolvedValue(null as never);
+  vi.mocked(api.startCheckReadiness).mockImplementation(async projectId => ({ projectId, status: 'idle' }) as never);
   vi.mocked(api.getStaticSession).mockImplementation(async (projectId, id) => ({
     id, projectId, status: 'completed', progressJson: '{}', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
   }) as StaticSession);

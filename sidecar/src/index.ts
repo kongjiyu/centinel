@@ -8,6 +8,7 @@ import { SupabaseConversationStore } from './conversation/store.js';
 import { resolveConversationEvidence } from './conversation/evidence.js';
 import { presentSavedSelection } from './conversation/savedExplanation.js';
 import { planConversation } from './conversation/plan.js';
+import { loadProjectConversationContext } from './conversation/projectContext.js';
 import { isAssessmentHeld } from './review/assessmentHold.js';
 import { newAutoTestSession } from './dynamic/autonomous/orchestrator.js';
 import { randomUUID } from 'node:crypto';
@@ -141,6 +142,7 @@ import { ConnectedSourceWorkerCoordinator } from './integrations/sourceWorker.js
 import { isSupabaseJwtIssuedAtFuture } from './supabase.js';
 import { createProjectReadinessCoordinator } from './readiness/runtime.js';
 import { handleProjectReadinessRoute } from './readiness/routes.js';
+import { waitForCheckReadiness } from './readiness/beforeCheck.js';
 import type { ProjectReadinessCoordinator } from './readiness/service.js';
 import { loadCurrentProjectFindings } from './review/currentProjectFindings.js';
 
@@ -893,8 +895,12 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
           const store = new SupabaseConversationStore(currentClient);
           const deps: ConversationDeps = {
             ownerId, store, authorize: async id => { await authGateway.requireProjectMember(currentAuth(), id); }, held: isAssessmentHeld,
+            beforeCheck: (id, signal) => waitForCheckReadiness(id,
+              () => readiness.request(currentAuth(), id, 'before_check'),
+              () => readiness.status(currentAuth(), id), signal),
             resolve: (id, references, signal, text) => resolveConversationEvidence(currentClient(), ownerId, id, references, signal, true, text),
             coverage: (id, signal) => loadProjectCoverage(currentClient(), ownerId, id, signal),
+            projectContext: (record, signal) => loadProjectConversationContext(currentClient(), record, signal),
             plan: (record, evidence, signal, earlierTurns, clarifyMode) => planConversation(currentClient, record, evidence, AbortSignal.any([signal, AbortSignal.timeout(120000)]), earlierTurns, clarifyMode),
             execute: async (record, signal, checkpoint) => {
               await authGateway.requireProjectMember(currentAuth(), projectId);
@@ -1095,7 +1101,7 @@ export function createSidecarServer(authGateway: AuthGateway = createAuthGateway
                 answer: rawAnswer.kind === 'option'
                   ? { kind: 'option', selectedOption: rawAnswer.selectedOption as number }
                   : { kind: 'custom', text: rawAnswer.text as string },
-                ...(body.automatic === true ? { automatic: true } : {}) };
+                ...(body.automatic === true ? { automatic: true } : {}), checkReference: body.checkReference };
             }
             return json(res, 200, await conversationRuntime.answerQuestion(record, submission, deps, body.askFirst === true));
           }

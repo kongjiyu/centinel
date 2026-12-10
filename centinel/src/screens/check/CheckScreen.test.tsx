@@ -163,6 +163,19 @@ describe('Check screen', () => {
     expect(screen.queryByText(/Unchecked.*design\.md/)).not.toBeInTheDocument();
   });
 
+  it('shows a missing standards gap when reopening a completed Check that also found code issues', async () => {
+    saveCheck(record({ mode: 'code', autoTestId: undefined }));
+    vi.mocked(api.getStaticSession).mockResolvedValue(reviewSession('pending_approval') as never);
+    vi.mocked(api.listStaticFindings).mockResolvedValue([finding] as never);
+    vi.mocked(api.getReviewEvidenceSufficiency).mockResolvedValue({ projectId: 'p1', reviewId: 'r1', enabledStandardRuleCount: 0,
+      gaps: [], governance: { scopeComplete: false, categories: [{ kind: 'standards', presence: 'missing', quality: 'unchecked', items: [] }] },
+    } as never);
+    render(<CheckScreen checkId="c1" onNavigate={vi.fn()} />);
+
+    expect(await screen.findByText(/Coding standards are missing from the reviewed sources/)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Found in code' })).toBeInTheDocument();
+  });
+
   it('keeps saved findings available without a verification warning in Check and Project', async () => {
     saveCheck(record({ mode: 'code', autoTestId: undefined }));
     vi.mocked(api.getStaticSession).mockResolvedValue(reviewSession('pending_approval', { coverage: 'partial' }) as never);

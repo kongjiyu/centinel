@@ -12,7 +12,7 @@ export const CHECK_MODES: Array<{ value: CheckMode; label: string }> = [
 
 export type CheckPhase = 'preparing' | 'running' | 'done' | 'failed';
 
-export type CheckPrepStep = 'project' | 'documents' | 'github' | 'review' | 'browser';
+export type CheckPrepStep = 'project' | 'documents' | 'github' | 'readiness' | 'review' | 'browser';
 
 export type CheckRecord = {
   id: string;
@@ -31,6 +31,7 @@ export type CheckRecord = {
   requestedMode?: CheckMode;
   phase: CheckPhase;
   prepStep?: CheckPrepStep;
+  readiness?: import('./readiness').CheckReadiness;
   reviewId?: string;
   autoTestId?: string;
   /** Plain-language notes about parts that could not run, shown on Live and Result. */

@@ -42,11 +42,19 @@ export function asksForProjectStatus(text: string) {
 }
 
 export function asksForSavedCheckScope(text: string) {
-  const question = text.trim();
+  const question = text.trim().replace(/^(?:explain|tell me|show me)\s+/i, '');
   const subject = String.raw`(?:(?:this|that|the|the last|the latest|the previous)\s+(?:saved\s+)?check|it)`;
   const coverageQuestion = new RegExp(String.raw`^(?:what(?: scope)?|which (?:files|sources))\s+(?:(?:did|does|do)\s+)?${subject}\s+cover(?:ed)?[?.!]*$`, 'i');
   return coverageQuestion.test(question)
     || /^(?:what(?:'s| is| was) the |show (?:me )?the )?(?:saved )?check scope[?.!]*$/i.test(question);
+}
+
+export function namesLatestSavedCheck(text: string) {
+  return /\bthe (?:last|latest)\s+(?:saved\s+)?check\b/i.test(text);
+}
+
+export function asksWhichSavedCheck(text: string) {
+  return /^which\s+(?:saved\s+)?(?:["“][^"”\r\n]+["”]\s+)?check\s+do you mean\s*\?/i.test(text.trim());
 }
 
 export function asksForProjectCoverage(text: string) {

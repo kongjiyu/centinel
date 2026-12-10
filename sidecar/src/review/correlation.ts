@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { PersistedReviewFinding, StaticFindingInput, StaticReviewScope } from './types.js';
 import { ASSESSMENT_VALIDATION_VERSION } from './assessmentValidation.js';
+import { PREFER_CONST_RULE } from './codingStandardChecks.js';
 
 export type CorrelationClass = 'new' | 'recurring' | 'carried_over' | 'resolved' | 'regressed';
 export type CorrelationMethod = 'stable_id' | 'fingerprint' | 'heuristic' | 'unmatched';
@@ -482,7 +483,10 @@ export function correlateReviewFindings(input: FindingCorrelationInput): Finding
     const inspected = input.resolutionContext?.assessmentValidation?.inspectedReferences?.find(ref => ref.artifactId === evaluatedSource?.artifactId
       && ref.filePath.replace(/\\/g, '/') === previous.filePath.replace(/\\/g, '/') && ref.lineNumber === previous.lineNumber
       && normalizedVersion(ref.sourceVersion) === reviewedSourceVersion && ref.featureId && ['security', 'business', 'technical', 'personnel'].includes(ref.domain));
-    const eligibility: FindingResolutionEligibility | undefined = resolved && verifiedScope && inspected && evaluatedSource && input.resolutionContext
+    // A general code review does not prove that the bounded standards check
+    // still had an applicable rule and covered this particular binding.
+    const needsRuleProof = previous.ruleId === PREFER_CONST_RULE;
+    const eligibility: FindingResolutionEligibility | undefined = !needsRuleProof && resolved && verifiedScope && inspected && evaluatedSource && input.resolutionContext
       ? {
         version: 2,
         assessmentValidationVersion: ASSESSMENT_VALIDATION_VERSION,
@@ -513,6 +517,8 @@ export function correlateReviewFindings(input: FindingCorrelationInput): Finding
         ? 'This finding was not reproduced in a comparable re-review of the same source after its version changed.'
         : uncertainMatch
           ? 'A possible recurrence needs confirmation; this old finding remains open until the match is assessed.'
+          : needsRuleProof
+          ? 'The applicable coding rule and binding need verification before this finding can be resolved.'
           : evaluatedSource && !sourceChanged
           ? 'The source was evaluated, but its version did not change; absence alone does not establish resolution.'
           : 'Comparable successful source coverage was not established; the finding remains carried over.',

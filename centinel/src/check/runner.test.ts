@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { api as realApi } from '../api/client';
 import { documentType, folderName, githubRepositoryName, startCheck } from './runner';
 import { getCheck, resetCheckStore } from './store';
+import type { ProjectReadinessStatus } from '../types';
 
 type Api = typeof realApi;
 
@@ -10,6 +11,7 @@ function fakeApi(overrides: Partial<Record<keyof Api, unknown>> = {}): Api {
     createProject: vi.fn().mockResolvedValue({ id: 'p-new', name: 'shop', description: '', workspacePath: '/work/shop', createdAt: '', updatedAt: '' }),
     importRepoArtifacts: vi.fn().mockResolvedValue({ imported: [], skipped: ['logo.png'] }),
     uploadArtifact: vi.fn().mockResolvedValue({ id: 'doc' }),
+    startCheckReadiness: vi.fn(async projectId => ({ projectId, status: 'idle' })),
     listArtifacts: vi.fn().mockResolvedValue([{ id: 'a1', type: 'source_code' }, { id: 'a2', type: 'coding_standard' }, { id: 'a3', type: 'other', currency: { deprecated: true } }]),
     listRequirements: vi.fn().mockResolvedValue([{ id: 'req-1' }]),
     createStaticSession: vi.fn().mockResolvedValue({ id: 'review-1' }),
@@ -23,6 +25,31 @@ const until = async (predicate: () => boolean) => { for (let i = 0; i < 50 && !p
 
 describe('check runner', () => {
   beforeEach(() => resetCheckStore());
+
+  it('finishes readiness after source preparation and before starting either Check lane', async () => {
+    let finish!: (status: ProjectReadinessStatus) => void;
+    const startCheckReadiness = vi.fn(() => new Promise<ProjectReadinessStatus>(resolve => { finish = resolve; }));
+    const api = fakeApi({ startCheckReadiness });
+    const check = startCheck({ folder: '/work/shop', documents: [{ name: 'design.md', base64: 'ZGVzaWdu' }],
+      focus: '', mode: 'both' }, { api, projects: () => [] });
+    await until(() => !!finish);
+    expect(api.uploadArtifact).toHaveBeenCalledBefore(startCheckReadiness);
+    expect(getCheck(check.id)).toMatchObject({ prepStep: 'readiness', readiness: { state: 'checking' } });
+    expect(api.createStaticSession).not.toHaveBeenCalled();
+    expect(api.startAutoTest).not.toHaveBeenCalled();
+    const assessedAt = '2026-12-09T02:00:00.000Z';
+    finish({
+      projectId: 'p-new', status: 'completed', requestId: 'readiness', trigger: 'before_check', requestedAt: assessedAt,
+      startedAt: assessedAt, completedAt: assessedAt, error: null, stale: false,
+      snapshot: { id: 'snapshot', projectId: 'p-new', sourceFingerprint: 'version', assessedAt, categories: [
+        { id: 'standards', label: 'Coding standards', state: 'missing', sourceCount: 0, checksPassed: 0, checksTotal: 3, gapIds: ['gap'] },
+      ], findings: [
+        { id: 'gap', category: 'standards', title: 'Coding standards are missing', description: '', recommendation: '', severity: 'warning', references: [] },
+      ] },
+    });
+    await until(() => getCheck(check.id)?.phase === 'running');
+    expect(getCheck(check.id)).toMatchObject({ readiness: { state: 'completed', missing: ['standards'] }, reviewId: 'review-1', autoTestId: 'auto-1' });
+  });
 
   it('assigns the agent title without waiting to start the check', async () => {
     let finishTitle!: (result: { title: string }) => void;
@@ -205,7 +232,7 @@ describe('check runner', () => {
     expect(api.createProject).not.toHaveBeenCalled();
     expect(api.createStaticSession).not.toHaveBeenCalled();
     expect(api.startAutoTest).toHaveBeenCalledWith('saved', { folder: '/work/shop', startupPermission: 'auto' });
-    expect(api.importRepoArtifacts).not.toHaveBeenCalled();
+    expect(api.importRepoArtifacts).toHaveBeenCalledWith('saved', '/work/shop', true);
   });
 
   it('fails with a plain reason when nothing could start', async () => {

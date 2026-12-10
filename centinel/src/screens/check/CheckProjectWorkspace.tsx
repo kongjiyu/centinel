@@ -24,7 +24,7 @@ import { findCheckMention } from './checkMention';
 import { rankMentionChecks, rankMentionProjects, useMentionSelection } from './checkMentionSelection';
 import { CheckAttachmentCount } from './CheckAttachmentCount';
 import { CheckComposerNotices } from './CheckComposerNotices';
-import { fullCheckFocus, namedReviewCheckMode, requestsCodeReviewWithoutBrowser, requestsExplicitCodeCheck } from '../../../../sidecar/src/conversation/intent';
+import { fullCheckFocus, namedReviewCheckMode, namesLatestSavedCheck, requestsCodeReviewWithoutBrowser, requestsExplicitCodeCheck } from '../../../../sidecar/src/conversation/intent';
 import { acknowledgeConversationDraft, asksForProjectStatus, checkReference, conversationApproval, draftContentSignature, loadConversationReplySource, mentionedCheckCandidates, namedReviewScope, readConversationDraft, recoverConversationRequest, rememberAcknowledgedRequest, sendConversationDraft, writeConversationDraft, type ProblemAttachment } from '../../check/conversation';
 import type { ConversationRequest } from '../../check/conversationTypes';
 import { useProblemMentions } from '../../check/problemMentions';
@@ -413,11 +413,11 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
     const focus = draft.trim();
     const submittedDraft = draftContentSignature(readConversationDraft(project.id, check.id));
     const draftUnchanged = () => submittedDraft === draftContentSignature(readConversationDraft(project.id, check.id));
-    conversation?.skipQuestion?.();
     const fullFocus = fullCheckFocus(focus);
     if (conversation?.runFullCheck && !conversation.editing && !replyToTurnId && !attachedChecks.length && !attachedProblems.length
       && !documents.length && !sources.length && fullFocus !== undefined) {
       if (conversation.runFullCheck(fullFocus)) {
+        conversation.skipQuestion?.();
         if (draftUnchanged()) resetDraft();
         conversation.onSent?.();
       }
@@ -444,10 +444,12 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
         if (conversation && !selectedChecks.length && !attachedProblems.length && !replyToTurnId && !moduleReview) {
           const projectChecks = candidates.filter(item => item.projectId === project.id);
           const projectStatus = asksForProjectStatus(focus);
-          const options = selection ? [selection] : projectStatus
+          const explicit = projectChecks.filter(item => (item.reviewId || item.autoTestId) && focus.toLowerCase().includes(item.id.toLowerCase()));
+          const options = selection ? [selection] : explicit.length ? explicit : projectStatus
             ? projectChecks.filter(item => item.reviewId || item.autoTestId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 1)
             : mentionedCheckCandidates(focus, projectChecks, previous, conversation?.latestCheck);
-          if (options.length && !selection && !projectStatus && conversation?.chooseCheck) {
+          if (options.length && !selection && explicit.length !== 1 && !projectStatus && !namesLatestSavedCheck(focus)
+            && !conversation.skipQuestion && conversation.chooseCheck) {
             conversation.chooseCheck(options, selected => {
               chosenCheck.current = { text: focus, check: selected };
               composer.current?.requestSubmit();
@@ -487,6 +489,7 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
             }
             const confirmed = await api.confirmConversationRequest(project.id, previous.id, previous.revision);
             if (owner !== sessionStorage.getItem('centinel:supabase-user-id')) return;
+            conversation?.skipQuestion?.();
             rememberAcknowledgedRequest(project.id, confirmed);
             if (mounted.current && draftUnchanged()) resetDraft();
             if (mounted.current) setAttachmentMessage(null);
@@ -496,7 +499,12 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
         const requestedMode = !replyToTurnId && (!references.length || requestsExplicitCodeCheck(focus) || requestsCodeReviewWithoutBrowser(focus))
           ? namedReviewCheckMode(focus, effectiveMode, prefs.mode) : undefined;
         const sendMode = requestedMode ?? effectiveMode;
+        const deviceChecks = recent.filter(item => item.projectId === project.id && (item.reviewId || item.autoTestId)
+          && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(item.id))
+          .map(({ id, reviewId, autoTestId }) => ({ id, reviewId, autoTestId }));
+        conversation?.skipQuestion?.();
         const accepted = await sendConversationDraft(project.id, { text: focus, mode: sendMode, permission: prefs.mode, references,
+          ...(deviceChecks.length ? { deviceChecks } : {}),
           ...(replyToTurnId ? { replyToTurnId } : {}) }, check.id, submittedDraft);
         if (owner !== sessionStorage.getItem('centinel:supabase-user-id')) return;
         const clear = acknowledgeConversationDraft(project.id, accepted, check.id);
@@ -527,6 +535,7 @@ export function CheckFollowUp({ check, projects, onNavigate, available, library,
       ...(sources.length ? { sourceArtifactIds: sources.map(source => source.id) } : {}) };
     if (conversation) {
       conversation.send(request);
+      conversation.skipQuestion?.();
       if (draftUnchanged()) {
         setDraft('');
         setDocuments([]);

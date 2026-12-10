@@ -86,7 +86,7 @@ export async function sendConversationDraft(projectId: string, input: Omit<Conve
   const scope = projectKey(projectId);
   const current = readConversationDraft(projectId, draftId);
   const requestSignature = JSON.stringify({ focus: input.text, mode: input.mode, permission: input.permission,
-    references: input.references, replyToTurnId: input.replyToTurnId ?? null });
+    references: input.references, replyToTurnId: input.replyToTurnId ?? null, deviceChecks: input.deviceChecks });
   if (current.requestId) {
     const recovered = await recoverConversationRequest(projectId, current.requestId);
     if (recovered) return recovered;
@@ -241,15 +241,17 @@ export function useConversationRequests(projectId: string, projectName: string) 
           const mode = record.action === 'code' ? 'code' : 'browser';
           const requestedMode = record.fallbackReason ? 'both' : undefined;
           if (existing) {
-            if (existing.mode !== mode || existing.reviewId !== record.reviewId || existing.autoTestId !== record.autoTestId || existing.requestedMode !== requestedMode) {
+            if (existing.mode !== mode || existing.reviewId !== record.reviewId || existing.autoTestId !== record.autoTestId || existing.requestedMode !== requestedMode
+              || JSON.stringify(existing.readiness) !== JSON.stringify(record.readiness)) {
               updateCheck(checkId, { mode, requestedMode, reviewId: record.reviewId, autoTestId: record.autoTestId,
+                readiness: record.readiness,
                 ...(record.reviewId && existing.reviewId !== record.reviewId ? { phase: 'running', finishedAt: undefined } : {}) });
             }
             continue;
           }
           saveCheck({ id: checkId, projectId, projectName,
             createdAt: record.createdAt, updatedAt: record.updatedAt, focus: record.input.text, mode, requestedMode,
-            phase: 'running', notes: [], documents: [], reviewId: record.reviewId, autoTestId: record.autoTestId });
+            phase: 'running', notes: [], documents: [], reviewId: record.reviewId, autoTestId: record.autoTestId, readiness: record.readiness });
           if (typeof api.generateCheckTitle === 'function') {
             void api.generateCheckTitle(projectId, { focus: record.input.text, mode: record.action === 'code' ? 'code' : 'browser', documents: [] })
               .then(({ title }) => { if (title) updateCheck(checkId, { title }); }).catch(() => undefined);

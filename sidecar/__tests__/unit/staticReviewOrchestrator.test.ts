@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import PDFDocument from 'pdfkit';
 import { verifiedTextForReader } from '../../src/review/sourceText.js';
@@ -16,6 +17,8 @@ import { encryptSecret } from '../../src/tokenVault.js';
 import type { StaticAnalysisModelProvider, StaticModelRequest } from '../../src/review/types.js';
 import { candidateSupportResult, isCandidateSupportRequest } from '../fixtures/semanticSupport.js';
 import { CodeReviewQueue } from '../../src/review/batchWorkers.js';
+import { governanceInput, validateGovernance } from '../../src/review/artifactGovernance.js';
+import { checkCodingStandards } from '../../src/review/codingStandardChecks.js';
 
 function createStaticReviewOrchestrator(deps: Parameters<typeof createRawStaticReviewOrchestrator>[0]) {
   const wrap = (provider: StaticAnalysisModelProvider | undefined): StaticAnalysisModelProvider | undefined => provider && ({
@@ -100,6 +103,89 @@ function emptyBatchResponse(request: StaticModelRequest) {
 }
 
 describe('Code Review artifact governance', () => {
+  it('checks a frozen const rule without consulting the filesystem', () => {
+    const methods = ['readdirSync', 'statSync', 'existsSync', 'readFileSync', 'realpathSync', 'lstatSync'] as const;
+    const spies = methods.map(method => vi.spyOn(fs, method).mockImplementation(() => { throw new Error('disk access'); }));
+    try {
+      const findings = checkCodingStandards([
+        { artifact, content: 'import { count } from "./unknown.js"; export function total() { let initial = count; return initial; }' },
+        { artifact: { ...artifact, id: 'standards', type: 'coding_standard' as const, filePath: 'standards.md' },
+          content: 'Use `const` for variables that are never reassigned.' },
+      ]);
+      expect(findings).toHaveLength(1);
+      expect(spies.every(spy => spy.mock.calls.length === 0)).toBe(true);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it('can establish missing standards with truncated code, but keeps missing document coverage unknown', () => {
+    const result = { categories: [{ kind: 'standards', presence: 'missing', items: [] }] };
+    const code = { artifact, content: '// project source\n'.repeat(600) };
+    const document = { artifact: { ...artifact, id: 'design', type: 'design' as const, filePath: 'design.md' }, content: 'Checkout validates quantities.' };
+    expect(validateGovernance(governanceInput([code, document]), result)).toMatchObject({
+      scopeComplete: false, categories: expect.arrayContaining([expect.objectContaining({ kind: 'standards', presence: 'missing' })]),
+    });
+    expect(validateGovernance(governanceInput([code, { ...document, content: undefined }]), result)).toMatchObject({
+      scopeComplete: false, categories: expect.arrayContaining([expect.objectContaining({ kind: 'standards', presence: 'unknown' })]),
+    });
+  });
+
+  it.each([[false, false], [true, false], [true, true]])('reports standards with a document present=%s and legacy persistence=%s', async (hasStandards, persisted) => {
+    const repository = new InMemoryStaticReviewRepository();
+    const code = [
+      'export function readQuantity(initial) {',
+      '  let quantity = initial;',
+      '  let attempts = 0;',
+      '  const bump = () => { attempts++; };',
+      '  bump();',
+      '  return quantity + attempts;',
+      '}',
+    ].join('\n');
+    const requirement = 'Checkout accepts whole quantities between 1 and 10.';
+    const design = 'The checkout handler validates the quantity before storing the order.';
+    const standard = 'Use `const` for variables that are never reassigned. Use `let` only when reassignment is necessary.';
+    const documents = [
+      { id: 'requirements', file: 'requirements.md', type: 'requirement' as const, content: requirement },
+      { id: 'design', file: 'design.md', type: 'design' as const, content: design },
+      ...(hasStandards ? [{ id: 'standards', file: 'coding-standards.md', type: 'coding_standard' as const, content: standard }] : []),
+    ];
+    const contents = new Map([[artifact.id, code], ...documents.map(doc => [doc.id, doc.content] as const)]);
+    const artifacts = [artifact, ...documents.map(doc => ({ ...artifact, id: doc.id, filePath: doc.file, fileName: doc.file,
+      type: doc.type, source: 'documents' as const, contentHash: `hash-${doc.id}` }))];
+    const orchestrator = createRawStaticReviewOrchestrator({
+      ...baseDependencies(repository),
+      artifacts: async () => artifacts,
+      readArtifactContent: async item => contents.get(item.id)!,
+      deterministic: async () => ({ persisted, findings: [] }),
+      modelProvider: { analyze: async request => request.stage === 'model_analysis:artifact_governance'
+        ? { settings: emptyBatchResponseSettings, result: { categories: [
+          { kind: 'standards', presence: hasStandards ? 'provided' : 'missing', quality: hasStandards ? 'clear' : 'unchecked',
+            items: hasStandards ? [{ document: { artifactId: 'standards', line: 1, excerpt: standard }, code: null, verdict: 'unchecked' }] : [] },
+          { kind: 'design', presence: 'provided', quality: 'clear',
+            items: [{ document: { artifactId: 'design', line: 1, excerpt: design }, code: null, verdict: 'unchecked' }] },
+        ] } }
+        : emptyBatchResponse(request) },
+    });
+    vi.stubEnv('CENTINEL_AI_ASSESSMENT_PAUSED', '0');
+    vi.stubEnv('CENTINEL_AI_ASSESSMENT_PROJECT_ALLOWLIST', artifact.projectId);
+    try {
+      const run = await orchestrator.start({ projectId: artifact.projectId, reviewType: 'code_review', artifacts });
+      expect(await run.completion).toMatchObject({ modelStatus: 'succeeded' });
+      const findings = await repository.listReviewFindings(run.review.id);
+      expect(findings).toHaveLength(hasStandards ? 1 : 0);
+      if (hasStandards) expect(findings[0]).toMatchObject({
+        ruleId: 'coding-standard-prefer-const', source: 'deterministic', lineNumber: 2, evidence: 'let quantity = initial;',
+        sourceVersion: artifact.contentHash, relatedLocations: [{ artifactId: 'standards', sourceVersion: 'hash-standards', lineNumber: 1, evidence: standard }],
+      });
+      expect(await repository.getEvidenceSufficiency(run.review.id)).toMatchObject({ governance: { categories: [
+        { kind: 'standards', presence: hasStandards ? 'provided' : 'missing' }, { kind: 'design', presence: 'provided' },
+      ] } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it.each(['defective', 'clean'] as const)('saves document findings and requirement candidates for the %s checkout', async profile => {
     const defective = profile === 'defective';
     const repository = new InMemoryStaticReviewRepository();
